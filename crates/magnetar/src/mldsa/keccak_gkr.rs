@@ -28,6 +28,7 @@ use super::f2lane::{zerocheck_bits, Prover};
 use super::keccak::{RC, RHO};
 use crate::field::{bit_sums::BitSums, eq::eq_table_par};
 use crate::protocol::{compressed_eval, eq1, grind_bits, one, zero, Error, Labeled, ProverTr, Result, VerifierTr, K};
+use crate::subprotocols::sumcheck::cycle::Plan;
 use crate::zkvm::witness::transpose64;
 use rayon::prelude::*;
 
@@ -136,8 +137,8 @@ fn rc_eval(r: usize, z_g: &[K]) -> K {
     (0..64).filter(|&j| (RC[r] >> j) & 1 == 1).fold(zero(), |acc, j| acc + e[j])
 }
 
-/// B, B1, B2 lanes of one state.
-fn b_lanes(a: &[u64; 25]) -> [[u64; 25]; 3] {
+/// The output of the linear part of one round.
+fn linear(a: &State) -> State {
     let mut c = [0u64; 5];
     for x in 0..5 {
         c[x] = a[x] ^ a[x + 5] ^ a[x + 10] ^ a[x + 15] ^ a[x + 20];
@@ -155,6 +156,12 @@ fn b_lanes(a: &[u64; 25]) -> [[u64; 25]; 3] {
             b[y + 5 * ((2 * x + 3 * y) % 5)] = ap[x + 5 * y].rotate_left(RHO[x + 5 * y]);
         }
     }
+    b
+}
+
+/// B, B1, B2 lanes of one state.
+fn b_lanes(a: &State) -> [State; 3] {
+    let b = linear(a);
     let sh = |d: usize| -> [u64; 25] { std::array::from_fn(|l| b[(l % 5 + d) % 5 + 5 * (l / 5)]) };
     [b, sh(1), sh(2)]
 }
@@ -165,6 +172,7 @@ type State = [u64; 25];
 const TILE: usize = 64;
 
 struct States {
+    plan: Plan,
     saved: Vec<State>,
     // For large batches retain every sixth layer. Both the checkpoints
     // and one reconstructed interval contain five states per copy.
@@ -176,6 +184,19 @@ impl States {
         self.saved.len() / if self.replay.is_some() { 5 } else { 25 }
     }
 
+    fn at(&self, r: usize, copy: usize) -> &State {
+        let (data, layers, index) = match &self.replay {
+            None => (&self.saved, 25, r),
+            Some(_) if r.is_multiple_of(6) => (&self.saved, 5, r / 6),
+            Some((interval, scratch)) => {
+                assert_eq!(*interval, r / 6);
+                (scratch, 5, r % 6 - 1)
+            }
+        };
+        let start = copy / TILE * TILE;
+        let count = (self.len() - start).min(TILE);
+        &data[start * layers + index * count + copy % TILE]
+    }
     /// Reconstruct the whole open interval between adjacent checkpoints
     /// once. Both scans of a layer borrow the same reconstructed states.
     fn prepare_layer(&mut self, r: usize) {
@@ -221,11 +242,20 @@ fn states(calls: &[Vec<u64>], slot0: usize, log: usize) -> States {
 fn states_with(calls: &[Vec<u64>], slot0: usize, log: usize, checkpoint: bool) -> States {
     let slots = 1usize << log;
     let (layers, step) = if checkpoint { (5, 6) } else { (25, 1) };
-    let mut saved = vec![[0u64; 25]; calls.len() * slots * layers];
+    // Compare all 1600 bits of every trailing input. Equality implies
+    // equality after each deterministic round, including on replay.
+    // Arbitrary nonmatching inputs take the uncompressed path.
+    let used = super::circuit::USED_PERMS.saturating_sub(slot0).min(slots);
+    let base = KECCAK_IN_BASE / 64 + (slot0 + used) * WORDS;
+    let repeated = used < slots && calls.par_iter().all(|call| {
+        (0..slots - used).all(|k| call[base + k * WORDS..][..25] == calls[0][base..][..25])
+    });
+    let plan = Plan::new(slots, if repeated { used } else { slots }, calls.len());
+    let mut saved = vec![[0u64; 25]; plan.count() * layers];
     saved.par_chunks_mut(TILE * layers).enumerate().for_each(|(block, tile)| {
         let n = tile.len() / layers;
         for i in 0..n {
-            let ci = block * TILE + i;
+            let ci = plan.source(block * TILE + i);
             let (k, c) = (ci % slots, ci / slots);
             let base = (KECCAK_IN_BASE + ((slot0 + k) << STATE_LOG)) / 64;
             let mut a: State = std::array::from_fn(|l| calls[c][base + l]);
@@ -238,7 +268,7 @@ fn states_with(calls: &[Vec<u64>], slot0: usize, log: usize, checkpoint: bool) -
             }
         }
     });
-    States { saved, replay: checkpoint.then(|| (usize::MAX, Vec::new())) }
+    States { plan, saved, replay: checkpoint.then(|| (usize::MAX, Vec::new())) }
 }
 
 /// Deterministic work for the first instance. Keep the source by reference
@@ -256,7 +286,7 @@ pub(super) fn prepare(calls: &[Vec<u64>]) -> Prepared<'_> {
 /// V_r(y, point) for every state bit y. Each column of a 64-copy tile becomes a mask
 /// selecting the copy weights for that bit. Positions 1600..2048 stay zero.
 fn fold_copies(st: &States, round: usize, point: &[K]) -> Vec<K> {
-    let weights = eq_table_par(point);
+    let weights = st.plan.weights(point, Vec::new());
     assert_eq!(weights.len(), st.len());
     st.layer(round)
         .zip_eq(weights.par_chunks(64))
@@ -381,13 +411,12 @@ fn prove_instance<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8],
     bind(tr, commitment, b, slot0, log);
     // The committed outputs must be Keccak-f of the committed inputs.
     let slots = 1usize << log;
-    if check && st.layer(24).enumerate().any(|(block, tile)| {
-        tile.iter().enumerate().any(|(i, state)| {
-            let ci = block * TILE + i;
-            let (k, c) = (ci % slots, ci / slots);
-            let base = (KECCAK_OUT_BASE + ((slot0 + k) << STATE_LOG)) / 64;
-            calls[c][base..base+25] != state[..] || calls[c][base+25..base+WORDS].iter().any(|&w| w != 0)
-        })
+    let plan = st.plan;
+    // Compare every committed output including all duplicate slots.
+    if check && (0..calls.len() * slots).into_par_iter().any(|ci| {
+        let (k, c) = (ci % slots, ci / slots);
+        let base = (KECCAK_OUT_BASE + ((slot0 + k) << STATE_LOG)) / 64;
+        calls[c][base..base+25] != st.at(24, plan.index(ci))[..] || calls[c][base+25..base+WORDS].iter().any(|&w| w != 0)
     }) {
         return Err(Error::Witness("keccak GKR: an output slot is not Keccak-f of its input"));
     }
@@ -402,32 +431,54 @@ fn prove_instance<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8],
     let top = z.clone();
     let mut claim = out_value;
     let g2 = grind_bits(2);
+    let mut workspace = crate::subprotocols::sumcheck::cycle::Scratch::default();
+    let mut buffer = if matches!(how, Prover::Fast) && lc >= 6 {
+        crate::runtime::pool::take::<u64>(plan.count() * 25)
+    } else {
+        Vec::new()
+    };
     for r in (0..24).rev() {
         st.prepare_layer(r);
-        // Bit tables of the zerocheck's a = B1, b = B2, c = B + B2 from V_r.
-        let mut tb = std::array::from_fn(|_| crate::runtime::pool::take::<u64>(st.len() * WORDS));
-        {
-            let [t0, t1, t2] = &mut tb;
-            let size = TILE * WORDS;
-            t0.par_chunks_mut(size).zip_eq(t1.par_chunks_mut(size)).zip_eq(t2.par_chunks_mut(size)).zip_eq(st.layer(r)).for_each(|(((a, b), c), tile)| {
-                for (i, state) in tile.iter().enumerate() {
-                    let [b0, b1, b2] = b_lanes(state);
-                    let range = i*WORDS..(i+1)*WORDS;
-                    let (o0, o1, o2) = (&mut a[range.clone()], &mut b[range.clone()], &mut c[range]);
-                    o0[..25].copy_from_slice(&b1);
-                    o1[..25].copy_from_slice(&b2);
-                    for l in 0..25 {
-                        o2[l] = b0[l] ^ b2[l];
-                    }
-                    for o in [o0, o1, o2] {
-                        o[25..].fill(0);
-                    }
+        let target = claim + rc_eval(r, &z[..STATE_LOG]);
+        let (pt, [va, vb, vc]) = if matches!(how, Prover::Fast) && lc >= 6 && !z.contains(&zero()) {
+            let states = buffer.as_chunks_mut::<25>().0;
+            states.par_chunks_mut(TILE).zip_eq(st.layer(r)).for_each(|(out, tile)| {
+                for (dst, src) in out.iter_mut().zip(tile) {
+                    *dst = linear(src);
                 }
             });
-        }
-        let target = claim + rc_eval(r, &z[..STATE_LOG]);
-        // Σ eq(z, ·)·(B1·B2 + B + B2) = target; the zerocheck checks its own last claim.
-        let (pt, [va, vb, vc]) = zerocheck_bits(tr, &z, tb, target, how).map_err(|_| Error::Witness("keccak GKR: layer sumcheck"))?;
+            crate::subprotocols::sumcheck::cycle::prove(tr, &z, states, &plan, &mut workspace, target)?
+        } else {
+            // Bit tables of the zerocheck's a = B1, b = B2, c = B + B2 from V_r.
+            let mut tb = std::array::from_fn(|_| crate::runtime::pool::take::<u64>(calls.len() * slots * WORDS));
+            {
+                let [t0, t1, t2] = &mut tb;
+                let size = TILE * WORDS;
+                t0.par_chunks_mut(size)
+                    .zip_eq(t1.par_chunks_mut(size))
+                    .zip_eq(t2.par_chunks_mut(size))
+                    .enumerate()
+                    .for_each(|(block, ((a, b), c))| {
+                        for i in 0..a.len() / WORDS {
+                            let state = st.at(r, plan.index(block * TILE + i));
+                            let [b0, b1, b2] = b_lanes(state);
+                            let range = i * WORDS..(i + 1) * WORDS;
+                            let (o0, o1, o2) = (&mut a[range.clone()], &mut b[range.clone()], &mut c[range]);
+                            o0[..25].copy_from_slice(&b1);
+                            o1[..25].copy_from_slice(&b2);
+                            for l in 0..25 {
+                                o2[l] = b0[l] ^ b2[l];
+                            }
+                            for o in [o0, o1, o2] {
+                                o[25..].fill(0);
+                            }
+                        }
+                    });
+            }
+
+            // Σ eq(z, ·)·(B1·B2 + B + B2) = target; the zerocheck checks its own last claim.
+            zerocheck_bits(tr, &z, tb, target, how).map_err(|_| Error::Witness("keccak GKR: layer sumcheck"))?
+        };
         let (v0, v1, v2) = (vc + vb, va, vb);
         tr.send(&[v0, v1, v2]);
         tr.grind(g2);
@@ -461,6 +512,7 @@ fn prove_instance<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8],
         claim = vr[0];
         z = ry.into_iter().chain(r_c.iter().copied()).collect();
     }
+    crate::runtime::pool::give(buffer);
     let (ob, ib) = (KECCAK_OUT_BASE + (slot0 << STATE_LOG), KECCAK_IN_BASE + (slot0 << STATE_LOG));
     Ok(KeccakClaims { out_point: w_point_at(ob, log, &top, b), out_value, in_point: w_point_at(ib, log, &z, b), in_value: claim, more: Vec::new() })
 }
@@ -589,10 +641,53 @@ mod tests {
     }
 
     #[test]
+    fn trailing_states_match_literal_replay() {
+        let mut cs = calls(2, 0xb134);
+        let &(base, log) = KECCAK_GKR.last().unwrap();
+        let slots = 1usize << log;
+        let used = super::super::circuit::USED_PERMS - base;
+        assert!(used < slots);
+        let mut st = states_with(&cs, base, log, true);
+        assert_eq!(st.len(), 2 * used + 1);
+        let mut literal: Vec<State> = cs.iter().flat_map(|call| {
+            call[KECCAK_IN_BASE / 64 + base * WORDS..].chunks_exact(WORDS).take(slots)
+                .map(|w| w[..25].try_into().unwrap())
+        }).collect();
+        let point = TestRng(1712).ks(log + 1);
+        let weights = eq_table_par(&point);
+        for r in 0..=24 {
+            st.prepare_layer(r);
+            for (i, state) in literal.iter().enumerate() {
+                assert_eq!(state, st.at(r, st.plan.index(i)));
+            }
+            if r == 11 {
+                let values = fold_copies(&st, r, &point);
+                for (i, &v) in values.iter().take(1600).enumerate() {
+                    let sum = literal.iter().zip(&weights).fold(zero(), |a, (s, &w)| {
+                        if s[i / 64] >> (i % 64) & 1 != 0 { a + w } else { a }
+                    });
+                    assert_eq!(v, sum);
+                }
+            }
+            if r < 24 {
+                for state in &mut literal {
+                    super::super::keccak::round(state, RC[r]);
+                }
+            }
+        }
+        let last = (base + slots - 1) * WORDS + 24;
+        cs[1][KECCAK_IN_BASE / 64 + last] ^= 1 << 63;
+        assert_eq!(states_with(&cs, base, log, false).len(), 2 * slots);
+        cs[1][KECCAK_IN_BASE / 64 + last] ^= 1 << 63;
+        cs[1][KECCAK_OUT_BASE / 64 + last] ^= 1 << 63;
+        assert!(prove(&mut jt::prover(b"duplicate"), b"duplicate", &cs).is_err());
+    }
+
+    #[test]
     fn copy_fold_matches_individual_bits() {
         let mut rng = TestRng(0x64c0);
         for log in [3, 6, 8] {
-            let mut states = States { saved: vec![[0u64; 25]; 25 << log], replay: None };
+            let mut states = States { plan: Plan::new(1 << log, 1 << log, 1), saved: vec![[0u64; 25]; 25 << log], replay: None };
             let point = rng.ks(log);
             for round in [0, 13, 24] {
                 let mut reference = vec![[0u64; 25]; 1 << log];

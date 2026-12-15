@@ -30,6 +30,38 @@ pub fn g_round() -> u32 {
 pub fn fold_calls(calls: &[Vec<u64>], r_call: &[Fp], n_loc: usize) -> Vec<Fp> {
     let e = eq_table(r_call);
     let words = (1usize << n_loc) / 64;
+    if calls.len() >= 64 && calls.len() == e.len() {
+        // For each group of eight copy weights precompute all subset sums.
+        // A 64x64 transpose gives eight selection bytes per output bit.
+        let tables: Vec<_> = e
+            .par_chunks_exact(8)
+            .map(|chunk| {
+                let mut table = [zero(); 256];
+                for (i, &w) in chunk.iter().enumerate() {
+                    let n = 1 << i;
+                    for j in 0..n {
+                        table[n + j] = table[j] + w;
+                    }
+                }
+                table
+            })
+            .collect();
+        let mut out = vec![zero(); words * 64];
+        out.par_chunks_mut(64 * 16).enumerate().for_each(|(block, dst)| {
+            for (tile, tabs) in calls.chunks_exact(64).zip(tables.chunks_exact(8)) {
+                for (k, col) in dst.chunks_exact_mut(64).enumerate() {
+                    let mut masks = std::array::from_fn(|i| tile[i][16 * block + k]);
+                    crate::zkvm::witness::transpose64(&mut masks);
+                    for (x, mask) in col.iter_mut().zip(masks) {
+                        for (t, byte) in tabs.iter().zip(mask.to_le_bytes()) {
+                            *x += t[byte as usize];
+                        }
+                    }
+                }
+            }
+        });
+        return out;
+    }
     (0..words)
         .into_par_iter()
         .flat_map_iter(|wi| {
@@ -108,4 +140,29 @@ pub fn verify<T: VerifierTr + ?Sized>(tr: &mut T, u1: &[Fp], mut claim: Fp) -> R
         return Err(Error::Reject("reshape: final evaluation"));
     }
     Ok((r, v))
+}
+
+#[cfg(test)]
+#[test]
+fn subset_folds_match_scalar_prime_sums() {
+    use crate::protocol::TestRng;
+    use crate::subprotocols::fpcheck::field::fp_u;
+    let mut rng = TestRng(0x673);
+    for log in [5, 6, 7, 9] {
+        let pt: Vec<_> = (0..log)
+            .map(|_| fp_u((rng.next_u64() as u128) << 64 | rng.next_u64() as u128))
+            .collect();
+        let cols: Vec<Vec<u64>> = (0..1 << log)
+            .map(|_| (0..32).map(|_| rng.next_u64()).collect())
+            .collect();
+        let weights = eq_table(&pt);
+        let out = fold_calls(&cols, &pt, 11);
+        for (i, &value) in out.iter().enumerate() {
+            let direct = cols.iter().zip(&weights).fold(
+                zero(),
+                |a, (w, &e)| if w[i / 64] >> (i % 64) & 1 == 1 { a + e } else { a },
+            );
+            assert_eq!(value, direct);
+        }
+    }
 }

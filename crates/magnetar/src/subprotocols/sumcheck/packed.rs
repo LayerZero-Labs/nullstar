@@ -37,6 +37,16 @@ impl Quadratic {
                 }
             }
         }
+        // A linear lookup only uses the low half of each pair.
+        // Pack the first and second 32-bit halves into complementary
+        // positions of the same byte, halving the table and the reads.
+        for k in 0..4 {
+            let lower = linear[k];
+            for i in 0..256 {
+                linear[k][i] = lower[i] + linear[k + 4][i >> width];
+            }
+        }
+        linear.truncate(4);
         Self {
             width,
             mask,
@@ -45,20 +55,43 @@ impl Quadratic {
         }
     }
 
+    #[inline(always)]
+    pub(super) fn even(&self, word: u64) -> V {
+        let both = (word & self.mask) | (((word >> 32) & self.mask) << self.width);
+        (0..4).fold(V::zero(), |s, k| {
+            s.add(V::at(&self.linear[k], (both >> (k * 8)) as u8 as usize))
+        })
+    }
+
+    #[inline(always)]
+    pub(super) fn end_coeffs(&self, a: u64, b: u64, c: u64) -> (V, V) {
+        let pair = |x: u64, y: u64| (x & self.mask) | ((y & self.mask) << self.width);
+        let lo = pair(a, b);
+        let d = lo ^ pair(a >> self.width, b >> self.width);
+        let mut p = self.even(c);
+        let mut q = V::zero();
+        for i in 0..8 {
+            p = p.add(V::at(&self.product[i], (lo >> (i * 8)) as u8 as usize));
+            q = q.add(V::at(&self.product[i], (d >> (i * 8)) as u8 as usize));
+        }
+        (p, q)
+    }
+
     /// Coefficients in increasing degree order. The three product indices
     /// select even positions, odd positions and their XOR. Each lookup folds
     /// the bound coordinates and sums all pairs in one byte.
-    #[inline]
-    pub(crate) fn word(&self, a: u64, b: u64, c: u64) -> [K; 3] {
+    #[cfg(test)]
+    fn word(&self, a: u64, b: u64, c: u64) -> [K; 3] {
         let pair = |x: u64, y: u64| (x & self.mask) | ((y & self.mask) << self.width);
         let lo = pair(a, b);
         let hi = pair(a >> self.width, b >> self.width);
-        let (mut p0, mut p_at_one, mut p2) = (zero(), zero(), zero());
+        let (mut p0, mut p_at_one, mut p2) =
+            (self.even(c).get(), self.even(c >> self.width).get(), zero());
         for i in 0..8 {
             let byte = |x: u64| ((x >> (8 * i)) & 255) as usize;
             let (x, y) = (byte(lo), byte(hi));
-            p0 += self.product[i][x] + self.linear[i][byte(c)];
-            p_at_one += self.product[i][y] + self.linear[i][byte(c >> self.width)];
+            p0 += self.product[i][x];
+            p_at_one += self.product[i][y];
             p2 += self.product[i][x ^ y];
         }
         [p0, p_at_one + p0 + p2, p2]
@@ -73,10 +106,10 @@ use rayon::prelude::*;
 /// Pre-weight the bytes of a 2^j-bit prefix. Eight byte tables fit in 32 KiB.
 /// For j=3,4,5 the prefix occurs several times in one word. For j=6 it
 /// covers a whole word, which then becomes a row of the product sumcheck.
-struct Bytes(Vec<[K; 256]>);
+pub(super) struct Bytes(Vec<[K; 256]>);
 
 impl Bytes {
-    fn new(point: &[K]) -> Self {
+    pub(super) fn new(point: &[K]) -> Self {
         Self(
             eq_table(point)
                 .chunks_exact(8)
@@ -89,10 +122,15 @@ impl Bytes {
     }
 
     #[inline(always)]
-    fn eval<const N: usize>(&self, x: u64) -> V {
+    pub(super) fn eval<const N: usize>(&self, x: u64) -> V {
+        self.offset::<N>(0, x)
+    }
+
+    #[inline(always)]
+    pub(super) fn offset<const N: usize>(&self, start: usize, x: u64) -> V {
         let mut res = V::zero();
         for i in 0..N {
-            res = res.add(V::at(&self.0[i], (x >> (8 * i)) as u8 as usize));
+            res = res.add(V::at(&self.0[start + i], (x >> (8 * i)) as u8 as usize));
         }
         res
     }
@@ -246,17 +284,10 @@ pub(crate) fn prove<T: ProverTr + ?Sized>(
                 let (x, y) = (a[i], b[i]);
                 let lo = (x & y) ^ c[i];
                 let lead = (x ^ (x >> 1)) & (y ^ (y >> 1));
-                let sum = |w: u64| {
-                    (0..8)
-                        .fold(V::zero(), |s, k| {
-                            s.add(V::at(&t.linear[k], (w >> (8 * k)) as u8 as usize))
-                        })
-                        .get()
-                };
-                return [sum(lo), sum(lead)];
+                return [t.even(lo).get(), t.even(lead).get()];
             }
-            let v = t.word(a[i], b[i], c[i]);
-            [v[0], v[2]]
+            let (p, q) = t.end_coeffs(a[i], b[i], c[i]);
+            [p.get(), q.get()]
         });
         r.push(gruen_round(
             tr,

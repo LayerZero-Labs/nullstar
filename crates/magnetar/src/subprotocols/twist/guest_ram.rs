@@ -1,6 +1,6 @@
 //! Sparse guest RAM read, write-protection, output and value sumchecks.
 
-use super::ram::{address_rounds, replay, zero_cells_ra, AddressTerms, LiveCycles, Trace};
+use super::ram::{address_rounds_with, replay, zero_cells_ra, AddressTerms, LiveCycles, Trace};
 use super::sparse::{cycle_rounds_with_products, Layout, MultiFold, RamProducts};
 use super::{halted_tail, val_rounds, word_mle_multi, Phases, WordFold, WORD_VARS};
 use crate::field::eq::eq_eval;
@@ -74,11 +74,22 @@ pub(crate) fn prove<P: ProverTr + ?Sized>(tw: &Twist1, tr: &mut P, trace: &Trace
 
     // Address rounds on the support of RA, Val_1, Val_2, with the masks at both siblings.
     let (ks, metas) = mat.into_row();
-    let mut cells: Vec<(u64, [K; 3])> = m0
-        .iter()
-        .filter(|&&(k, _)| metas.binary_search_by_key(&(k as u32), |m| m.col).is_err())
-        .map(|&(k, w)| (k, [zero(), f1.fold(w), f2.fold(w)]))
-        .collect();
+    // Only RA multiplies the value columns. For an aligned page
+    // with no trace address, RA vanishes at *all* points of that page
+    // throughout its low rounds. Delay the initial values of these pages.
+    let mut cells = Vec::new();
+    let mut delayed = Vec::new();
+    split_initial(
+        &m0,
+        addr,
+        l,
+        |k, w| {
+            if metas.binary_search_by_key(&(k as u32), |m| m.col).is_err() {
+                cells.push((k, [zero(), f1.fold(w), f2.fold(w)]));
+            }
+        },
+        &mut delayed,
+    );
     cells.extend(zero_cells_ra(addr, &live, &r_t, tail).into_iter().map(|(k, ra)| (k, [ra, zero(), zero()])));
     cells.extend(ks.chunks(lay.stride()).zip(&metas).map(|(e, meta)| (meta.col as u64, [e[0], e[1], e[2]])));
     cells.par_sort_unstable_by_key(|c| c.0);
@@ -89,7 +100,19 @@ pub(crate) fn prove<P: ProverTr + ?Sized>(tw: &Twist1, tr: &mut P, trace: &Trace
         lins: vec![],
         masks: vec![(g[2] * ez * inc_r, 0, &tw.masks.protected), (g[3] * inc_r, 0, &io), (g[4] * ez, 0, &tw.masks.outside)],
     };
-    let (r_k, fin) = address_rounds(tr, cells, l, &terms, grind_bits(ADDRESS_LOSS));
+    let (r_k, fin) = address_rounds_with(
+        tr,
+        cells,
+        l,
+        &terms,
+        grind_bits(ADDRESS_LOSS),
+        PAGE_BITS,
+        |point, cells| {
+            if !delayed.is_empty() {
+                restore_initial(cells, &delayed, point, &f1, &f2);
+            }
+        },
+    );
     let m = vec![fin[1], fin[2], fin[0], inc_r];
     tr.send(&m);
     // The M0 terms' values, point by point (J6.5's round-7 pin), from the trace's prover-side sources.
@@ -114,4 +137,116 @@ pub(crate) fn prove<P: ProverTr + ?Sized>(tw: &Twist1, tr: &mut P, trace: &Trace
     tr.send(&s2);
     ph.mark("val evaluation");
     Ok(tw.output(pts, &s1, claims, r_o, &r_val, &s2))
+}
+
+const PAGE_BITS: usize = 10;
+
+fn split_initial<'a>(
+    m0: &'a [(u64, u64)],
+    addresses: &[u32],
+    l: usize,
+    mut include: impl FnMut(u64, u64),
+    delayed: &mut Vec<&'a [(u64, u64)]>,
+) {
+    if l <= PAGE_BITS || m0.len() < 1 << 16 || m0.len() <= addresses.len() {
+        for &(k, w) in m0 {
+            include(k, w);
+        }
+        return;
+    }
+    // Bounded by the size of the trace even for huge sparse address
+    // spaces. A collision merely keeps an extra page in the normal path.
+    let n = (1usize << (l - PAGE_BITS).min(20)).min(m0.len().next_power_of_two());
+    let mut live = vec![false; n];
+    for &k in addresses {
+        live[(k as usize >> PAGE_BITS) & (n - 1)] = true;
+    }
+    let mut rest = m0;
+    while let Some(&(k, _)) = rest.first() {
+        let page = k >> PAGE_BITS;
+        let upper = rest.len().min(1 << PAGE_BITS);
+        let end = rest[..upper].partition_point(|&(a, _)| a >> PAGE_BITS == page);
+        let (entries, tail) = rest.split_at(end);
+        if live[page as usize & (n - 1)] {
+            for &(k, w) in entries {
+                include(k, w);
+            }
+        } else {
+            delayed.push(entries);
+        }
+        rest = tail;
+    }
+}
+
+fn restore_initial(cells: &mut Vec<(u64, [K; 3])>, delayed: &[&[(u64, u64)]], point: &[K], a: &WordFold, b: &WordFold) {
+    use crate::field::{
+        eq::eq_table,
+        simd::{Wide, V},
+    };
+    let low = eq_table(point);
+    let folded: Vec<_> = delayed
+        .par_iter()
+        .map(|page| {
+            let mut values = [Wide::zero(); 2];
+            for &(k, w) in *page {
+                let weight = V::of(low[k as usize & (low.len() - 1)]);
+                values[0].madd2(weight, V::of(a.fold(w)));
+                values[1].madd2(weight, V::of(b.fold(w)));
+            }
+            (page[0].0 >> point.len(), [zero(), values[0].get(), values[1].get()])
+        })
+        .collect();
+    cells.extend(folded);
+    cells.par_sort_unstable_by_key(|c| c.0);
+}
+
+// Delayed pages must affect the final openings, and every high
+// polynomial once their siblings can meet a nonzero RA.
+#[cfg(test)]
+#[test]
+fn deferred_pages_match_literal_address_messages() {
+    use super::ram::{address_rounds, PartialMle};
+    use crate::protocol::{jt, TestRng};
+    struct Odd;
+    impl PartialMle for Odd {
+        fn bind(&self, point: &[K]) -> Box<dyn Fn(u64) -> K + Sync + '_> {
+            let x = point.first().copied();
+            Box::new(move |k| x.unwrap_or_else(|| K::from_raw((k & 1) as u128)))
+        }
+    }
+    let mut rng = TestRng(19482);
+    let a = WordFold::at(&rng.ks(6));
+    let b = WordFold::at(&rng.ks(6));
+    let m0: Vec<_> = (0..1u64 << 17)
+        .filter(|k| k % 5 != 2)
+        .map(|k| (k, rng.next_u64()))
+        .collect();
+    let addresses = [0u32, 1, 1023, 8195, (1 << 17) - 1];
+    let w = rng.ks(3);
+    let terms = AddressTerms {
+        prods: vec![(w[0], 0, 1), (w[1], 0, 2)],
+        lins: vec![],
+        masks: vec![(w[2], 0, &Odd)],
+    };
+    let cell = |k: u64, value: u64| {
+        let ra = if addresses.contains(&(k as u32)) {
+            K::from_raw((k + 1) as u128)
+        } else {
+            zero()
+        };
+        (k, [ra, a.fold(value), b.fold(value)])
+    };
+    let all = m0.iter().map(|&(k, v)| cell(k, v)).collect();
+    let mut sparse = Vec::new();
+    let mut delayed = Vec::new();
+    split_initial(&m0, &addresses, 17, |k, w| sparse.push(cell(k, w)), &mut delayed);
+    assert!(delayed.len() > 100);
+    let mut x = jt::prover(b"deferred");
+    let mut y = jt::prover(b"deferred");
+    let literal = address_rounds(&mut x, all, 17, &terms, 2);
+    let actual = address_rounds_with(&mut y, sparse, 17, &terms, 2, PAGE_BITS, |r, c| {
+        restore_initial(c, &delayed, r, &a, &b)
+    });
+    assert_eq!(actual, literal);
+    assert_eq!(x.narg(), y.narg());
 }

@@ -1,4 +1,4 @@
-"""Benchmark V17 with a disjoint range of deterministic test keys for each batch."""
+"""Benchmark V17 and V18 with a disjoint range of deterministic test keys for each batch."""
 import argparse
 import hashlib
 import json
@@ -7,6 +7,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -149,16 +150,25 @@ def run(args):
                     else:
                         program["mldsa_lane"].pop("trace_layout", None)
                     path.write_text(json.dumps(program))
-                    row = json.loads(subprocess.check_output([binary.resolve(), directory, str(live)]).splitlines()[-1])
                     backend = os.environ.get("MAGNETAR_PCS", "flock")
+                    flags = ["--flock-fast"] if backend == "flock-fast" else []
+                    command = [binary.resolve(), *flags, directory, str(live)]
+                    start = time.monotonic()
+                    run = subprocess.check_output(command)
+                    wall = time.monotonic() - start
+                    row = json.loads(run.splitlines()[-1])
                     if row.get("trace_layout", "legacy") != ("shared-v1" if shared else "legacy"):
                         raise ValueError("driver did not use the requested trace layout")
                     if row["backend"] != ("flock-slim" if backend == "flock" else backend):
                         raise ValueError("driver used the wrong backend")
                     if (row["records_sha256"] != expected or row["set"] != args.set
-                            or row["live"] != live or row["slots"] != 1 << (live - 1).bit_length()):
+                            or row["message_bytes"] != 512 or row["live"] != live
+                            or row["slots"] != 1 << (live - 1).bit_length()):
                         raise ValueError("driver proved the wrong batch")
-                    row.update(first=i, batch_first=first, batch_size=n,
+                    row.update(wall_process=wall, process_per_second=live / wall,
+                               prove_per_second=live / row["prove_s"],
+                               verified_per_second=live / row["end_to_end_s"],
+                               first=i, batch_first=first, batch_size=n,
                                kind="single" if n == live else "partition-control",
                                elf_sha256=hashlib.sha256((directory / "program.elf").read_bytes()).hexdigest())
                     if args.layout_baseline:

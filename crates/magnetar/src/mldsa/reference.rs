@@ -8,23 +8,29 @@ use super::params::*;
 
 /// a·b mod q.
 #[inline]
-pub fn mulq(a: u32, b: u32) -> u32 {
+pub const fn mulq(a: u32, b: u32) -> u32 {
     ((a as u64 * b as u64) % Q as u64) as u32
 }
 
 /// ζ^brv8(k) mod q for k < 256 (FIPS 204 Appendix B), ζ = 1753.
-pub fn zetas() -> [u32; N] {
+pub const fn zetas() -> [u32; N] {
     let mut pow = [0u32; N];
     pow[0] = 1;
-    for k in 1..N {
+    let mut out = [0u32; N];
+    out[0] = 1;
+    let mut k = 1;
+    while k < N {
         pow[k] = mulq(pow[k - 1], ZETA);
+        out[(k as u8).reverse_bits() as usize] = pow[k];
+        k += 1;
     }
-    std::array::from_fn(|k| pow[(k as u8).reverse_bits() as usize])
+    out
 }
 
 /// FIPS 204 Algorithm 41 (NTT), canonical residues in and out.
 pub fn ntt(w: &[u32; N]) -> [u32; N] {
-    let z = zetas();
+    const Z: [u32; N] = zetas();
+    let z = &Z;
     let mut a = *w;
     let (mut m, mut len) = (0, 128);
     while len >= 1 {
@@ -45,7 +51,8 @@ pub fn ntt(w: &[u32; N]) -> [u32; N] {
 
 /// FIPS 204 Algorithm 42 (NTT⁻¹), canonical residues in and out.
 pub fn intt(w: &[u32; N]) -> [u32; N] {
-    let z = zetas();
+    const Z: [u32; N] = zetas();
+    let z = &Z;
     let mut a = *w;
     let (mut m, mut len) = (N, 1);
     while len < N {
