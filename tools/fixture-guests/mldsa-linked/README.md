@@ -24,7 +24,7 @@ python3 "$tool/fresh.py" "$bin" --counts 4 5 --partition-control
 
 For the larger runs, allow tens of GiB of RAM. Each JSON line is one verified Flock Slim
 proof in a new process. `--first` selects a zero-based test key index. Counts in one command
-consume consecutive, disjoint ranges, limited by the generator to 8,192 records in total
+consume consecutive, disjoint ranges, limited by the generator to 16,384 records in total
 including skipped indices. Repeating a command replays the same corpus for comparisons.
 
 ```sh

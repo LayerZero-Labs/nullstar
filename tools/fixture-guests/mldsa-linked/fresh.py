@@ -109,8 +109,8 @@ def partitions(n):
 
 def run(args):
     end = args.first + sum(args.counts)
-    if args.first < 0 or min(args.counts) <= 0 or end > 8192:
-        raise ValueError("use positive counts and a key range inside [0, 8192)")
+    if args.first < 0 or min(args.counts) <= 0 or end > 16_384:
+        raise ValueError("use positive counts and a key range inside [0, 16384)")
     binaries = [("candidate", args.binary)]
     if args.baseline:
         binaries.insert(0, ("baseline", args.baseline))
