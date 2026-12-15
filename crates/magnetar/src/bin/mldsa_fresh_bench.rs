@@ -9,6 +9,9 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, path::Path, time::Instant};
 
+#[path = "mldsa_fresh_bench/public_work.rs"]
+mod public_work;
+
 #[global_allocator]
 static ALLOCATOR: magnetar::runtime::pool::RoomAllocator = magnetar::runtime::pool::RoomAllocator;
 
@@ -21,6 +24,11 @@ fn sha256(bytes: &[u8]) -> String {
 
 fn main() -> pcs::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if let [option, set, file] = args.as_slice() {
+        if option == "--public-work-only" {
+            return public_work::run(set.parse()?, &std::fs::read(file)?);
+        }
+    }
     let [dir, live] = args.as_slice() else {
         return Err("usage: mldsa_fresh_bench GUEST LIVE_COUNT".into());
     };

@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from fresh import HERE, STRIDE, build, partitions
+from fresh import HERE, SIZES, STRIDE, build, partitions
 
 
 def check(binary, directory, scheme):
@@ -17,6 +17,18 @@ def check(binary, directory, scheme):
     sample = json.loads(subprocess.check_output(cmd))
     if (sample["live"], sample["slots"], sample["set"], sample["records_sha256"]) != (3, 4, scheme, expected):
         raise AssertionError("unexpected padded batch")
+
+    data = directory / "live.bin"
+    data.write_bytes(records[:3 * STRIDE])
+    derive = [binary, "--public-work-only", str(scheme), data]
+    work = json.loads(subprocess.check_output(derive))
+    if work["permutations"] != 3 * {44: 97, 87: 307}[scheme] or "proof_bytes" in work:
+        raise AssertionError("incorrect public work")
+    changed = bytearray(data.read_bytes())
+    changed[sum(SIZES[scheme]) + 128] ^= 1  # message no longer agrees with mu
+    data.write_bytes(changed)
+    if subprocess.run(derive, capture_output=True).returncode == 0:
+        raise AssertionError("public-input check accepted a changed message")
 
     def reject(message):
         result = subprocess.run(cmd, capture_output=True)

@@ -44,6 +44,34 @@ compilation and diagnostic hashing. `phases` includes process CPU seconds and el
 The phase scopes overlap. For a prover-only change compare proof hashes for the exact same
 set, guest, records and backend.
 
+For a paired comparison, build and save the binary at commit `185c2ce` and set
+`baseline` to its path. Use the current Python driver and current binary as follows.
+The first pair runs the baseline first, the next runs it second, and so on. Each pair
+uses one ELF and the exact same records. A changed proof digest stops the run.
+
+```sh
+python3 "$tool/fresh.py" "$bin" --baseline "$baseline" --first 2816 \
+    --counts 128 128 128 128 128 128 > paired44.jsonl
+python3 "$tool/fresh.py" "$bin" --baseline "$baseline" --first 3584 \
+    --counts 128 1280 > large44.jsonl
+```
+
+### Public computation only
+
+To estimate the verifier work of the [alternative public statement](../../../docs/notes/mldsa-fresh-keys.md),
+run the following commands with the same environment.
+
+```sh
+python3 "$tool/fresh.py" "$bin" --counts 128 1280 --public-work-only > public44.jsonl
+python3 "$tool/fresh.py" "$bin" --set 87 --first 1408 --counts 128 1280 --public-work-only > public87.jsonl
+```
+
+This mode generates **no proof**. It times five passes over live records, rebuilding A, tr,
+μ, c and the NTT-domain product with the shifted public key on each pass. It checks the
+stored tr and μ and counts permutations. It skips signature verification, statement hashing,
+public table evaluations and proof checking in the timed section. The record digest covers
+only live bytes here. The proof benchmark hashes the full padded input.
+
 ## SDK guests
 
 Fixtures for linked ML-DSA mode ([specs/nullstar/mldsa.md](../../../specs/nullstar/mldsa.md) V12). The signatures sit

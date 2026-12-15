@@ -110,25 +110,49 @@ def run(args):
     end = args.first + sum(args.counts)
     if args.first < 0 or min(args.counts) <= 0 or end > 8192:
         raise ValueError("use positive counts and a key range inside [0, 8192)")
+    binaries = [("candidate", args.binary)]
+    if args.baseline:
+        binaries.insert(0, ("baseline", args.baseline))
     with tempfile.TemporaryDirectory() as scratch:
         directory = Path(scratch)
         records = generate(directory / "gen", args.set, end)
         first = args.first
         for n in args.counts:
+            if args.public_work_only:
+                path = directory / "live.bin"
+                data = records[first * STRIDE:(first + n) * STRIDE]
+                path.write_bytes(data)
+                row = json.loads(subprocess.check_output(
+                    [args.binary.resolve(), "--public-work-only", str(args.set), path]))
+                if (row["records_sha256"] != hashlib.sha256(data).hexdigest()
+                        or row["permutations"] != n * {44: 97, 87: 307}[args.set]):
+                    raise ValueError("unexpected public input digest or permutation count")
+                row.update(first=first)
+                print(json.dumps(row, separators=(",", ":")), flush=True)
+                first += n
+                continue
             jobs = [(0, n)]
             if args.partition_control and n.bit_count() > 1:
                 jobs.extend(partitions(n))
             for offset, live in jobs:
                 i = first + offset
                 expected = build(directory, args.set, live, records[i * STRIDE:(i + live) * STRIDE])
-                row = json.loads(subprocess.check_output([args.binary.resolve(), directory, str(live)]))
-                if (row["records_sha256"] != expected or row["set"] != args.set
-                        or row["live"] != live or row["slots"] != 1 << (live - 1).bit_length()):
-                    raise ValueError("driver proved the wrong batch")
-                row.update(first=i, batch_first=first, batch_size=n,
-                           kind="single" if n == live else "partition-control",
-                           elf_sha256=hashlib.sha256((directory / "program.elf").read_bytes()).hexdigest())
-                print(json.dumps(row, separators=(",", ":")), flush=True)
+                proof = None
+                for version, binary in binaries:
+                    row = json.loads(subprocess.check_output([binary.resolve(), directory, str(live)]))
+                    if (row["records_sha256"] != expected or row["set"] != args.set
+                            or row["live"] != live or row["slots"] != 1 << (live - 1).bit_length()):
+                        raise ValueError("driver proved the wrong batch")
+                    row.update(first=i, batch_first=first, batch_size=n,
+                               kind="single" if n == live else "partition-control",
+                               elf_sha256=hashlib.sha256((directory / "program.elf").read_bytes()).hexdigest())
+                    if args.baseline:
+                        row.update(version=version)
+                        if proof is not None and proof != row["proof_sha256"]:
+                            raise ValueError("prover-only comparison changed the proof")
+                        proof = row["proof_sha256"]
+                    print(json.dumps(row, separators=(",", ":")), flush=True)
+                binaries.reverse()
             first += n
 
 
@@ -138,6 +162,11 @@ if __name__ == "__main__":
     parser.add_argument("--set", choices=SIZES, type=int, default=44)
     parser.add_argument("--first", type=int, default=0, help="first test key index")
     parser.add_argument("--counts", type=int, nargs="+", required=True)
-    parser.add_argument("--partition-control", action="store_true",
-                        help="also prove disjoint power-of-two slices of the same batch separately")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--baseline", type=Path,
+                      help="alternate two provers on identical inputs and require matching proof digests")
+    mode.add_argument("--partition-control", action="store_true",
+                      help="also prove disjoint power-of-two slices of the same batch separately")
+    mode.add_argument("--public-work-only", action="store_true",
+                      help="time uncached public derivations only, without generating a proof")
     run(parser.parse_args())
