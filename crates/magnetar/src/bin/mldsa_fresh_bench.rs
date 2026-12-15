@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Measure one verified V17 proof for the fresh-key guest, including zero-padded batches.
+use magnetar::{
+    pcs::{self, flock::FlockSlim, Pcs},
+    runtime::measure,
+    zkvm::prover::{e2e, inputs::guest_parts_trusted},
+};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::{collections::HashSet, path::Path, time::Instant};
+
+#[global_allocator]
+static ALLOCATOR: magnetar::runtime::pool::RoomAllocator = magnetar::runtime::pool::RoomAllocator;
+
+fn sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn main() -> pcs::Result<()> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let [dir, live] = args.as_slice() else {
+        return Err("usage: mldsa_fresh_bench GUEST LIVE_COUNT".into());
+    };
+    let live: usize = live.parse()?;
+    let slots = live.checked_next_power_of_two().ok_or("count overflow")?;
+    let dir = Path::new(dir);
+    let scratch = tempfile::tempdir()?;
+    let env = pcs::KeyEnv {
+        scratch: scratch.path(),
+    };
+    measure::set_enabled(true);
+    let start = Instant::now();
+    let (mut parts, commitment) = guest_parts_trusted::<FlockSlim>(dir, None, &env)?;
+    let lane = parts.key.mldsa_lane().ok_or("missing linked ML-DSA lane")?;
+    if live == 0 || lane.set.message_bytes() != 512 || slots.ilog2() != u32::from(lane.b) {
+        return Err("expected V17 and the smallest power of two covering the batch".into());
+    }
+    // The pinned guest compares *every* verdict with (index < live) and reports (all_match, live).
+    let mut expected = [0u8; 64];
+    expected[0] = 1;
+    expected[8..16].copy_from_slice(&(live as u64).to_le_bytes());
+    if parts.statement.panic || parts.statement.outputs != expected {
+        return Err("wrong live count, bad signature or nonzero padding verdict".into());
+    }
+    let pre = vec![commitment.pre(&env)?];
+    let params = FlockSlim::params(&parts.slots.pcs)?;
+    let pk = FlockSlim::prover_key(&params, &env)?;
+    let vk = FlockSlim::verifier_key(&params, &env)?;
+    parts.cpu.allow_release();
+    let g = parts.take_g();
+    let trace_bytes = g.len() * 16;
+    let t = Instant::now();
+    let (proof, _) = e2e::prove::<FlockSlim>(&pk, &parts.public(), &parts.witness(), g, pre)?;
+    let prove = t.elapsed();
+    let t = Instant::now();
+    e2e::verify_unadmitted::<FlockSlim>(&vk, &parts.public(), Some(&commitment.encoding), &proof)?;
+    let verify = t.elapsed();
+    let total = start.elapsed();
+
+    // Corpus checks are benchmark invariants. They are not part of the verification relation.
+    let records = &parts.advice_w.trusted;
+    let stride = lane.set.record_bytes();
+    if records.len() != slots * stride || records[live * stride..].iter().any(|&x| x != 0) {
+        return Err("wrong advice length or nonzero padding record".into());
+    }
+    let mut seeds = HashSet::new();
+    for record in records.chunks_exact(stride).take(live) {
+        if !seeds.insert(&record[..32]) {
+            return Err("repeated ML-DSA matrix seed in benchmark".into());
+        }
+    }
+    let report = json!({
+        "set": lane.set.id(), "live": live, "slots": slots, "message_bytes": lane.set.message_bytes(),
+        "backend": "flock-slim", "trace_bytes": trace_bytes,
+        "prove_s": prove.as_secs_f64(), "verify_s": verify.as_secs_f64(),
+        "end_to_end_s": total.as_secs_f64(), "proof_bytes": proof.len(),
+        "proof_sha256": sha256(&proof),
+        "records_sha256": sha256(records),
+        "phases": measure::json(&measure::take()),
+    });
+    println!("{report}");
+    Ok(())
+}

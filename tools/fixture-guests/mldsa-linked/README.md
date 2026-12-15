@@ -1,5 +1,51 @@
 # Linked ML-DSA guests (`mldsa-linked-<N>`)
 
+## Fresh public keys and 512-byte messages
+
+Use [fresh.py](fresh.py) to benchmark the V17 lane with independent keys and exact live
+counts, including non-power-of-two batches. Run from the repository root with Python 3.10+,
+Cargo and the Rust RV64 target in `rust-toolchain.toml`.
+
+```sh
+(cd crates/magnetar && cargo build --locked --profile build-fast --bin mldsa_fresh_bench)
+bin=crates/magnetar/target/build-fast/mldsa_fresh_bench
+tool=tools/fixture-guests/mldsa-linked
+export RAYON_NUM_THREADS=16 MAGNETAR_M_LANE_THREADS=8
+python3 "$tool/check_fresh.py" "$bin"
+python3 "$tool/fresh.py" "$bin" --counts 4 5 --partition-control
+```
+
+For the larger runs, allow tens of GiB of RAM. Each JSON line is one verified Flock Slim
+proof in a new process. `--first` selects a zero-based test key index. Counts in one command
+consume consecutive, disjoint ranges, limited by the generator to 8,192 records in total
+including skipped indices. Repeating a command replays the same corpus for comparisons.
+
+```sh
+python3 "$tool/fresh.py" "$bin" --counts 128 1280 --partition-control > fresh44.jsonl
+python3 "$tool/fresh.py" "$bin" --set 87 --first 1408 --counts 128 > fresh87.jsonl
+```
+
+The existing [generator](../mldsa/gen/) signs and verifies each message. The harness checks
+that every live public key has a distinct 32-byte matrix seed. This is a workload property.
+The signature relation still permits repeated keys. `--partition-control` reuses the exact
+records of a padded batch in separate proofs of aligned slices. At 1,280 it emits one
+`single` sample for the target and two `partition-control` samples at 1,024 and 256.
+Only the first proves the entire batch.
+
+Each guest pins its live count and compares every verdict with `index < live`. It outputs
+two little-endian words, success and the live count. The harness checks zero-filled padding
+records and the trusted record digest independently. Applications must pin the guest and
+obtain the expected trusted commitment independently of the prover. The driver uses the
+research verifier `verify_unadmitted`.
+
+`prove_s` times the prover and `end_to_end_s` also includes guest loading, commitments,
+witness generation, key setup and verification. Both exclude corpus preparation, guest
+compilation and diagnostic hashing. `phases` includes process CPU seconds and elapsed seconds.
+The phase scopes overlap. For a prover-only change compare proof hashes for the exact same
+set, guest, records and backend.
+
+## SDK guests
+
 Fixtures for linked ML-DSA mode ([specs/nullstar/mldsa.md](../../../specs/nullstar/mldsa.md) V12). The signatures sit
 in trusted advice and the verdicts in untrusted advice; the ML-DSA lane proves the verifications, so the guest only
 reads verdicts.

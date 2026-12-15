@@ -1,0 +1,143 @@
+"""Benchmark V17 with a disjoint range of deterministic test keys for each batch."""
+import argparse
+import hashlib
+import json
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "asm"))
+from gen_review_elfs import layout
+
+STRIDE = 8192
+SIZES = {44: (1312, 2420), 87: (2592, 4627)}
+
+
+def generate(out, scheme, n):
+    """Use the existing RustCrypto generator. Demand distinct rho, even across batches."""
+    cmd = ["cargo", "run", "--release", "--locked", "--quiet", "--manifest-path",
+           HERE.parent / "mldsa/gen/Cargo.toml"]
+    if scheme == 87:
+        cmd.extend(["--features", "p87"])
+    subprocess.run([*cmd, "--", out, str(n), "=512"], check=True)
+    meta = json.loads((out / "expected.json").read_text())
+    if meta["n"] != n or meta["valid_count"] != n:
+        raise ValueError("expected all valid signatures, unset MLDSA_CASES")
+    batch = (out / "batch.bin").read_bytes()
+    messages = (out / "messages.bin").read_bytes()
+    hashes = (out / "tr.bin").read_bytes()
+    pk, sig = SIZES[scheme]
+    width = pk + 64 + sig
+    header = struct.pack("<I", n)
+    if (batch[:4] != header or messages[:4] != header or len(batch) != 4 + n * width
+            or len(messages) != 4 + n * 516 or len(hashes) != n * 64):
+        raise ValueError("bad generator output")
+    records, seeds = bytearray(), set()
+    for i in range(n):
+        r = batch[4 + i * width:4 + (i + 1) * width]
+        msg = messages[4 + i * 516:4 + (i + 1) * 516]
+        tr = hashes[64 * i:64 * (i + 1)]
+        if r[:32] in seeds or msg[:4] != struct.pack("<I", 512):
+            raise ValueError("reused matrix seed or wrong message length")
+        seeds.add(r[:32])
+        # Generator order is pk || mu || sig. V17 binds pk || sig || mu || tr || M.
+        records.extend((r[:pk] + r[pk + 64:] + r[pk:pk + 64] + tr + msg[4:]).ljust(STRIDE, b"\0"))
+    return records
+
+
+def build(directory, scheme, live, records):
+    if live <= 0 or len(records) != live * STRIDE:
+        raise ValueError("expected exactly one record per live signature")
+    slots = 1 << (live - 1).bit_length()
+    conf = dict(stack_size=8192, heap_size=4096, max_input_size=8, max_output_size=64,
+                max_trusted_advice_size=slots * STRIDE, max_untrusted_advice_size=8 * slots)
+    lane = dict(b=slots.bit_length() - 1, message_bytes=512, set=scheme)
+    (directory / "program.json").write_text(json.dumps(dict(mem_conf=conf, mldsa_lane=lane)))
+    trusted = records.ljust(STRIDE * slots, b"\0")
+    (directory / "trusted_advice.bin").write_bytes(trusted)
+    (directory / "untrusted_advice.bin").write_bytes(struct.pack("<Q", 1) * live + bytes(8 * (slots - live)))
+
+    # OR the mismatches over all slots. An invalid live record cannot be offset by a
+    # valid padding record. Output two little-endian words (success, live count).
+    io = layout(conf, 0)
+    src = directory / "guest.rs"
+    src.write_text(f"""#![no_std]
+#![no_main]
+#[panic_handler] fn panic(_: &core::panic::PanicInfo)->! {{loop{{}}}}
+core::arch::global_asm!(r#"
+.section .text
+.global _start
+_start:
+  li a0, {io['untrusted']}
+  li a1, {io['output']}
+  li t2, {live}
+  li t3, {slots}
+  li t0, 0
+  li t4, 0
+2:
+  ld t1, 0(a0)
+  sltu t5, t0, t2
+  xor t1, t1, t5
+  or t4, t4, t1
+  addi t0,t0,1
+  addi a0,a0,8
+  bne t0,t3,2b
+  seqz t4,t4
+  sd t4,0(a1)
+  sd t2,8(a1)
+  .insn r 0x5b,3,0,zero,zero,zero
+"#);
+""")
+    subprocess.run(["rustc", "--edition=2021", "--target=riscv64imac-unknown-none-elf",
+                    "-Cpanic=abort", "-Copt-level=3", "-Clink-arg=-Ttext=0x80000000",
+                    src, "-o", directory / "program.elf"], check=True)
+    return hashlib.sha256(trusted).hexdigest()
+
+
+def partitions(n):
+    """Aligned power-of-two prefixes. Each is a separate proof in the control."""
+    start = 0
+    while start < n:
+        size = 1 << ((n - start).bit_length() - 1)
+        yield start, size
+        start += size
+
+
+def run(args):
+    end = args.first + sum(args.counts)
+    if args.first < 0 or min(args.counts) <= 0 or end > 8192:
+        raise ValueError("use positive counts and a key range inside [0, 8192)")
+    with tempfile.TemporaryDirectory() as scratch:
+        directory = Path(scratch)
+        records = generate(directory / "gen", args.set, end)
+        first = args.first
+        for n in args.counts:
+            jobs = [(0, n)]
+            if args.partition_control and n.bit_count() > 1:
+                jobs.extend(partitions(n))
+            for offset, live in jobs:
+                i = first + offset
+                expected = build(directory, args.set, live, records[i * STRIDE:(i + live) * STRIDE])
+                row = json.loads(subprocess.check_output([args.binary.resolve(), directory, str(live)]))
+                if (row["records_sha256"] != expected or row["set"] != args.set
+                        or row["live"] != live or row["slots"] != 1 << (live - 1).bit_length()):
+                    raise ValueError("driver proved the wrong batch")
+                row.update(first=i, batch_first=first, batch_size=n,
+                           kind="single" if n == live else "partition-control",
+                           elf_sha256=hashlib.sha256((directory / "program.elf").read_bytes()).hexdigest())
+                print(json.dumps(row, separators=(",", ":")), flush=True)
+            first += n
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--set", choices=SIZES, type=int, default=44)
+    parser.add_argument("--first", type=int, default=0, help="first test key index")
+    parser.add_argument("--counts", type=int, nargs="+", required=True)
+    parser.add_argument("--partition-control", action="store_true",
+                        help="also prove disjoint power-of-two slices of the same batch separately")
+    run(parser.parse_args())
