@@ -243,11 +243,12 @@ jobs:
       fail-fast: false
       matrix:
         log: [17, 20, 25]
-        backend: [whir, flock]
+        backend: [whir, flock, akita]
         kind: [add, mul]
         include:
           - {log: 23, backend: whir, kind: mul-chain}
           - {log: 23, backend: flock, kind: mul-chain}
+          - {log: 23, backend: akita, kind: mul-chain}
           - {log: 23, backend: flock, kind: keccak}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2

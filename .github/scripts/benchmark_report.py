@@ -8,6 +8,7 @@ import statistics
 import subprocess
 
 MARKER = "<!-- trace-benchmarks-v1 -->"
+BACKENDS = {"whir": "WHIR", "flock": "Ligerito", "akita": "Akita / LaBinius"}
 METRICS = (("prove_ms", "Prove ms", 1), ("verify_ms", "Verify ms", 1), ("proof_bytes", "Proof bytes", 1),
            ("prove_peak_bytes", "Prover MiB", 2**20), ("verify_peak_bytes", "Verifier MiB", 2**20))
 
@@ -15,13 +16,14 @@ METRICS = (("prove_ms", "Prove ms", 1), ("verify_ms", "Verify ms", 1), ("proof_b
 def render(directory, base, head):
     lines = [MARKER, "### Trace benchmarks", "",
              f"Target `{base[:12]}` → PR `{head[:12]}`. Each cell shows target → PR and the percent change.",
-             "Medians of three verified proofs per revision on the same runner. Memory is peak resident size "
+             "For each case, both revisions run on the same `GitHubRunner-Large-Public` machine. "
+             "Each value is the median of three verified proofs. Memory is peak resident size "
              "during the call. The driver releases the prover key and witness before measuring verification.",
              "MUL-CHAIN checks both halves of each full product in 8,388,600 guest steps and pads to exactly 2^23 rows.", "",
              "| Guest steps (rounded up) | Backend | Guest | " + " | ".join(name for _, name, _ in METRICS) + " |",
              "|---|---|---|" + "---:|" * len(METRICS)]
-    cases = itertools.product((17, 20, 25), ("whir", "flock"), ("add", "mul"))
-    mul_chain = ((23, backend, "mul-chain") for backend in ("whir", "flock"))
+    cases = itertools.product((17, 20, 25), BACKENDS, ("add", "mul"))
+    mul_chain = ((23, backend, "mul-chain") for backend in BACKENDS)
     for log, backend, guest in itertools.chain(cases, mul_chain):
         path = directory / f"trace-result-{log}-{backend}-{guest}" / "benchmark.json"
         data = json.loads(path.read_text())
@@ -44,8 +46,7 @@ def render(directory, base, head):
         for (before, after), (_, _, divisor) in zip(zip(*values), METRICS):
             precision = 1 if divisor > 1 else 0
             cells.append(f"{before:,.{precision}f} → {after:,.{precision}f} ({100*(after/before-1):+.1f}%)")
-        name = {"whir":"WHIR", "flock":"Ligerito"}[backend]
-        lines.append(f"| 2^{log} | {name} | {guest.upper()} | " + " | ".join(cells) + " |")
+        lines.append(f"| 2^{log} | {BACKENDS[backend]} | {guest.upper()} | " + " | ".join(cells) + " |")
     keccak = json.loads((directory / "trace-result-23-flock-keccak" / "benchmark.json").read_text())
     if (keccak["guest"], keccak["backend"], keccak["log"]) != ("keccak", "flock", 23):
         raise ValueError("wrong Keccak benchmark")

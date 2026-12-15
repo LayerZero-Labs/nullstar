@@ -17,6 +17,7 @@ from gen_mul_chain import MUL_INSTRUCTIONS
 from gen_keccak_shout import generate as generate_keccak
 
 
+CORPUS_BACKENDS = {"whir": "BinaryWhir", "flock": "Ligerito", "akita": "Akita"}
 MUL_CHAIN_SHA256 = "70a508f83199235a8895e34403b8be36f8bd8fb1d4bfdaa4ec953a0f689686bb"
 
 
@@ -71,6 +72,9 @@ def run(binary, directory, backend, log, kind, expected_m):
     report.unlink(missing_ok=True)
     env = dict(os.environ, MAGNETAR_PCS=backend, CORPUS_BENCH_RSS="1", CORPUS_MANIFEST=str(directory / "manifest"),
                CORPUS_SCRATCH=str(directory / "scratch"), CORPUS_OUT=str(report), CORPUS_RELEASE_CPU="1")
+    if backend == "akita":
+        # Reuse the schedule across repetitions, keeping target and PR catalogs separate.
+        env["BINARY_SOURCE_CATALOG_CACHE"] = str(directory)
     subprocess.run([binary, "--ignored", "--exact", "corpus", "--nocapture"], env=env, check=True)
     doc = json.loads(report.read_text())
     proof = doc["i1"]
@@ -78,7 +82,7 @@ def run(binary, directory, backend, log, kind, expected_m):
         raise RuntimeError(proof)
     if not (proof["outputs_match_tracer"] and proof["steps_match_tracer"] and doc["tracer"]["halted"]
             and not doc["tracer"]["panic"] and proof["steps"] == (1 << log) - 8
-            and doc["backend"] == {"whir": "BinaryWhir", "flock": "Ligerito"}[backend]):
+            and doc["backend"] == CORPUS_BACKENDS[backend]):
         raise ValueError(f"unexpected benchmark shape: {doc}")
     if kind == "mul-chain":
         # Paired MUL/MULHU cycles do not appear in the single M table.
@@ -182,11 +186,13 @@ if __name__ == "__main__":
     for name in ("base", "head", "base-bin", "head-bin"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--log", type=int, choices=(17, 20, 23, 25), required=True)
-    parser.add_argument("--backend", choices=("whir", "flock"), required=True)
+    parser.add_argument("--backend", choices=CORPUS_BACKENDS, required=True)
     parser.add_argument("--kind", choices=("mul", "add", "mul-chain", "keccak"), required=True)
     parser.add_argument("--repeats", type=int, choices=range(1, 10), default=3)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.kind == "keccak" and args.backend != "flock":
+        parser.error("the Keccak driver uses Flock Fast")
     with tempfile.TemporaryDirectory() as tmp:
         result = compare(args, Path(tmp).resolve())
     args.output.write_text(json.dumps(result, indent=2) + "\n")
