@@ -48,7 +48,7 @@ defaults:
 jobs:
   prepare-akita-setup:
     name: Prepare shared Akita setup
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 60
     defaults:
       run:
@@ -84,7 +84,7 @@ jobs:
   # it (on main), so they never race on one key.
   build-lib:
     name: Build the library tests
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 60
     defaults:
       run:
@@ -118,7 +118,7 @@ jobs:
 
   build-integration:
     name: Build the integration tests
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 60
     defaults:
       run:
@@ -161,7 +161,7 @@ jobs:
   build-trace-bundle:
     name: Build the trace benchmark binaries
     if: github.event_name != 'merge_group'
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 60
     defaults:
       run:
@@ -183,21 +183,41 @@ jobs:
       - name: Build the corpus and module_bench at the exact revision
         env:
           REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          TARGET: ${{ github.event.pull_request.base.sha }}
         run: |
           test "$(git rev-parse HEAD)" = "$REVISION"
+          # Builds corpus and module_bench of the sources in the current directory into $1. Building an integration
+          # test also builds the package's binaries, module_bench among them.
+          bundle() {
+            cargo test --profile build-fast --config "$TRACE_BENCH_CONFIG" --locked --test corpus --no-run \
+              --message-format=json-render-diagnostics |
+              jq -r 'select(.reason == "compiler-artifact" and .executable != null and
+                  ((.target.name == "corpus" and .profile.test) or .target.name == "module_bench")) |
+                "\(.target.name) \(.executable)"' |
+              while read -r name exe; do cp "$exe" "$1/$name"; done
+            test -x "$1/module_bench"
+            test -x "$1/corpus"
+          }
           out="$RUNNER_TEMP/trace-bundle"
           mkdir -p "$out"
-          # Building an integration test also builds the package's binaries, module_bench among them.
-          cargo test --profile build-fast --config "$TRACE_BENCH_CONFIG" --locked --test corpus --no-run \
-            --message-format=json-render-diagnostics |
-            jq -r 'select(.reason == "compiler-artifact" and .executable != null and
-                ((.target.name == "corpus" and .profile.test) or .target.name == "module_bench")) |
-              "\(.target.name) \(.executable)"' |
-            while read -r name exe; do cp "$exe" "$out/$name"; done
-          test -x "$out/module_bench"
-          test -x "$out/corpus"
+          bundle "$out"
           echo "$REVISION" > "$out/revision"
           echo "build-fast --config $TRACE_BENCH_CONFIG" > "$out/build"
+          # When the driver changes, compile it once against the exact target
+          # sources too. Never compare a new workload with an older driver's default.
+          if [[ -n "$TARGET" ]] && ! git cat-file -e "$TARGET^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$TARGET"
+          fi
+          if [[ -n "$TARGET" ]] && ! git diff --quiet "$TARGET" "$REVISION" -- src/bin/module_bench.rs; then
+            git worktree add --detach "$RUNNER_TEMP/module-base" "$TARGET"
+            root="$RUNNER_TEMP/module-base/crates/magnetar"
+            cp src/bin/module_bench.rs "$root/src/bin/module_bench.rs"
+            export CARGO_TARGET_DIR="$PWD/target"
+            mkdir -p "$RUNNER_TEMP/module-base-bin"
+            (cd "$root" && bundle "$RUNNER_TEMP/module-base-bin")
+            cp "$RUNNER_TEMP/module-base-bin/module_bench" "$out/base-module_bench"
+            echo "$TARGET" > "$out/base-revision"
+          fi
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: trace-corpus-rss-${{ github.event.pull_request.head.sha || github.sha }}
@@ -221,10 +241,14 @@ jobs:
           cd "$RUNNER_TEMP/base-source/crates/magnetar"
           out="$RUNNER_TEMP/instrumented-base"
           mkdir -p "$out"
+          # The same build as the bundle step's: one corpus build also yields module_bench.
           cargo test --profile build-fast --config "$TRACE_BENCH_CONFIG" --locked --test corpus --no-run \
             --message-format=json-render-diagnostics |
-            jq -r 'select(.reason == "compiler-artifact" and .target.name == "corpus" and .profile.test) | .executable' |
-            while read -r exe; do cp "$exe" "$out/corpus"; done
+            jq -r 'select(.reason == "compiler-artifact" and .executable != null and
+                ((.target.name == "corpus" and .profile.test) or .target.name == "module_bench")) |
+              "\(.target.name) \(.executable)"' |
+            while read -r name exe; do cp "$exe" "$out/$name"; done
+          test -x "$out/module_bench"
           test -x "$out/corpus"
           echo "$TARGET" > "$out/revision"
           echo "build-fast --config $TRACE_BENCH_CONFIG" > "$out/build"
@@ -239,11 +263,12 @@ jobs:
   benchmark-base:
     name: Find target benchmark build
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     permissions:
       actions: read
       contents: read
     outputs:
+      matrix: ${{ steps.cases.outputs.matrix }}
       source: ${{ steps.base.outputs.source }}
       artifact: ${{ steps.base.outputs.id }}
       run: ${{ steps.base.outputs.run }}
@@ -251,6 +276,12 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - name: Test the workload matrix and PR report
+        run: python3 tools/ci/test_trace_benchmark.py
+      - id: cases
+        run: |
+          matrix=$(python3 .github/scripts/benchmark_cases.py)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
       - id: base
         env:
           GH_TOKEN: ${{ github.token }}
@@ -261,21 +292,14 @@ jobs:
     name: Trace 2^${{ matrix.log }} / ${{ matrix.backend }} / ${{ matrix.kind }}
     if: github.event_name == 'pull_request'
     needs: [build-trace-bundle, benchmark-base]
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 90
     permissions:
       actions: read
       contents: read
     strategy:
       fail-fast: false
-      matrix:
-        log: [17, 20, 25]
-        backend: [whir, flock]
-        kind: [add, mul]
-        include:
-          - {log: 23, backend: whir, kind: mul-chain}
-          - {log: 23, backend: flock, kind: mul-chain}
-          - {log: 23, backend: flock, kind: keccak}
+      matrix: ${{ fromJSON(needs.benchmark-base.outputs.matrix) }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -301,6 +325,7 @@ jobs:
           LOG: ${{ matrix.log }}
           BACKEND: ${{ matrix.backend }}
           KIND: ${{ matrix.kind }}
+          DRIVER: ${{ matrix.driver }}
         run: |
           test "$(cat "$RUNNER_TEMP/head/revision")" = "$HEAD_SHA"
           test "$(cat "$RUNNER_TEMP/base/revision")" = "$BASE_BUILD_SHA"
@@ -308,30 +333,21 @@ jobs:
           if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
           fi
-          driver=corpus
+          base="$RUNNER_TEMP/base/$DRIVER"
           # Bundles built before build-trace-bundle's codegen setting carry no build file.
           base_build="$(cat "$RUNNER_TEMP/base/build" 2>/dev/null || echo build-fast)"
-          if [[ "$KIND" == keccak ]]; then
-            driver=module_bench
-            # A retained target bundle can predate packaging the driver.
-            if [[ ! -f "$RUNNER_TEMP/base/$driver" ]] && git cat-file -e "$BASE_SHA:crates/magnetar/src/bin/module_bench.rs" 2>/dev/null; then
-              git worktree add --detach "$RUNNER_TEMP/target-source" "$BASE_SHA"
-              (cd "$RUNNER_TEMP/target-source/crates/magnetar" &&
-                cargo test --profile build-fast --config "$TRACE_BENCH_CONFIG" --locked --test corpus --no-run \
-                  --message-format=json-render-diagnostics |
-                jq -r 'select(.reason == "compiler-artifact" and .target.name == "module_bench" and .executable) | .executable' |
-                while read -r exe; do cp "$exe" "$RUNNER_TEMP/base/$driver"; done)
-              test -f "$RUNNER_TEMP/base/$driver"
-              base_build="$(cat "$RUNNER_TEMP/head/build")"
-            fi
+          head_build="$(cat "$RUNNER_TEMP/head/build")"
+          if [[ "$DRIVER" == module_bench && -f "$RUNNER_TEMP/head/base-revision" ]]; then
+            test "$(cat "$RUNNER_TEMP/head/base-revision")" = "$BASE_SHA"
+            base="$RUNNER_TEMP/head/base-module_bench"
+            base_build="$head_build"
           fi
-          if [[ "$base_build" != "$(cat "$RUNNER_TEMP/head/build")" ]]; then
-            echo "::warning::The target was built with '$base_build', this PR with '$(cat "$RUNNER_TEMP/head/build")': deltas include codegen differences."
+          if [[ "$base_build" != "$head_build" ]]; then
+            echo "::warning::The target was built with '$base_build', this PR with '$head_build': deltas include codegen differences."
           fi
-          chmod +x "$RUNNER_TEMP/head/$driver"
-          if [[ -f "$RUNNER_TEMP/base/$driver" ]]; then chmod +x "$RUNNER_TEMP/base/$driver"; fi
+          chmod +x "$RUNNER_TEMP/head/$DRIVER" "$base"
           python3 tools/ci/trace_benchmark.py --base "$BASE_SHA" --head "$HEAD_SHA" \
-            --base-bin "$RUNNER_TEMP/base/$driver" --head-bin "$RUNNER_TEMP/head/$driver" \
+            --base-bin "$base" --head-bin "$RUNNER_TEMP/head/$DRIVER" \
             --log "$LOG" --backend "$BACKEND" --kind "$KIND" --output benchmark.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -343,7 +359,7 @@ jobs:
     name: Post trace benchmark comparison
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     needs: trace-benchmark
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     permissions:
       contents: read
       pull-requests: write
@@ -365,7 +381,7 @@ jobs:
   library-e2e:
     name: ${{ matrix.name }}
     needs: [build-lib, prepare-akita-setup]
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 90
     # The robustness test times each rejection. Give it a runner without competing guest proofs.
     strategy:
@@ -413,7 +429,7 @@ jobs:
       fail-fast: false
       matrix:
         backend: [whir, flock]
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 60
     defaults: &integration-defaults
       run:
@@ -482,7 +498,7 @@ jobs:
   full-tests-akita:
     name: Full tests (akita)
     needs: [build-integration, prepare-akita-setup]
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 60
     strategy:
       matrix:
@@ -494,7 +510,7 @@ jobs:
     name: Full tests gate
     if: always()
     needs: [prepare-akita-setup, build-lib, build-integration, library-e2e, full-tests, full-tests-akita]
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 5
     steps:
       - name: Require every build and test to pass
@@ -509,7 +525,7 @@ jobs:
     name: Report the nightly result
     needs: [gate]
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.nightly }}
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 5
     permissions:
       issues: write

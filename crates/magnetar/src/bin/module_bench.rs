@@ -1,6 +1,6 @@
-//! Prove and verify a guest Keccak-256 chain with the compact permutation table.
+//! Prove and verify a checked Keccak chain, a Reth block, or a linked ML-DSA batch.
 use magnetar::{
-    pcs::{self, flock::FlockFast, Pcs},
+    pcs::{self, flock::FlockFast, BackendId, Pcs},
     zkvm::prover::{assemble, e2e, inputs::load_guest, keccak_shout, templates},
 };
 use sha3::{Digest, Keccak256, Sha3_256};
@@ -11,59 +11,170 @@ static ALLOCATOR: magnetar::runtime::pool::RoomAllocator = magnetar::runtime::po
 
 fn main() -> pcs::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let [directory, count, mode] = args.as_slice() else {
-        return Err("usage: module_bench GUEST CHAIN_LENGTH --checked-stores|--shout".into());
+    let [directory, arg, mode] = args.as_slice() else {
+        return Err("usage: module_bench GUEST (CALLS --checked-stores|CALLS --shout|FIXTURE --reth|COUNT --linked)".into());
     };
-    let count: usize = count.parse()?;
-    let mut expected = [0u8; 32];
-    for _ in 0..count {
-        expected = Keccak256::digest(expected).into();
-    }
-    let (elf, config, mut fixture) = load_guest(Path::new(directory), None)?;
-    let start = Instant::now();
-    let (provider, calls) = keccak_shout::prepare(&elf, &config, &mut fixture, 0, 1 << 30)?;
-    let provider = match mode.as_str() {
-        "--checked-stores" => provider.checked_stores(),
-        "--shout" => provider,
-        _ => return Err("unknown Keccak input binding".into()),
+    let dir = Path::new(directory);
+    // Keep the original Keccak CLI's Flock Fast default. Other guests use the corpus profiles.
+    let keccak = matches!(mode.as_str(), "--checked-stores" | "--shout");
+    let backend = if keccak && std::env::var_os(pcs::DEFAULT_ENV).is_none() {
+        BackendId::Ligerito
+    } else {
+        pcs::default_backend()?
     };
-    let providers: &[&dyn templates::TemplateProvider] = &[
-        &provider,
-        &templates::virt::Virtual,
-        &templates::system::System,
-        &templates::traps::Traps,
-        &templates::atomic::Atomics,
-    ];
-    let (mut parts, facts) =
-        assemble::parts_from_elf::<FlockFast>(&elf, config, &fixture, providers)?;
-    drop(fixture);
-    if parts.statement.outputs != expected || parts.statement.panic {
-        return Err("incorrect guest digest or guest panic".into());
+    match backend {
+        #[cfg(feature = "pcs-whir")]
+        BackendId::BinaryWhir => run::<pcs::hash::DefaultHash>(dir, arg, mode),
+        #[cfg(feature = "pcs-akita")]
+        BackendId::Akita => run::<pcs::Akita>(dir, arg, mode),
+        BackendId::Ligerito if keccak => run::<FlockFast>(dir, arg, mode),
+        BackendId::Ligerito => run::<pcs::flock::DefaultFlock>(dir, arg, mode),
+        #[cfg(not(all(feature = "pcs-whir", feature = "pcs-akita")))]
+        _ => Err("requested backend was not built".into()),
     }
-    assert_eq!(parts.slots.pcs.slots().len(), 1);
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn run<B: Pcs>(dir: &Path, arg: &str, mode: &str) -> pcs::Result<()> {
+    let input = (mode == "--reth").then(|| Path::new(arg));
+    let (elf, config, mut fixture) = load_guest(dir, input)?;
     let env = pcs::KeyEnv {
         scratch: &std::env::temp_dir(),
     };
-    let params = FlockFast::params(&parts.slots.pcs)?;
-    let pk = FlockFast::prover_key(&params, &env)?;
-    let vk = FlockFast::verifier_key(&params, &env)?;
+    let mut pre = Vec::new();
+    let mut trusted = None;
+    let mut details = String::new();
+    let mut expected = [0u8; 32];
+    if matches!(mode, "--checked-stores" | "--shout") {
+        for _ in 0..arg.parse::<usize>()? {
+            expected = Keccak256::digest(expected).into();
+        }
+    }
+    let start = Instant::now();
+    let (mut parts, facts) = match mode {
+        "--reth" => {
+            let (parts, facts, program) = assemble::parts_from_elf_committed::<B>(
+                &elf,
+                config,
+                &fixture,
+                templates::STANDARD_PROVIDERS,
+                &env,
+            )?;
+            pre.push(program.precommitment);
+            (parts, facts)
+        }
+        "--linked" => {
+            let commitment =
+                assemble::TrustedCommitment::<B>::new(&config, &fixture.trusted_advice, &env)?;
+            let program = assemble::Preprocessed::<B>::full_from_json(
+                &elf,
+                &std::fs::read(dir.join("program.json"))?,
+                templates::STANDARD_PROVIDERS,
+            )?;
+            let (parts, facts, _) = program.parts_trusted(&fixture, &commitment)?;
+            let lane = parts.key.mldsa_lane().ok_or("missing ML-DSA lane")?;
+            let (_, witness) = parts.mldsa.as_ref().ok_or("missing ML-DSA witness")?;
+            let count = 1usize << lane.b;
+            if count != arg.parse::<usize>()? || witness.verdict_words() != fixture.untrusted_advice
+            {
+                return Err("unexpected ML-DSA batch or verdicts".into());
+            }
+            pre.push(commitment.pre(&env)?);
+            trusted = Some(commitment.encoding);
+            details = format!(
+                "set={} count={count} message_bytes={}",
+                lane.set.id(),
+                lane.set.message_bytes()
+            );
+            (parts, facts)
+        }
+        "--checked-stores" | "--shout" => {
+            let (provider, calls) = keccak_shout::prepare(&elf, &config, &mut fixture, 0, 1 << 30)?;
+            let provider = if mode == "--checked-stores" {
+                provider.checked_stores()
+            } else {
+                provider
+            };
+            let providers: &[&dyn templates::TemplateProvider] = &[
+                &provider,
+                &templates::virt::Virtual,
+                &templates::system::System,
+                &templates::traps::Traps,
+                &templates::atomic::Atomics,
+            ];
+            let (parts, facts) = assemble::parts_from_elf::<B>(&elf, config, &fixture, providers)?;
+            if calls != arg.parse::<usize>()? || parts.statement.outputs != expected {
+                return Err("incorrect Keccak call count or guest digest".into());
+            }
+            details = format!("calls={calls} digest={}", hex(&expected));
+            (parts, facts)
+        }
+        _ => return Err("unknown workload".into()),
+    };
+    drop(fixture);
+    if parts.statement.panic {
+        return Err("guest panicked".into());
+    }
+    // Count real fetches before proving can release the CPU trace. Exclude
+    // this diagnostic pass from both the prover and end-to-end timers.
+    let census = Instant::now();
+    if mode == "--reth" {
+        details = reth_profile(&parts, facts.halt_cycle + 1);
+    }
+    let census_time = census.elapsed();
+    let params = B::params(&parts.slots.pcs)?;
+    let pk = B::prover_key(&params, &env)?;
+    let vk = B::verifier_key(&params, &env)?;
     parts.cpu.allow_release();
     let g = parts.take_g();
     let t = Instant::now();
-    let (proof, _) = e2e::prove::<FlockFast>(&pk, &parts.public(), &parts.witness(), g, vec![])?;
+    let (proof, _) = e2e::prove::<B>(&pk, &parts.public(), &parts.witness(), g, pre)?;
     let proving = t.elapsed().as_secs_f64();
     let t = Instant::now();
-    e2e::verify_unadmitted::<FlockFast>(&vk, &parts.public(), None, &proof)?;
+    e2e::verify_unadmitted::<B>(&vk, &parts.public(), trusted.as_deref(), &proof)?;
     let verification = t.elapsed().as_secs_f64();
-    let total = start.elapsed().as_secs_f64();
+    let total = (start.elapsed() - census_time).as_secs_f64();
     if let Some(path) = std::env::var_os("MAGNETAR_BENCH_PROOF_OUT") {
         std::fs::write(path, &proof)?;
     }
-    let mut inputs = Sha3_256::new();
-    for entry in parts.advice_w.untrusted.chunks_exact(512).take(calls) {
-        inputs.update(&entry[..200]);
+    if matches!(mode, "--checked-stores" | "--shout") {
+        let mut inputs = Sha3_256::new();
+        for entry in parts
+            .advice_w
+            .untrusted
+            .chunks_exact(512)
+            .take(arg.parse()?)
+        {
+            inputs.update(&entry[..200]);
+        }
+        details.push_str(&format!(" inputs_sha3_256={}", hex(&inputs.finalize())));
     }
-    let hex = |s: &[u8]| s.iter().map(|x| format!("{x:02x}")).collect::<String>();
-    println!("calls={calls} active_rows={} padded_rows={} proof_bytes={} prove_s={proving:.6} verify_s={verification:.6} end_to_end_s={total:.6} digest={} inputs_sha3_256={}", facts.halt_cycle + 1, 1usize << parts.params.n, proof.len(), hex(&expected),hex(&inputs.finalize()));
+    println!("backend={:?} steps={} active_rows={} padded_rows={} proof_bytes={} prove_s={proving:.6} verify_s={verification:.6} end_to_end_s={total:.6} outputs={} {details}",
+        B::ID, facts.steps, facts.halt_cycle + 1, 1usize << facts.n, proof.len(), hex(&parts.statement.outputs));
     Ok(())
+}
+
+fn reth_profile(parts: &magnetar::zkvm::prover::inputs::ProverInputs, active: usize) -> String {
+    use magnetar::zkvm::{prover::table::wvec::kflag, rom::MOp};
+    let (mut loads, mut stores, mut branches, mut mult, mut div_rem) =
+        (0usize, 0usize, 0usize, 0usize, 0usize);
+    for &pc in &parts.cpu.trace.fetch.read()[..active] {
+        let row = parts.table.fetch(u64::from(pc));
+        loads += usize::from(row.flags & kflag::LD != 0);
+        stores += usize::from(row.flags & kflag::STORE != 0);
+        branches += usize::from(row.flags & (kflag::BR_EQ | kflag::BR_LT) != 0);
+        match MOp::from_mop(row.mop) {
+            Some(MOp::Mul | MOp::Mulhu | MOp::Mulh | MOp::Mulhsu | MOp::Mulw) => mult += 1,
+            Some(_) => div_rem += 1,
+            None => {}
+        }
+    }
+    // Unpaired M cycles are in the single table. Its padding points at the stall row.
+    let stall = (1usize << parts.params.n) - 1;
+    let singles = parts.tau.iter().filter(|&&t| t as usize != stall).count();
+    let paired = mult + div_rem - singles;
+    format!("loads={loads} stores={stores} branches={branches} mul={mult} div_rem={div_rem} paired_cycles={paired}")
 }
