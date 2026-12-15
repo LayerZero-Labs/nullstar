@@ -45,7 +45,7 @@ defaults:
 jobs:
   prepare-akita-setup:
     name: Prepare shared Akita setup
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 60
     defaults:
       run:
@@ -81,7 +81,7 @@ jobs:
   # it (on main), so they never race on one key.
   build-lib:
     name: Build the library tests
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 60
     defaults:
       run:
@@ -115,7 +115,7 @@ jobs:
 
   build-integration:
     name: Build the integration tests
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 60
     defaults:
       run:
@@ -154,6 +154,7 @@ jobs:
         if: github.event_name != 'merge_group'
         env:
           REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          TARGET: ${{ github.event.pull_request.base.sha }}
         run: |
           out="$RUNNER_TEMP/trace-bundle"
           mkdir -p "$out"
@@ -172,6 +173,17 @@ jobs:
           test -x "$out/module_bench"
           test -x "$out/corpus"
           echo "$REVISION" > "$out/revision"
+          # When the driver changes, compile it once against the exact target
+          # sources too. Never compare a new workload with an older driver's default.
+          if [[ -n "$TARGET" ]] && ! git diff --quiet "$TARGET" "$REVISION" -- src/bin/module_bench.rs; then
+            git worktree add --detach "$RUNNER_TEMP/module-base" "$TARGET"
+            root="$RUNNER_TEMP/module-base/crates/magnetar"
+            cp src/bin/module_bench.rs "$root/src/bin/module_bench.rs"
+            export CARGO_TARGET_DIR="$PWD/target"
+            (cd "$root" && cargo build --locked --profile build-fast --bin module_bench)
+            cp "$CARGO_TARGET_DIR/build-fast/module_bench" "$out/base-module_bench"
+            echo "$TARGET" > "$out/base-revision"
+          fi
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: github.event_name != 'merge_group'
         with:
@@ -200,6 +212,8 @@ jobs:
             jq -r 'select(.reason == "compiler-artifact" and .target.name == "corpus" and .profile.test) | .executable' |
             while read -r exe; do cp "$exe" "$out/corpus"; done
           test -x "$out/corpus"
+          cargo build --locked --profile build-fast --bin module_bench
+          cp "$CARGO_TARGET_DIR/build-fast/module_bench" "$out/module_bench"
           echo "$TARGET" > "$out/revision"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: github.event_name == 'workflow_dispatch' && inputs.benchmark_target != ''
@@ -212,11 +226,12 @@ jobs:
   benchmark-base:
     name: Find target benchmark build
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     permissions:
       actions: read
       contents: read
     outputs:
+      matrix: ${{ steps.cases.outputs.matrix }}
       source: ${{ steps.base.outputs.source }}
       artifact: ${{ steps.base.outputs.id }}
       run: ${{ steps.base.outputs.run }}
@@ -224,6 +239,12 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - name: Test the workload matrix and PR report
+        run: python3 tools/ci/test_trace_benchmark.py
+      - id: cases
+        run: |
+          matrix=$(python3 .github/scripts/benchmark_cases.py)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
       - id: base
         env:
           GH_TOKEN: ${{ github.token }}
@@ -234,21 +255,14 @@ jobs:
     name: Trace 2^${{ matrix.log }} / ${{ matrix.backend }} / ${{ matrix.kind }}
     if: github.event_name == 'pull_request'
     needs: [build-integration, benchmark-base]
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 90
     permissions:
       actions: read
       contents: read
     strategy:
       fail-fast: false
-      matrix:
-        log: [17, 20, 25]
-        backend: [whir, flock]
-        kind: [add, mul]
-        include:
-          - {log: 23, backend: whir, kind: mul-chain}
-          - {log: 23, backend: flock, kind: mul-chain}
-          - {log: 23, backend: flock, kind: keccak}
+      matrix: ${{ fromJSON(needs.benchmark-base.outputs.matrix) }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -274,6 +288,7 @@ jobs:
           LOG: ${{ matrix.log }}
           BACKEND: ${{ matrix.backend }}
           KIND: ${{ matrix.kind }}
+          DRIVER: ${{ matrix.driver }}
         run: |
           test "$(cat "$RUNNER_TEMP/head/revision")" = "$HEAD_SHA"
           test "$(cat "$RUNNER_TEMP/base/revision")" = "$BASE_BUILD_SHA"
@@ -281,20 +296,14 @@ jobs:
           if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
           fi
-          driver=corpus
-          if [[ "$KIND" == keccak ]]; then
-            driver=module_bench
-            # A retained target bundle can predate packaging the driver.
-            if [[ ! -f "$RUNNER_TEMP/base/$driver" ]] && git cat-file -e "$BASE_SHA:crates/magnetar/src/bin/module_bench.rs" 2>/dev/null; then
-              git worktree add --detach "$RUNNER_TEMP/target-source" "$BASE_SHA"
-              (cd "$RUNNER_TEMP/target-source/crates/magnetar" && cargo build --profile build-fast --locked --bin module_bench)
-              cp "$RUNNER_TEMP/target-source/crates/magnetar/target/build-fast/module_bench" "$RUNNER_TEMP/base/$driver"
-            fi
+          base="$RUNNER_TEMP/base/$DRIVER"
+          if [[ "$DRIVER" == module_bench && -f "$RUNNER_TEMP/head/base-revision" ]]; then
+            test "$(cat "$RUNNER_TEMP/head/base-revision")" = "$BASE_SHA"
+            base="$RUNNER_TEMP/head/base-module_bench"
           fi
-          chmod +x "$RUNNER_TEMP/head/$driver"
-          if [[ -f "$RUNNER_TEMP/base/$driver" ]]; then chmod +x "$RUNNER_TEMP/base/$driver"; fi
+          chmod +x "$RUNNER_TEMP/head/$DRIVER" "$base"
           python3 tools/ci/trace_benchmark.py --base "$BASE_SHA" --head "$HEAD_SHA" \
-            --base-bin "$RUNNER_TEMP/base/$driver" --head-bin "$RUNNER_TEMP/head/$driver" \
+            --base-bin "$base" --head-bin "$RUNNER_TEMP/head/$DRIVER" \
             --log "$LOG" --backend "$BACKEND" --kind "$KIND" --output benchmark.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -306,7 +315,7 @@ jobs:
     name: Post trace benchmark comparison
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     needs: trace-benchmark
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     permissions:
       contents: read
       pull-requests: write
@@ -328,7 +337,7 @@ jobs:
   library-e2e:
     name: ${{ matrix.name }}
     needs: [build-lib, prepare-akita-setup]
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 90
     # The robustness test times each rejection. Give it a runner without competing guest proofs.
     strategy:
@@ -376,7 +385,7 @@ jobs:
       fail-fast: false
       matrix:
         backend: [whir, flock]
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 60
     defaults: &integration-defaults
       run:
@@ -445,7 +454,7 @@ jobs:
   full-tests-akita:
     name: Full tests (akita)
     needs: [build-integration, prepare-akita-setup]
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 60
     strategy:
       matrix:
@@ -457,7 +466,7 @@ jobs:
     name: Full tests gate
     if: always()
     needs: [prepare-akita-setup, build-lib, build-integration, library-e2e, full-tests, full-tests-akita]
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 5
     steps:
       - name: Require every build and test to pass
@@ -472,7 +481,7 @@ jobs:
     name: Report the nightly result
     needs: [gate]
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.nightly }}
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 5
     permissions:
       issues: write

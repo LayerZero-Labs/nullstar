@@ -1,0 +1,32 @@
+"""The PR benchmark matrix and the allowlist used when rendering fork artifacts."""
+import json
+
+BACKENDS = {"whir": "WHIR", "flock": "Ligerito", "akita": "Akita / LaBinius"}
+SYNTHETIC = [(log, kind) for log in (17, 20, 25) for kind in ("add", "mul")]
+SYNTHETIC += [(23, "mul-chain"), (24, "dense-mul")]
+DENSE_STEPS = 8_519_712
+DENSE_MULS = 8_388_608
+KECCAK_CALLS = 100_000
+# Padded CPU log and mainnet block number. The witness and expected roots live with the ELF.
+RETH = [(25, 26439257), (26, 26447715), (27, 26442479), (27, 26633558)]
+# The linked guests hash 512-byte messages in the VM and verify the batch in the lane.
+LINKED = {f"mldsa{scheme}-{count}": (scheme, count)
+          for scheme in (44, 87) for count in (4, 128)}
+APPLICATIONS = [(log, f"reth-{number}") for log, number in RETH]
+APPLICATIONS += [(17 if count == 4 else 22, kind) for kind, (_, count) in LINKED.items()]
+APPLICATIONS += [(23, "keccak")]
+PROFILE = ("loads", "stores", "branches", "mul", "div_rem", "paired_cycles")
+PHASES = {"m.router": "M router", "mul.bitz": "MUL BitZ", "mul.fpcheck": "MUL fpcheck",
+          "pcs.commit": "PCS commit", "pcs.open": "PCS open"}
+
+
+def matrix():
+    return {"include": [
+        dict(log=log, kind=kind, backend=backend, driver=driver)
+        for cases, driver in ((APPLICATIONS, "module_bench"), (SYNTHETIC, "corpus"))
+        for log, kind in cases for backend in BACKENDS
+    ]}
+
+
+if __name__ == "__main__":
+    print(json.dumps(matrix(), separators=(",", ":")))
