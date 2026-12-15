@@ -78,7 +78,8 @@ impl ByteSlots {
 pub(super) enum ChildValues {
     /// Per address byte: (L, R) contribution of the byte's children.
     Bytes(Vec<[[K; 2]; 256]>),
-    Wide { e: Vec<K>, factors: Vec<[Vec<K>; 2]> },
+    /// Two 16-bit children. Each product includes its scale in the first byte.
+    Wide([Box<[K; 256]>; 4]),
 }
 
 impl ChildValues {
@@ -108,19 +109,37 @@ impl ChildValues {
         }
         assert_eq!(w, 16);
         // Child c's value is the product over its two bytes of prod_k f_{16c + 8h + k}(bit k).
-        let factors = (0..child_tabs.len()).map(|c| [0, 1].map(|h| gate_tables_at(rho, d, 16 * c + 8 * h, 8))).collect();
-        ChildValues::Wide { e: e.to_vec(), factors }
+        assert_eq!((child_tabs.len(), e.len()), (2, 1));
+        let mut factors: [Box<[K; 256]>; 4] = std::array::from_fn(|i| {
+            gate_tables_at(rho, d, 8 * i, 8).into_boxed_slice().try_into().unwrap()
+        });
+        if e[0] != one() {
+            Self::scale_wide(&mut factors, e[0]);
+        }
+        ChildValues::Wide(factors)
+    }
+
+    fn scale_wide(factors: &mut [Box<[K; 256]>; 4], f: K) {
+        for t in factors.iter_mut().step_by(2) {
+            for v in t.iter_mut() {
+                *v *= f;
+            }
+        }
     }
 
     /// The values times f (both are linear in the tables).
     pub(super) fn scaled(&self, f: K) -> Self {
         match self {
             ChildValues::Bytes(tabs) => ChildValues::Bytes(tabs.iter().map(|t| t.map(|[x, y]| [f * x, f * y])).collect()),
-            ChildValues::Wide { e, factors } => ChildValues::Wide { e: e.iter().map(|&x| f * x).collect(), factors: factors.clone() },
+            ChildValues::Wide(t) => {
+                let mut scaled = t.clone();
+                Self::scale_wide(&mut scaled, f);
+                ChildValues::Wide(scaled)
+            }
         }
     }
 
-    #[inline]
+    #[inline(always)]
     pub(super) fn at(&self, a: u32) -> (K, K) {
         match self {
             ChildValues::Bytes(tabs) => {
@@ -132,17 +151,9 @@ impl ChildValues {
                 }
                 (l, r)
             }
-            ChildValues::Wide { e, factors } => {
-                let v = |c: usize| {
-                    let x = (a >> (16 * c)) as usize;
-                    factors[c][0][x & 0xff] * factors[c][1][(x >> 8) & 0xff]
-                };
-                let (mut l, mut r) = (zero(), zero());
-                for (i, &ei) in e.iter().enumerate() {
-                    l += ei * v(2 * i);
-                    r += ei * v(2 * i + 1);
-                }
-                (l, r)
+            ChildValues::Wide([x, y, z, w]) => {
+                let [i, j, k, m] = a.to_le_bytes().map(usize::from);
+                (x[i] * y[j], z[k] * w[m])
             }
         }
     }
@@ -150,13 +161,14 @@ impl ChildValues {
 
 /// prod_{k < w} f_{t0 + k}(bit k of m) for m < 2^w (padded leaves are 1).
 pub(super) fn gate_tables_at(rho: &[K], d: usize, t0: usize, w: usize) -> Vec<K> {
-    let mut tab = vec![one(); 1 << w];
-    for k in 0..w {
-        let t = t0 + k;
-        let (f0, f1) = if t < d { (one() + rho[t], rho[t]) } else { (one(), one()) };
-        for (m, v) in tab.iter_mut().enumerate() {
-            *v *= if (m >> k) & 1 == 0 { f0 } else { f1 };
-        }
+    // Each new live bit expands the partial products once. Padded bits
+    // contribute one for either selector and just duplicate the table.
+    let bits = d.saturating_sub(t0).min(w);
+    let start = t0.min(d);
+    let mut tab = eq_table(&rho[start..start + bits]);
+    tab.reserve_exact((1 << w) - tab.len());
+    for _ in bits..w {
+        tab.extend_from_within(..);
     }
     tab
 }
@@ -276,6 +288,35 @@ fn byte_products_match_direct_sum() {
                     direct.1 += weight * y;
                 }
                 assert_eq!(h.isum(&bs, nrest), direct, "d={d}, layer={layer}, round={j}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn scaled_children_match_gate_products() {
+    use crate::protocol::TestRng;
+    let mut rng = TestRng(0x80);
+    for d in [3, 8, 11, 16, 17, 23, 24, 31, 32] {
+        let rho = rng.ks(d);
+        for l in 0..log_d(d) {
+            let w = 1 << l;
+            let tabs = gate_tables(&rho, d, l);
+            let e = rng.ks(tabs.len() / 2);
+            let values = ChildValues::new(&rho, d, &tabs, &e, w);
+            for f in [zero(), one(), rng.ks(1)[0]] {
+                let scaled = values.scaled(f);
+                for _ in 0..19 {
+                    let a = rng.next_u64() as u32;
+                    let at = |c: usize| {
+                        (c * w..((c + 1) * w).min(d)).fold(one(), |v, i| {
+                            v * if (a >> i) & 1 == 1 { rho[i] } else { one() + rho[i] }
+                        })
+                    };
+                    let value = |j: usize| e.iter().enumerate().fold(zero(), |x, (i, &b)| x + b * at(2 * i + j));
+                    assert_eq!(scaled.at(a), (f * value(0), f * value(1)));
+                }
             }
         }
     }

@@ -105,6 +105,7 @@ fn run<B: Pcs>(dir: &Path, live: usize) -> pcs::Result<()> {
         }
     }
     let report = json!({
+        "trace_layout": if lane.shared_trace { "shared-v1" } else { "legacy" },
         "set": lane.set.id(), "live": live, "slots": slots, "message_bytes": lane.set.message_bytes(),
         "backend": if B::ID == BackendId::Ligerito { "flock-slim" } else { B::ID.name() }, "trace_bytes": trace_bytes,
         "prove_s": prove.as_secs_f64(), "verify_s": verify.as_secs_f64(),

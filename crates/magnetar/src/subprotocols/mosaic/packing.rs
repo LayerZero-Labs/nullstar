@@ -69,6 +69,74 @@ pub fn pack(
     u: Option<&[u64]>,
     w: Option<&[u64]>,
 ) -> Vec<u128> {
+    pack_rows(lay, circ, planes, inc_reg, inc_ram, mcirc, mplanes, pplanes, u, w.map(Rows::Flat))
+}
+
+pub(crate) enum Rows<'a> {
+    Flat(&'a [u64]),
+    Calls(&'a mut [Vec<u64>]),
+}
+
+fn put_pairs(dst: &mut [u128], src: &[u64]) {
+    assert_eq!(dst.len() * 2, src.len());
+    for (out, pair) in dst.iter_mut().zip(src.chunks_exact(2)) {
+        *out = pair[0] as u128 | ((pair[1] as u128) << 64);
+    }
+}
+
+/// CPU columns have already been written. Take their actual committed bits
+/// into the free coordinates of the lane witness before the F2 reshape.
+/// All W claims, including the full random one, see the same polynomial.
+fn put_shared(region: &mut [u128], block: crate::zkvm::columns::SharedBlock, mut rows: Rows<'_>) {
+    let row_words = 1 << (block.row_log - LO);
+    let chunk = 1 << (block.block_log - LO);
+    let count = region.len() / row_words;
+    let start = block.index * count * chunk;
+    let reserved = &region[start..start + count * chunk];
+    if let Rows::Flat(src) = &rows {
+        assert_eq!(src.len(), region.len() * 2);
+    }
+    if let Rows::Calls(calls) = &mut rows {
+        assert_eq!(calls.len(), count);
+        calls.par_iter_mut().enumerate().for_each(|(i, row)| {
+            assert_eq!(row.len(), row_words * 2);
+            let dst = &mut row[2 * block.index * chunk..2 * (block.index + 1) * chunk];
+            assert!(dst.iter().all(|&x| x == 0), "the circuit wrote inside the reserved subcube");
+            for (pair, &word) in dst.chunks_exact_mut(2).zip(&reserved[i * chunk..][..chunk]) {
+                pair[0] = word as u64;
+                pair[1] = (word >> 64) as u64;
+            }
+        });
+    }
+    region.par_chunks_exact_mut(chunk).enumerate().for_each(|(i, dst)| {
+        let (index, call) = (i / count, i % count);
+        let row = match &rows {
+            Rows::Calls(calls) => &calls[call][..],
+            Rows::Flat(src) => &src[2 * call * row_words..][..2 * row_words],
+        };
+        let source = &row[2 * index * chunk..][..2 * chunk];
+        if index != block.index {
+            put_pairs(dst, source);
+        } else if matches!(&rows, Rows::Flat(_)) {
+            // A caller with an immutable witness must have filled the shared coordinates itself.
+            assert!(dst.iter().zip(source.chunks_exact(2)).all(|(&w, p)| w == p[0] as u128 | ((p[1] as u128) << 64)));
+        }
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn pack_rows(
+    lay: &GLayout,
+    circ: &Circuit,
+    planes: &Planes,
+    inc_reg: &[u64],
+    inc_ram: &[u64],
+    mcirc: &Circuit,
+    mplanes: &Planes,
+    pplanes: Option<&Planes>,
+    u: Option<&[u64]>,
+    mut w: Option<Rows<'_>>,
+) -> Vec<u128> {
     let (n, l) = (lay.n, lay.l);
     let t = 1usize << n;
     assert_eq!((inc_reg.len(), inc_ram.len()), (t, t), "one increment per cycle");
@@ -77,7 +145,7 @@ pub fn pack(
     let mut words = par_zeros_u128(1 << (lay.n_g - LO));
     let mut rest: &mut [u128] = &mut words;
     let mut at = 0usize;
-    for &(comp, base, size) in &lay.placed {
+    for &(comp, base, size) in lay.regions() {
         let (start, len) = (base / 128, ((1usize << size) / 128).max(1));
         let (_, tail) = rest.split_at_mut(start - at);
         let (region, tail) = tail.split_at_mut(len);
@@ -97,9 +165,16 @@ pub fn pack(
                 }
             }
             Component::W => {
-                let w = w.expect("a layout with W needs the ML-DSA lane's words");
-                assert_eq!(w.len() * 64, 1 << size, "W holds 2^(n_W - 6) words of 64 bits");
-                region.par_iter_mut().enumerate().for_each(|(k, out)| *out = w[2 * k] as u128 | ((w[2 * k + 1] as u128) << 64));
+                match w.take().expect("W requires its witness") {
+                    Rows::Flat(src) => {
+                        assert_eq!(src.len(), 2 * len);
+                        region.par_iter_mut().enumerate().for_each(|(k, out)| *out = src[2 * k] as u128 | ((src[2 * k + 1] as u128) << 64));
+                    }
+                    Rows::Calls(rows) => {
+                        assert!(rows.len().is_power_of_two() && rows.len() <= len);
+                        region.par_chunks_exact_mut(len / rows.len()).zip_eq(rows.par_iter()).for_each(|(dst, src)| put_pairs(dst, src));
+                    }
+                }
             }
             Component::PT => pack_pairs(lay, pplanes, region),
             Component::PcHi(_) => {
@@ -115,6 +190,10 @@ pub fn pack(
                 pack_block_prefix(pl, blk.base, width, 1 << lay.row_vars(c), region);
             }
         }
+    }
+    if let Some(block) = lay.shared {
+        let (base, log) = lay.of(block.owner);
+        put_shared(&mut words[base >> LO..][..1 << (log - LO)], block, w.expect("shared region requires its witness"));
     }
     words
 }
@@ -144,4 +223,52 @@ pub fn dense_g(words: &[u128]) -> Vec<K> {
         }
     }
     g
+}
+
+#[cfg(test)]
+#[test]
+fn shared_trace_is_a_permutation_with_aligned_inner_regions() {
+    use crate::protocol::{bits_point, Claim, Poly, TestRng};
+    use crate::subprotocols::mtable::NO_TABLE;
+    use crate::zkvm::columns::SharedBlock;
+
+    // Synthetic component with 16 rows of 4096 bits and 1024 free bits in each.
+    let mut layout = GLayout::new(6, NO_TABLE, NO_TABLE, NO_TABLE, None, Some(7), Some(16));
+    let block = SharedBlock { owner: Component::W, row_log: 12, block_log: 10, index: 2 };
+    let before = layout.clone();
+    assert!(layout.share(SharedBlock { index: 4, ..block }).is_none());
+    assert!(layout.share(SharedBlock { block_log: 9, ..block }).is_none());
+    assert_eq!(layout, before);
+    layout.share(block).unwrap();
+    assert_eq!(layout.n_g, 16);
+    assert!(layout.share(block).is_none());
+    let mut end = 2 << 14;
+    for &(_, base, log) in layout.regions() {
+        assert!(end <= base && base.is_multiple_of(1 << log));
+        end = base + (1 << log);
+        assert!(end <= 3 << 14);
+    }
+    let mut rng = TestRng(0x3bf);
+    let mut rows: Vec<Vec<u64>> = (0..16).map(|_| {
+        let mut row: Vec<_> = (0..64).map(|_| rng.next_u64()).collect();
+        row[32..48].fill(0);
+        row
+    }).collect();
+    let mut words = vec![0u128; 512];
+    for w in &mut words[256..384] {
+        *w = (rng.next_u64() as u128) << 64 | rng.next_u64() as u128;
+    }
+    let original = words[256..384].to_vec();
+    put_shared(&mut words, block, Rows::Calls(&mut rows));
+    assert_eq!(&words[256..384], &original);
+    for (row, bits) in rows.iter().enumerate() {
+        for (offset, &word) in bits.iter().enumerate() {
+            let logical = row * 4096 + offset * 64;
+            let claim = Claim { poly: Poly::Committed(Component::W), point: bits_point(logical, 16), value: crate::protocol::zero() };
+            let lifted = super::lift(&claim, &layout);
+            let physical = (offset / 16) * 16384 + row * 1024 + (offset % 16) * 64;
+            assert_eq!(lifted, bits_point(physical, 16));
+            assert_eq!(word, (words[physical / 128] >> (physical % 128)) as u64);
+        }
+    }
 }

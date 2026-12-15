@@ -98,17 +98,75 @@ impl Bytes {
     }
 }
 
+/// A block has the same high weight throughout all six low rounds. When
+/// the input triples of two blocks agree byte for byte, any low-round
+/// polynomial computed from them is identical. Add their high weights
+/// once. Keep the original arrays intact for the lift and every later fold.
+struct Blocks {
+    log: usize,
+    work: Vec<(usize, K)>,
+}
+
+impl Blocks {
+    fn new(tau: &[K], tables: &[Vec<u64>; 3]) -> Self {
+        // 128 words per block keeps up to 4 weights per word cache resident.
+        // Probe the first 32 blocks for periodic padding in batched circuits.
+        let log = 7.min(tau.len());
+        let len = 1 << log;
+        let mut weights = eq_table(&tau[log..]);
+        const PERIOD: usize = 32;
+        if weights.len() >= 2 * PERIOD {
+            let (head, rest) = weights.split_at_mut(PERIOD);
+            let repeated = rest
+                .par_chunks_mut(PERIOD)
+                .enumerate()
+                .fold(
+                    || [zero(); PERIOD],
+                    |mut sums, (i, chunk)| {
+                        for (j, weight) in chunk.iter_mut().enumerate() {
+                            let base = ((i + 1) * PERIOD + j) * len;
+                            if tables
+                                .iter()
+                                .all(|t| t[base..base + len] == t[j * len..][..len])
+                            {
+                                sums[j] += *weight;
+                                *weight = zero();
+                            }
+                        }
+                        sums
+                    },
+                )
+                .reduce(
+                    || [zero(); PERIOD],
+                    |a, b| std::array::from_fn(|i| a[i] + b[i]),
+                );
+            head.iter_mut().zip(repeated).for_each(|(h, sum)| *h += sum);
+        }
+        let work = weights
+            .into_iter()
+            .enumerate()
+            .filter(|&(_, w)| w != zero())
+            .collect();
+        Self { log, work }
+    }
+}
+
 /// N bytes per bound prefix. Process the entire word at once so every
 /// load, padding check and index calculation is shared between pairs.
-fn words<const N: usize>(t: &Bytes, tau: &[K], [a, b, c]: &[Vec<u64>; 3]) -> [K; 2] {
-    let (lo, hi) = tau.split_at(10.min(tau.len()));
+fn words<const N: usize>(
+    t: &Bytes,
+    tau: &[K],
+    [a, b, c]: &[Vec<u64>; 3],
+    blocks: &Blocks,
+) -> [K; 2] {
+    let lo = &tau[..blocks.log + (4 / N).ilog2() as usize];
     let weights: Vec<_> = eq_table(lo).into_iter().map(Mul::new).collect();
     let pairs = 4 / N;
     let count = weights.len() / pairs;
-    eq_table(hi)
-        .into_par_iter()
-        .enumerate()
-        .map(|(block, h)| {
+    blocks
+        .work
+        .par_iter()
+        .map(|&(block, h)| {
             let mut acc = [Wide::zero(); 2];
             for i in 0..count {
                 let at = block * count + i;
@@ -138,13 +196,11 @@ fn words<const N: usize>(t: &Bytes, tau: &[K], [a, b, c]: &[Vec<u64>; 3]) -> [K;
 /// weights. The linear coefficient follows from the running claim. Blocks
 /// keep one small equality table hot and delay field reduction until the
 /// end of a dot product.
-fn weighted(tau: &[K], at: impl Fn(usize) -> [K; 2] + Sync) -> [K; 2] {
-    let (low, high) = tau.split_at(tau.len().min(10));
-    let lo = eq_table(low);
-    let hi = eq_table(high);
-    hi.par_iter()
-        .enumerate()
-        .map(|(i, &h)| {
+fn weighted(lo: &[K], blocks: &Blocks, at: impl Fn(usize) -> [K; 2] + Sync) -> [K; 2] {
+    blocks
+        .work
+        .par_iter()
+        .map(|&(i, h)| {
             let mut acc = [Wide::zero(); 2];
             for (k, &w) in lo.iter().enumerate() {
                 let [q0, qi] = at(i * lo.len() + k);
@@ -178,9 +234,11 @@ pub(crate) fn prove<T: ProverTr + ?Sized>(
     let mut r = Vec::with_capacity(tau.len());
     let [a, b, c] = &tables;
     let span = crate::runtime::measure::span("binary.byte_rounds");
+    let blocks = Blocks::new(&tau[6..], &tables);
+    let lo = eq_table(&tau[6..6 + blocks.log]);
     for j in 0..3 {
         let t = Quadratic::new(&r, &tau[j + 1..6]);
-        let q = weighted(&tau[6..], |i| {
+        let q = weighted(&lo, &blocks, |i| {
             if c[i] == 0 && (a[i] == 0 || b[i] == 0) {
                 return [zero(); 2];
             }
@@ -214,9 +272,9 @@ pub(crate) fn prove<T: ProverTr + ?Sized>(
         let t = Bytes::new(&r);
         let rest = &tau[j + 1..];
         let q = match j {
-            3 => words::<1>(&t, rest, &tables),
-            4 => words::<2>(&t, rest, &tables),
-            _ => words::<4>(&t, rest, &tables),
+            3 => words::<1>(&t, rest, &tables, &blocks),
+            4 => words::<2>(&t, rest, &tables, &blocks),
+            _ => words::<4>(&t, rest, &tables, &blocks),
         };
         r.push(gruen_round(
             tr,
@@ -227,28 +285,42 @@ pub(crate) fn prove<T: ProverTr + ?Sized>(
         )?);
     }
     drop(span);
+    drop(blocks);
     let span = crate::runtime::measure::span("binary.lift");
     let t = Bytes::new(&r);
-    let mut batch = ProductBatch::produce(
-        3,
-        tau.len() - 6,
-        vec![inst],
-        6,
-        (vec![], vec![]),
-        |start, out| {
-            for (k, row) in out.chunks_exact_mut(3).enumerate() {
-                let i = start + k;
-                for (v, x) in row.iter_mut().zip([a[i], b[i], c[i]]) {
-                    *v = if x == 0 {
-                        0
-                    } else {
-                        t.eval::<8>(x).get().to_raw()
-                    };
-                }
+    let fill = |start: usize, out: &mut [u128]| {
+        for (k, row) in out.chunks_exact_mut(3).enumerate() {
+            let i = start + k;
+            for (v, x) in row.iter_mut().zip([a[i], b[i], c[i]]) {
+                *v = if x == 0 {
+                    0
+                } else {
+                    t.eval::<8>(x).get().to_raw()
+                };
             }
-        },
-        0..0,
-    );
+        }
+    };
+    // A dense lift at m = 29 would write 24 GiB before its first fold.
+    // Stream the same round messages, materializing only the quarter-size suffix.
+    let m = tau.len() - 6;
+    let mut batch = if m >= 29 {
+        let (batch, bound) = ProductBatch::produce_bound(
+            3,
+            m,
+            vec![inst],
+            6,
+            (vec![], vec![]),
+            fill,
+            tr,
+            grind,
+            0..0,
+            2,
+        )?;
+        r.extend(bound);
+        batch
+    } else {
+        ProductBatch::produce(3, m, vec![inst], 6, (vec![], vec![]), fill, 0..0)
+    };
     tables.into_iter().for_each(crate::runtime::pool::give);
     drop(span);
     let _span = crate::runtime::measure::span("binary.folds");
@@ -265,6 +337,36 @@ pub(crate) fn prove<T: ProverTr + ?Sized>(
 mod tests {
     use super::*;
     use crate::protocol::{one, TestRng};
+
+    #[test]
+    fn repeated_blocks_merge_only_exact_triples() {
+        let mut rng = TestRng(0x984);
+        let mut tables: [Vec<u64>; 3] = std::array::from_fn(|_| {
+            let base: Vec<_> = (0..4096).map(|_| rng.next_u64()).collect();
+            base.repeat(4)
+        });
+        for (i, t) in tables.iter_mut().enumerate() {
+            t[4096 + 128 * i + 127] ^= 1 << 63;
+        }
+        let point = rng.ks(14);
+        let blocks = Blocks::new(&point, &tables);
+        assert_eq!(blocks.work.len(), 35);
+        let lo = eq_table(&point[..blocks.log]);
+        let weights = eq_table(&point);
+        let at = |j: usize| {
+            let [x, y, z] = tables.each_ref().map(|t| K::from_raw(t[j] as u128));
+            [x * y + z, x + y + z]
+        };
+        let actual = weighted(&lo, &blocks, at);
+        let mut expected = [zero(); 2];
+        for (i, w) in weights.into_iter().enumerate() {
+            let pair = at(i);
+            for j in 0..2 {
+                expected[j] += w * pair[j];
+            }
+        }
+        assert_eq!(actual, expected);
+    }
 
     #[test]
     fn packed_quadratics_equal_direct_fold() {

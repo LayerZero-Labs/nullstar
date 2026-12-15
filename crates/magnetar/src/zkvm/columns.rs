@@ -254,9 +254,56 @@ pub struct GLayout {
     pub used_bits: usize,
     /// (component, base bit, log2 size in bits), in placement order.
     pub placed: Vec<(Component, usize, usize)>,
+    /// The first component can contain all the other ordinary components in
+    /// one reserved block per row. Coordinates come from the program profile.
+    pub(crate) shared: Option<SharedBlock>,
+}
+
+/// Permute [within block, block number, row] into [within block, row, block number].
+/// This exposes the reserved block of every row as a single aligned subcube.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SharedBlock {
+    pub owner: Component,
+    pub row_log: usize,
+    pub block_log: usize,
+    pub index: usize,
 }
 
 impl GLayout {
+    /// Reserve a subcube in the largest component. All other components retain
+    /// their relative offsets. Refuse if they would cross the reserved boundary.
+    pub(crate) fn share(&mut self, block: SharedBlock) -> Option<()> {
+        let &(owner, base, log) = self.placed.first()?;
+        if self.shared.is_some() || (owner, base) != (block.owner, 0)
+            || !(7..block.row_log).contains(&block.block_log) || block.row_log > log
+            || block.index >= 1 << (block.row_log - block.block_log)
+        {
+            return None;
+        }
+        let size = 1usize << log;
+        let capacity = 1usize << (log - block.row_log + block.block_log);
+        if self.used_bits.checked_sub(size)? > capacity {
+            return None;
+        }
+        for (_, base, _) in &mut self.placed[1..] {
+            *base = (*base - size) + block.index * capacity;
+        }
+        self.n_g = log;
+        self.used_bits = size;
+        self.shared = Some(block);
+        Some(())
+    }
+
+    /// Public coordinates (row log, block log, block index) for layout evidence.
+    pub fn shared_coordinates(&self) -> Option<(usize, usize, usize)> {
+        self.shared.map(|b| (b.row_log, b.block_log, b.index))
+    }
+
+    /// Physical disjoint regions for packing and constant-tail detection.
+    pub(crate) fn regions(&self) -> &[(Component, usize, usize)] {
+        &self.placed[usize::from(self.shared.is_some())..]
+    }
+
     /// The layout of (n, ℓ, ℓ′, ℓ_g, w_hi, d_U, n_W).
     ///
     /// # Panics
@@ -306,7 +353,7 @@ impl GLayout {
             base += size;
         }
         let n_g = (base.max(2) - 1).ilog2() as usize + 1;
-        GLayout { n, l, lp, l_g, n_g, used_bits: base, placed }
+        GLayout { n, l, lp, l_g, n_g, used_bits: base, placed, shared: None }
     }
 
     /// (base bit, log2 size) of a component.

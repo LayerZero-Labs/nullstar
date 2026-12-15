@@ -164,39 +164,81 @@ fn b_lanes(a: &[u64; 25]) -> [[u64; 25]; 3] {
 type State = [u64; 25];
 const TILE: usize = 64;
 
-struct States(Vec<State>);
+struct States {
+    saved: Vec<State>,
+    // For large batches retain every sixth layer. Both the checkpoints
+    // and one reconstructed interval contain five states per copy.
+    replay: Option<(usize, Vec<State>)>,
+}
 
 impl States {
     fn len(&self) -> usize {
-        self.0.len() / 25
+        self.saved.len() / if self.replay.is_some() { 5 } else { 25 }
+    }
+
+    /// Reconstruct the whole open interval between adjacent checkpoints
+    /// once. Both scans of a layer borrow the same reconstructed states.
+    fn prepare_layer(&mut self, r: usize) {
+        let Some((interval, scratch)) = &mut self.replay else { return };
+        let first = r / 6;
+        if r.is_multiple_of(6) || first == *interval {
+            return;
+        }
+        scratch.resize(self.saved.len(), [0; 25]);
+        scratch.par_chunks_mut(TILE * 5).zip_eq(self.saved.par_chunks(TILE * 5)).for_each(|(dst, tile)| {
+            let n = tile.len() / 5;
+            for i in 0..n {
+                let mut a = tile[first * n + i];
+                for step in 0..5 {
+                    super::keccak::round(&mut a, RC[first * 6 + step]);
+                    dst[step * n + i] = a;
+                }
+            }
+        });
+        *interval = first;
     }
 
     fn layer(&self, r: usize) -> impl IndexedParallelIterator<Item = &[State]> {
-        self.0.par_chunks(TILE * 25).map(move |tile| {
-            let n = tile.len() / 25;
-            &tile[r*n..(r+1)*n]
+        let (data, layers, index) = match &self.replay {
+            None => (&self.saved, 25, r),
+            Some(_) if r.is_multiple_of(6) => (&self.saved, 5, r / 6),
+            Some((interval, scratch)) => {
+                assert_eq!(*interval, r / 6);
+                (scratch, 5, r % 6 - 1)
+            }
+        };
+        data.par_chunks(TILE * layers).map(move |tile| {
+            let n = tile.len() / layers;
+            &tile[index * n..(index + 1) * n]
         })
     }
 }
 
 fn states(calls: &[Vec<u64>], slot0: usize, log: usize) -> States {
+    states_with(calls, slot0, log, calls.len() << log > 1 << 21)
+}
+
+fn states_with(calls: &[Vec<u64>], slot0: usize, log: usize, checkpoint: bool) -> States {
     let slots = 1usize << log;
-    let mut st = vec![[0u64; 25]; calls.len() * slots * 25];
-    st.par_chunks_mut(TILE * 25).enumerate().for_each(|(block, tile)| {
-        let n = tile.len() / 25;
+    let (layers, step) = if checkpoint { (5, 6) } else { (25, 1) };
+    let mut saved = vec![[0u64; 25]; calls.len() * slots * layers];
+    saved.par_chunks_mut(TILE * layers).enumerate().for_each(|(block, tile)| {
+        let n = tile.len() / layers;
         for i in 0..n {
             let ci = block * TILE + i;
             let (k, c) = (ci % slots, ci / slots);
             let base = (KECCAK_IN_BASE + ((slot0 + k) << STATE_LOG)) / 64;
             let mut a: State = std::array::from_fn(|l| calls[c][base + l]);
             tile[i] = a;
-            for r in 0..24 {
-                super::keccak::round(&mut a, RC[r]);
-                tile[(r+1)*n+i] = a;
+            for (r, &rc) in RC.iter().enumerate() {
+                super::keccak::round(&mut a, rc);
+                if (r + 1) % step == 0 {
+                    tile[((r + 1) / step) * n + i] = a;
+                }
             }
         }
     });
-    States(st)
+    States { saved, replay: checkpoint.then(|| (usize::MAX, Vec::new())) }
 }
 
 /// Deterministic work for the first instance. Keep the source by reference
@@ -332,7 +374,7 @@ fn zero_claims(z: &[K], b: usize) -> Vec<(Vec<K>, K)> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn prove_instance<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], calls: &[Vec<u64>], how: Prover, slot0: usize, log: usize, check: bool, st: States) -> Result<KeccakClaims> {
+fn prove_instance<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], calls: &[Vec<u64>], how: Prover, slot0: usize, log: usize, check: bool, mut st: States) -> Result<KeccakClaims> {
     let b = calls.len().trailing_zeros() as usize;
     let lc = log + b; // copy variables
     let l1 = STATE_LOG + lc;
@@ -361,6 +403,7 @@ fn prove_instance<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8],
     let mut claim = out_value;
     let g2 = grind_bits(2);
     for r in (0..24).rev() {
+        st.prepare_layer(r);
         // Bit tables of the zerocheck's a = B1, b = B2, c = B + B2 from V_r.
         let mut tb = std::array::from_fn(|_| crate::runtime::pool::take::<u64>(st.len() * WORDS));
         {
@@ -529,14 +572,31 @@ mod tests {
     }
 
     #[test]
+    fn replayed_intervals_match_every_layer() {
+        let mut rng = TestRng(0x9a2);
+        for log in [3, 6, 7] {
+            let mut input = vec![vec![0; (1 << CALL_LOG) / 64]];
+            for word in &mut input[0][KECCAK_IN_BASE / 64..][..WORDS << log] {
+                *word = rng.next_u64();
+            }
+            let dense = states_with(&input, 0, log, false);
+            let mut replay = states_with(&input, 0, log, true);
+            for r in (0..=24).rev().chain(0..25) {
+                replay.prepare_layer(r);
+                assert!(dense.layer(r).zip_eq(replay.layer(r)).all(|(a, b)| a == b));
+            }
+        }
+    }
+
+    #[test]
     fn copy_fold_matches_individual_bits() {
         let mut rng = TestRng(0x64c0);
         for log in [3, 6, 8] {
-            let mut states = States(vec![[0u64; 25]; 25 << log]);
+            let mut states = States { saved: vec![[0u64; 25]; 25 << log], replay: None };
             let point = rng.ks(log);
             for round in [0, 13, 24] {
                 let mut reference = vec![[0u64; 25]; 1 << log];
-                for (tile, chunk) in states.0.chunks_mut(25*TILE).zip(reference.chunks_mut(TILE)) {
+                for (tile, chunk) in states.saved.chunks_mut(25*TILE).zip(reference.chunks_mut(TILE)) {
                     for i in 0..chunk.len() {
                         chunk[i] = std::array::from_fn(|_| rng.next_u64());
                         tile[chunk.len()*round+i] = chunk[i];

@@ -161,7 +161,7 @@ fn main() {
     let n: usize = args[2].parse().expect("N");
     // The fresh-key linked guest checks one verdict per slot. The older
     // mldsa-batch guest still has a 256-bit output bitmap.
-    assert!((1..=16_384).contains(&n), "N must be in 1..=16384 (at most 256 for mldsa-batch)");
+    assert!((1..=32_768).contains(&n), "N must be in 1..=32768 (at most 256 for mldsa-batch)");
     let fixed = args.get(3).is_some_and(|a| a.starts_with('='));
     let avg: Option<usize> = args.get(3).map(|a| a.trim_start_matches('=').parse().expect("average message bytes"));
     FIXED.with(|f| f.set(fixed));

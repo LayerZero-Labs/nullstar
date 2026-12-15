@@ -52,11 +52,21 @@ fn mldsa_from_program_json(json: &[u8]) -> Result<Option<crate::mldsa::lane::Lan
         return Ok(None);
     }
     // `message_bytes` (V17): the fixed-length variant's message length; absent or 0 for the default variant.
-    let msg = x["message_bytes"].as_u64().unwrap_or(0) as usize;
+    let msg = match x.get("message_bytes") {
+        None => 0,
+        Some(v) => v.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(|| refuse("V12", "invalid message length"))?,
+    };
     let set = x["set"].as_u64().and_then(|id| u8::try_from(id).ok()).and_then(|id| crate::mldsa::lane::Set::from_parts(id, msg));
     let b = x["b"].as_u64().and_then(|b| u8::try_from(b).ok());
     match (set, b) {
-        (Some(set), Some(b)) => Ok(Some(crate::mldsa::lane::Lane::new(set, b))),
+        (Some(set), Some(b)) => {
+            let lane = crate::mldsa::lane::Lane::new(set, b);
+            match x.get("trace_layout") {
+                None => Ok(Some(lane)),
+                Some(v) if v == "shared-v1" => Ok(Some(lane.with_shared_trace())),
+                Some(_) => Err(refuse("V12", "unknown ML-DSA trace layout")),
+            }
+        }
         _ => Err(refuse("V12", format!("program.json: mldsa_lane = {x} is not {{\"set\": 44 or 87, \"b\": b, optionally \"message_bytes\": 512}}"))),
     }
 }

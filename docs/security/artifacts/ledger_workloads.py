@@ -1,4 +1,4 @@
-"""Conditional, single-copy interactive sums at four measured guest layouts.
+"""Conditional, single-copy interactive sums at six measured guest layouts.
 
 Run after the maintenance chain, with --sites-dir pointing at freshly exported
 akita.json, whir.json and flock-{slim,fast,ud}.json files. No use of the older separated flock runs.
@@ -26,6 +26,10 @@ RESULT = HERE / "ledger-workloads.json"
 CASES = {
     "reth-26439257": dict(n=25, L=20, w=20, v=4, u=None, n_g=33, n_pre=28, l_g=7),
     "reth-26447715": dict(n=26, L=20, w=20, v=4, u=None, n_g=34, n_pre=28, l_g=10),
+    "ml44m-32768-shared": dict(n=18, L=27, w=8, v=4, u=18, n_g=36, n_pre=31, b=15,
+                               shared_v1=[21, 18, 6]),
+    "ml44m-16384-shared": dict(n=17, L=26, w=8, v=4, u=17, n_g=35, n_pre=30, b=14,
+                               shared_v1=[21, 18, 6]),
     "ml44m-16384": dict(n=17, L=26, w=8, v=4, u=17, n_g=36, n_pre=30, b=14),
     "slh-shake-128s-486": dict(n=26, L=28, w=12, v=9, u=29, n_g=36, n_pre=25, h=20),
 }
@@ -57,7 +61,7 @@ def ml_cases():
     return sizes
 
 
-def frontend(n, L, w, v, u, n_g, n_pre, l_g=None, b=None, h=None):
+def frontend(n, L, w, v, u, n_g, n_pre, l_g=None, b=None, h=None, shared_v1=None):
     # Reth has the committed program, M lane and pair table. The signature
     # guests have a public program and a trusted-advice precommitment.
     assert sum(x is not None for x in (l_g, b, h)) == 1
@@ -73,11 +77,26 @@ def frontend(n, L, w, v, u, n_g, n_pre, l_g=None, b=None, h=None):
     if b is not None:
         c = ml.constants(44, pfile="params44m.rs")
         assert c["STMT_LOG"] + b == n_pre and u == b + 3
-        # W occupies one aligned half. The remaining components fit in the other.
-        assert base["n_G"] <= c["CALL_LOG"] + b == n_g - 1
+        if shared_v1 is None:
+            # W occupies one aligned half. Other components fit in the other.
+            assert base["n_G"] <= c["CALL_LOG"] + b == n_g - 1
+        else:
+            # Rotate the high call-bit selectors behind the invocation index.
+            # An independent circuit test checks the free interval against all rows.
+            assert shared_v1 == [21, 18, 6]
+            row, block, index = shared_v1
+            assert c["CALL_LOG"] == row and n_g == row + b
+            assert index < 1 << (row - block)
+            assert base["used_bits"] <= 1 << (block + b)
+            detail.update(reserved_bits=1 << (block + b), ordinary_bits=base["used_bits"])
         lane = ml.ledger(c, b, ml.default_m(44), {}, linked=True)
         assert not lane["violations"]
         extra = lane["total"]
+        if shared_v1 is not None:
+            seed, = [row["site"] for row in lane["rows"] if row["site"].kind == "seed"]
+            assert seed.loss == math.ceil(2**128 * lane["kappa0"])
+            assert 9 * seed.loss <= 8 * (1 << seed.grind)
+            detail.update(seed_loss=seed.loss, seed_grind=seed.grind)
         detail.update(ml_sigma_K=lane["sum_k"], ml_sigma_Fp=lane["sum_fp"],
                       ml_log_kappa0=round(math.log2(lane["kappa0"]), 6))
     elif h is not None:
@@ -189,6 +208,8 @@ def check_layout(path, args):
                     n_t=None if block else size,
                     slots=[dict(role="Program" if block else "TrustedAdvice", log_carriers=size - 7),
                            dict(role="Trace", log_carriers=args["n_g"] - 7)])
+    if "shared_v1" in args:
+        expected["shared_v1"] = args["shared_v1"]
     assert actual == expected, (path, actual, expected)
 
 

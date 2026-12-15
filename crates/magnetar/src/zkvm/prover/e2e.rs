@@ -1109,6 +1109,49 @@ mod tests {
         (witness_s, p, v, size, lane)
     }
 
+    #[test]
+    fn shared_trace_proof_binds_layout_and_ordinary_columns() {
+        use crate::zkvm::prover::assemble;
+        type B = crate::pcs::flock::FlockSlim;
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/mldsa-linked-guests/mldsa-linked-m512-128");
+        let (elf, config, fixture) = crate::zkvm::prover::inputs::load_guest(&dir, None).unwrap();
+        let scratch_dir = scratch::<B>("shared-trace");
+        let env = KeyEnv { scratch: &scratch_dir };
+        let trusted = assemble::TrustedCommitment::<B>::new(&config, &fixture.trusted_advice, &env).unwrap();
+        let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("program.json")).unwrap()).unwrap();
+        let prepare = |v: &serde_json::Value| assemble::Preprocessed::<B>::full_from_json(&elf, &serde_json::to_vec(v).unwrap(), STANDARD_PROVIDERS);
+        json["mldsa_lane"]["trace_layout"] = "shared-v2".into();
+        assert!(prepare(&json).is_err());
+        json["mldsa_lane"]["trace_layout"] = "shared-v1".into();
+        let (mut parts, _, _) = prepare(&json).unwrap().parts_trusted(&fixture, &trusted).unwrap();
+        assert_eq!(parts.slots.g.n_g, 28);
+        let (pk, vk) = keys::<B>(&parts.slots.pcs, &env);
+        let g = parts.take_g();
+        let proof = prove::<B>(&pk, &parts.public(), &parts.witness(), g, vec![trusted.pre(&env).unwrap()]).unwrap().0;
+        let check = |p: &ProverInputs| verify_unadmitted::<B>(&vk, &p.public(), Some(&trusted.encoding), &proof);
+        check(&parts).unwrap();
+        let mut damaged = proof.clone();
+        *damaged.last_mut().unwrap() ^= 1;
+        assert!(verify_unadmitted::<B>(&vk, &parts.public(), Some(&trusted.encoding), &damaged).is_err());
+        // A forged offset still has the same dimensions and backend rows.
+        let shared = parts.slots.clone();
+        parts.slots.g.placed[1].1 ^= 128;
+        assert!(check(&parts).is_err());
+        parts.slots = shared;
+        parts.slots.g.shared.as_mut().unwrap().index ^= 1;
+        assert!(check(&parts).is_err());
+        // Reset every public selector and rebuild the old PCS key. Replaying
+        // the shared proof against the original program must fail.
+        let old = crate::mldsa::lane::Lane::new(crate::mldsa::Set::Mldsa44Msg, 7);
+        parts.key.mldsa = Some(old);
+        parts.params.mldsa = Some(old);
+        parts.mldsa.as_mut().unwrap().0.lane = old;
+        parts.slots = SlotLayout::for_program::<B>(&parts.key, &parts.params, &parts.statement).unwrap();
+        assert_eq!(parts.slots.g.n_g, 29);
+        let (_, old_vk) = keys::<B>(&parts.slots.pcs, &env);
+        assert!(verify_unadmitted::<B>(&old_vk, &parts.public(), Some(&trusted.encoding), &proof).is_err());
+    }
+
     /// The production assembly of a linked guest (V12.8): the key from program.json declares the lane, and the
     /// assembly refuses what it cannot prove: the run without trusted advice (row V12 at check_proof), and untrusted
     /// advice whose verdict word is not the lane's. The honest assembly gives the key's lane, T and W.

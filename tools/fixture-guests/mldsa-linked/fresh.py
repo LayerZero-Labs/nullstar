@@ -109,11 +109,11 @@ def partitions(n):
 
 def run(args):
     end = args.first + sum(args.counts)
-    if args.first < 0 or min(args.counts) <= 0 or end > 16_384:
-        raise ValueError("use positive counts and a key range inside [0, 16384)")
+    if args.first < 0 or min(args.counts) <= 0 or end > 32_768:
+        raise ValueError("use positive counts and a key range inside [0, 32768)")
     binaries = [("candidate", args.binary)]
-    if args.baseline:
-        binaries.insert(0, ("baseline", args.baseline))
+    if args.baseline or args.layout_baseline:
+        binaries.insert(0, ("baseline", args.baseline or args.layout_baseline))
     with tempfile.TemporaryDirectory() as scratch:
         directory = Path(scratch)
         records = generate(directory / "gen", args.set, end)
@@ -138,10 +138,21 @@ def run(args):
             for offset, live in jobs:
                 i = first + offset
                 expected = build(directory, args.set, live, records[i * STRIDE:(i + live) * STRIDE])
+                path = directory / "program.json"
+                program = json.loads(path.read_text())
                 proof = None
+                sizes = {}
                 for version, binary in binaries:
+                    shared = args.shared_trace or (args.layout_baseline is not None and version == "candidate")
+                    if shared:
+                        program["mldsa_lane"]["trace_layout"] = "shared-v1"
+                    else:
+                        program["mldsa_lane"].pop("trace_layout", None)
+                    path.write_text(json.dumps(program))
                     row = json.loads(subprocess.check_output([binary.resolve(), directory, str(live)]).splitlines()[-1])
                     backend = os.environ.get("MAGNETAR_PCS", "flock")
+                    if row.get("trace_layout", "legacy") != ("shared-v1" if shared else "legacy"):
+                        raise ValueError("driver did not use the requested trace layout")
                     if row["backend"] != ("flock-slim" if backend == "flock" else backend):
                         raise ValueError("driver used the wrong backend")
                     if (row["records_sha256"] != expected or row["set"] != args.set
@@ -150,6 +161,13 @@ def run(args):
                     row.update(first=i, batch_first=first, batch_size=n,
                                kind="single" if n == live else "partition-control",
                                elf_sha256=hashlib.sha256((directory / "program.elf").read_bytes()).hexdigest())
+                    if args.layout_baseline:
+                        # A distinct program profile changes the transcript by design.
+                        # Each driver must have verified the identical records and guest output.
+                        row.update(version=version, trace_layout="shared-v1" if shared else "legacy")
+                        sizes[version] = row["trace_bytes"]
+                        if len(sizes) == 2 and 2 * sizes["candidate"] != sizes["baseline"]:
+                            raise ValueError("expected a one-dimension reduction in the trace")
                     if args.baseline:
                         row.update(version=version)
                         if proof is not None and proof != row["proof_sha256"]:
@@ -166,11 +184,18 @@ if __name__ == "__main__":
     parser.add_argument("--set", choices=SIZES, type=int, default=44)
     parser.add_argument("--first", type=int, default=0, help="first test key index")
     parser.add_argument("--counts", type=int, nargs="+", required=True)
+    parser.add_argument("--shared-trace", action="store_true",
+                        help="pin shared-v1 in the guest program (requires enough reserved space)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--baseline", type=Path,
                       help="alternate two provers on identical inputs and require matching proof digests")
+    mode.add_argument("--layout-baseline", type=Path,
+                      help="compare a legacy driver with shared-v1 on identical records and ELF")
     mode.add_argument("--partition-control", action="store_true",
                       help="also prove disjoint power-of-two slices of the same batch separately")
     mode.add_argument("--public-work-only", action="store_true",
                       help="time uncached public derivations only, without generating a proof")
-    run(parser.parse_args())
+    args = parser.parse_args()
+    if args.shared_trace and (args.public_work_only or args.layout_baseline):
+        parser.error("--shared-trace requires a proof and --layout-baseline selects it automatically")
+    run(args)

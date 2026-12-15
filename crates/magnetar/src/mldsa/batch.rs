@@ -383,28 +383,35 @@ mod tests {
 
 /// The honest witness of a padded statement: every call's 2^21 bits (circuit::call_bits) and prime words.
 pub fn witness(calls: &[Call]) -> (Vec<Vec<u64>>, Vec<prime::Words>) {
-    let pad = padded(calls);
-    if pad.len() >= 256 {
-        // Prepare independent traces across all workers, then transpose
-        // complete tiles. Avoid retaining full reference traces.
-        let ((mut bits, inputs), words): ((Vec<_>, Vec<_>), Vec<_>) = pad.par_iter().map(|c| {
-            let t = super::reference::verify_record(&c.pk, &c.mu, &c.tr, &c.msg, &c.sig).expect("the fixed streams suffice");
-            let w = prime::witness(&t);
-            let initial = super::circuit::initial_bits(&c.pk, &c.mu, &c.sig, Some(&t), &w, c.out);
-            ((initial, t.perms), w)
-        }).unzip();
+    witness_padded(&mut padded(calls), false).expect("the fixed streams suffice")
+}
+
+/// For linked records, derive the verdict and the witness from the same reference
+/// execution. Standalone callers keep their supplied verdict, including false claims.
+pub(super) fn witness_padded(pad: &mut [Call], derive_verdict: bool) -> Result<(Vec<Vec<u64>>, Vec<prime::Words>)> {
+    assert!(pad.len().is_power_of_two());
+    let tiled = pad.len() >= 256;
+    let prepared = pad.par_iter_mut().map(|c| {
+        let t = super::reference::verify_record(&c.pk, &c.mu, &c.tr, &c.msg, &c.sig)
+            .ok_or(Error::Witness("mldsa link: the fixed streams do not suffice"))?;
+        if derive_verdict {
+            c.out = t.out;
+        }
+        let w = prime::witness(&t);
+        let (bits, inputs) = if tiled {
+            (super::circuit::initial_bits(&c.pk, &c.mu, &c.sig, Some(&t), &w, c.out), t.perms)
+        } else {
+            (super::circuit::call_bits(&c.pk, &c.mu, &c.sig, &t, &w, c.out), Vec::new())
+        };
+        Ok(((bits, inputs), w))
+    }).collect::<Result<Vec<_>>>()?;
+    let ((mut bits, inputs), words): ((Vec<_>, Vec<_>), Vec<_>) = prepared.into_iter().unzip();
+    if tiled {
         bits.par_chunks_mut(64).zip_eq(inputs.par_chunks(64)).for_each(|(tile, trace)| {
             super::circuit::replay::generate64(tile, trace)
         });
-        return (bits, words);
     }
-    pad.par_iter()
-        .map(|c| {
-            let t = super::reference::verify_record(&c.pk, &c.mu, &c.tr, &c.msg, &c.sig).expect("the fixed streams suffice");
-            let w = prime::witness(&t);
-            (super::circuit::call_bits(&c.pk, &c.mu, &c.sig, &t, &w, c.out), w)
-        })
-        .unzip()
+    Ok((bits, words))
 }
 
 #[cfg(all(test, feature = "pcs-whir"))]

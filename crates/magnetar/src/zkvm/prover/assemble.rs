@@ -352,7 +352,7 @@ fn parts_of<B: Pcs>(
                 return Err(format!("untrusted advice: its first {} words are not the {} verdicts of trusted advice's records", 1usize << b, lane.set));
             }
             m.end(None);
-            Some((crate::mldsa::lane::LanePublic::new(lane.set, b), wit))
+            Some((crate::mldsa::lane::LanePublic { lane }, wit))
         }
     };
     let program = match committed {
@@ -400,9 +400,11 @@ fn parts_of<B: Pcs>(
         None => None,
     };
     let m = crate::runtime::measure::scope("parts.g_pack", None);
-    let w: Option<Vec<u64>> = parts.mldsa.as_ref().map(|(_, wit)| wit.w_words());
-    let mut slots_w = SlotWitness::for_program(&parts.slots.g, &parts.circuits, &parts.cpu, &parts.witness().m, u.as_deref(), w.as_deref());
-    drop(w);
+    // Pack directly from the per-call witnesses. The temporary flat copy can be several GiB.
+    let mut lane = parts.mldsa.take();
+    let rows = lane.as_mut().map(|(_, wit)| crate::subprotocols::mosaic::packing::Rows::Calls(wit.rows_mut()));
+    let mut slots_w = SlotWitness::from_rows(&parts.slots.g, &parts.circuits, &parts.cpu, &parts.witness().m, u.as_deref(), rows);
+    parts.mldsa = lane;
     // The program slot's carriers as committed (J10.4: Prog, zero above its 2^n_P bits, at 2^c_P carriers).
     slots_w.program = committed.map(|c| c.slot.committed_carriers(c.log_carriers));
     slots_w.trusted = trusted.map(|t| t.carriers.clone());

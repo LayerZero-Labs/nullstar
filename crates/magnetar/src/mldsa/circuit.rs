@@ -199,10 +199,10 @@ pub(super) fn initial_bits(pk: &[u8; PK_BYTES], mu: &[u8; 64], sig: &[u8; SIG_BY
     stmt.extend_from_slice(&trace.map_or([0; MSG_BYTES], |t| t.msg));
     stmt.push(out as u8);
     debug_assert_eq!(stmt.len(), f2::STMT_BYTES);
-    for (i, &byte) in stmt.iter().enumerate() {
-        for j in 0..8 {
-            f2::set(&mut w, STMT_BASE + 8 * i + j, (byte >> j) & 1 == 1);
-        }
+    for (word, bytes) in w[STMT_BASE / 64..].iter_mut().zip(stmt.chunks(8)) {
+        let mut le = [0u8; 8];
+        le[..bytes.len()].copy_from_slice(bytes);
+        *word = u64::from_le_bytes(le);
     }
     w
 }

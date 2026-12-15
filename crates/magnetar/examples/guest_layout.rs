@@ -70,14 +70,15 @@ fn main() -> pcs::Result<()> {
     let slots: Vec<_> = parts.slots.pcs.slots().iter()
         .map(|s| serde_json::json!({"role": format!("{:?}", s.role), "log_carriers": s.log_carriers}))
         .collect();
-    println!(
-        "{}",
-        serde_json::json!({
+    let mut result = serde_json::json!({
             "n":p.n, "L":p.l_ram, "v":output.v, "l":p.l, "lp":p.lp, "l_g":p.l_g, "w":parts.key.w_f,
             "ops":parts.key.ops, "u":parts.statement.d_u, "n_g":parts.slots.g.n_g, "n_t":parts.slots.n_t,
             "n_p":parts.slots.n_p, "slots":slots, "r1":p.bitz.r1, "b":p.mldsa.map(|l| l.b),
             "h":parts.public().modules.first().map(|t| t.log_entries),
-        })
-    );
+    });
+    if let Some(coordinates) = parts.slots.g.shared_coordinates() {
+        result["shared_v1"] = serde_json::json!(coordinates);
+    }
+    println!("{result}");
     Ok(())
 }

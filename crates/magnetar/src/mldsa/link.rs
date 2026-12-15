@@ -62,6 +62,18 @@ pub fn trusted_advice(calls: &[Call]) -> Vec<u8> {
 /// t[RECORD_BYTES * j..], zero past t's end. Fails if a record's bytes from `STMT_OUT` on are not zero: the circuit forces them
 /// to zero, so no W can match such a record. A record whose tr is not SHAKE256(pk, 64) has verdict 0 (V15).
 pub fn calls_from_advice(t: &[u8], b: usize) -> Result<Vec<Call>> {
+    let mut calls = decode_records(t, b)?;
+    calls.par_iter_mut().try_for_each(|c| {
+        c.out = super::reference::verify_record(&c.pk, &c.mu, &c.tr, &c.msg, &c.sig)
+            .ok_or(Error::Witness("mldsa link: the fixed streams do not suffice"))?.out;
+        Ok(())
+    })?;
+    Ok(calls)
+}
+
+// Only the reserved bytes and record format have been checked here. The
+// caller must compute the verdict before exposing the calls.
+fn decode_records(t: &[u8], b: usize) -> Result<Vec<Call>> {
     (0..1usize << b)
         .into_par_iter()
         .map(|j| {
@@ -77,8 +89,7 @@ pub fn calls_from_advice(t: &[u8], b: usize) -> Result<Vec<Call>> {
             let mu: [u8; 64] = r[STMT_MU..STMT_MU + 64].try_into().unwrap();
             let tr: [u8; 64] = r[STMT_TR..STMT_TR + 64].try_into().unwrap();
             let msg: [u8; MSG_BYTES] = r[STMT_MSG..STMT_MSG + MSG_BYTES].try_into().unwrap();
-            let out = super::reference::verify_record(&pk, &mu, &tr, &msg, &sig).ok_or(Error::Witness("mldsa link: the fixed streams do not suffice"))?.out;
-            Ok(Call { pk, mu, tr, msg, sig, out })
+            Ok(Call { pk, mu, tr, msg, sig, out: false })
         })
         .collect()
 }
@@ -206,8 +217,8 @@ pub struct LaneWitness {
 impl LaneWitness {
     /// The witness of trusted advice `t`'s first 2^b records.
     pub fn from_advice(t: &[u8], b: usize) -> Result<Self> {
-        let calls = calls_from_advice(t, b)?;
-        let (bits, words) = witness(&calls);
+        let mut calls = decode_records(t, b)?;
+        let (bits, words) = super::batch::witness_padded(&mut calls, true)?;
         Ok(LaneWitness { calls, bits, words })
     }
 }
