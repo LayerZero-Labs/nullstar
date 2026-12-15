@@ -1,0 +1,240 @@
+\section{Optional circuits and overlapping transcript lanes}
+\label{sec:optional-review}
+\paragraph{Pre-merge review.}
+This supplement describes the candidate checked at
+the 2026-12-15 revision\par
+\noindent\texttt{dfd06b92cdaff8675edb8d6c94ac5e08f44cf0d2}.\par
+The earlier sections retain their historical scopes. The candidate adds evidence to
+Section~\ref{sec:keccak-profile} and covers the linked ML-DSA code merged after the
+Keccak pin. The acceptance path used here is \texttt{verify\_unadmitted}. Public
+admission remains disabled. All numerical claims below concern specified algebraic
+events at a fixed layout. They give no production security level.
+
+\subsection{What the application must verify}
+The relying party fixes the program key, backend parameters and expected statement,
+including the authenticated commitment to the ordered records, the required live count
+and the success outputs. A proof can faithfully report a failed signature check.
+Accepting any execution, any commitment selected by the prover, or any count would
+make such a proof insufficient. A signature over a message and the identity or voting
+weight of its signer are separate claims. Neither distinct signers nor membership in
+a particular set follows from the verification relation. The measurements exercise
+changing keys. They do not require a cached key set.
+
+For the fixed-message guest, pure ML-DSA uses an empty context and 512 message bytes.
+The circuit checks the hash of the key, the message representative including the two
+domain bytes, the challenge hash, the matrix samples and the sparse challenge.
+The default variant needs a guest check of the supplied representative against the
+intended message. The boolean constraints must enforce the encoding, range, hint and
+comparison flags in both directions. A prime-field equality alone cannot distinguish
+all integer representatives. The range argument therefore applies to the \emph{same
+bits} checked by the boolean circuit and used by the arithmetic reduction. The
+order-preserving filter must select the first accepted samples. Merely checking
+membership among accepted samples would leave more than one matrix possible.
+The bounded samplers read five blocks per matrix entry and two for the sparse
+challenge. On exhaustion, the linked witness builder returns an error. A false
+flag in a satisfying assignment forces a zero verdict, which does not establish the
+existence of that assignment. The resulting completeness restriction must survive
+any comparison with \href{https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf}
+{FIPS 204, Algorithms 3, 8, 29 and 30}.
+
+The SLH-DSA-SHAKE-128s guest checks the 32-byte public key, 512-byte message and
+7,856-byte signature as one 8,400-byte record. The empty-context prefix precedes the
+message. The 30-byte digest supplies the FORS indices, 54 tree bits and 9 leaf bits.
+The guest authenticates 14 height-12 FORS paths and seven height-9 XMSS paths,
+including all 35 WOTS+ chains per layer and the checksum, and compares the final root.
+The verifier must require success for every expected record.
+See \href{https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf}
+{FIPS 205, Algorithms 20 and 24 and Table 2}. The guest implements the address,
+padding and chaining rules. A correct permutation proof alone cannot certify those
+rules. Differential tests with distinct keys and changes to the key, message,
+randomizer, paths and chains check selected executions. Independent validation of
+the guest and its compiled memory map remains necessary.
+
+\subsection{Binding the shared commitments}
+Let $s$ be the log of the record length in bits, $b$ the log number of records and
+$y_o$ the bit holding the verdict in the witness record. The committed trace $G$
+contains both $W$ and untrusted advice $U$. Record positions in the trusted slot $T$
+are ordered. Higher coordinates outside the relevant prefix are fixed to zero.
+For each Boolean record index $j$ the required identities are
+\[
+ W_{\rm stmt}(y,j)=T(y,j)+[y=y_o]o(j),\quad
+ o(j)=W_{\rm stmt}(y_o,j),\quad U(\nu,j)=[\nu=0]o(j).
+\]
+For an extracted common assignment a false first identity induces a nonzero
+multilinear polynomial of degree at most $s+b$. The verdict identity costs at most
+$6+b$. Their shared call coordinates need no independence for a union bound.
+At a random point the prover supplies the evaluations of $T$ and $o$.
+The verifier derives the other values, routes both evaluations on $W$, and checks
+the full verdict word on $U$. The guest still has to read the intended indices.
+The live-count guest checks each verdict against its expected position. It also
+requires the public count. A zero verdict alone cannot certify a canonical padding
+record, so the expected input commitment must fix the padding bytes.
+
+The boolean, prime and first permutation claims contribute four $W$ evaluations.
+The filter adds four. Set 87 adds two from a second permutation proof and four from
+the two unused regions. Including the link gives 10 or 16 full-arity claims.
+The trace reduction therefore receives 11 or 17 extra coefficients including $U$,
+and the trusted slot receives one extra. Independent coefficients have loss one
+per existing batch irrespective of arity. Each extra dimension of $G$ adds one
+quadratic round. The slot-local opening has to authenticate exactly the point
+produced by that reduction. These deductions assume the same extracted $W$ across
+all claims. A future proof with separate commitments needs an explicit equality
+argument covering every shared bit and its position.
+
+\subsection{Concurrent forks}
+Lemma~\ref{lem:fork-join} describes two serial lanes. In the candidate, compact
+Keccak may fork before M and ML-DSA may fork after the M fork but before its join.
+Trees M still forks after the M join. The final joins are Trees M, ML-DSA and then
+compact Keccak, omitting absent lanes. Thus a stack of pending forks would be
+incorrect. The proof frame orders sections by type, independently of worker timing.
+The verifier derives presence from public data, delimits each section by its length,
+replays the lane, requires exact consumption and checks the digest before reducing
+the claims.
+
+\paragraph{Conditional extension of the binding argument.}
+Use the typed random-oracle model of the lemma, with distinct lane sessions, one
+occurrence per type, an injective encoding of the public schedule, and a 512-bit
+seed and digest per lane. A logical main prefix carries a partial map from open
+lane types to their \emph{original} logical fork addresses. At a fork save the
+address before extending the prefix with later work. A lane address consists of
+its type, that saved fork address and the lane prefix. At a join resolve the
+presented digest in the table for that type. Require its saved fork address to
+equal the entry in the partial map, replace the digest with the completed lane
+history in the logical address and remove only that entry. An unresolved join
+makes the rest of that physical prefix an orphan. A query under an unknown seed
+is also an orphan. Cache orphan replies exactly as in the lemma.
+
+Induct on the number of main-prefix events. A fork appends a uniquely typed event
+and leaves earlier entries untouched. A successful join determines a unique
+completed history under the correct fork and leaves the other entries untouched.
+Resolving a join depends only on earlier events and the lane rooted at an earlier
+prefix. The construction is acyclic even when lifetimes overlap. Except for
+a hit on an earlier orphan guess or a within-type collision of seeds or of
+digests, classifications stay fixed and distinct physical addresses have distinct
+logical addresses. Count the first unresolved join of an orphan query. A later
+resolution of that prefix would first require a hit there. For $q$ total physical
+evaluations including verifier completion, each of the two hit classes costs at
+most $q^2/2^{512}$ and each collision class at most $\binom q2/2^{512}$.
+This gives the conditional coupling term $3q^2/2^{512}$ over all types together.
+All fork and digest evaluations count in $q$. This argument addresses transcript
+binding only. It still requires independent review of the typed encoding and of
+the reduction of the overlapping local knowledge arguments to a single extractor.
+
+\subsection{Compact Keccak accounting}
+Write $K=\mathrm{GF}(2^{128})$, $2^h$ for the padded table size, $2^n$ for
+the trace length and $w$ for the program row index width. Condition on fixed
+binary columns and the correctness of their opening argument. For each of the
+64 bit positions in a word the $\chi$ residual is binary at Boolean rows.
+Seven deterministic equality coordinates give 128 weights. The rank test in
+\path{keccak/outer.rs} checks linear independence over $\mathrm{GF}(2)$ by
+elimination on the actual field representation. A nonzero group of residuals
+therefore cannot cancel. The remaining $h+3$ random coordinates combine
+groups by multilinear evaluation. A nonzero group gives a nonzero polynomial,
+so cancellation costs at most $(h+3)/|K|$. This argument would fail for
+arbitrary extension-field residuals.
+
+The prover supplies evaluations on a second coset. Its claimed polynomial
+vanishes at the 64 base nodes. The genuine residual extends the two factors
+and the affine term from the base nodes, each of degree at most 63. A surviving
+false row leaves a difference at a base node. The degree of the difference
+is at most 127, including the interpolated prover message. The random skip
+point costs at most $127/|K|$. The outer equality-weighted product then uses
+$h+10$ cubic rounds. Three independent coefficients batch its terminal
+values into the transpose of the affine wiring map. Sixteen quadratic rounds
+reduce that product to the known wiring evaluation and three supplied
+evaluations. The virtual row combines subcubes of widths 512, 64 and 64
+words at offsets 0, 512 and 576 by their high-coordinate equality weights.
+The remaining words are zero. Two private-state claims and one table claim
+enter the common opening. Conditional on these claims, the terminal checks
+are deterministic. The sum of lane losses in units of $1/|K|$ is
+\[
+ (h+3)+127+3(h+10)+1+2\cdot16=193+4h.
+\]
+The nonce lengths are $\lceil\log_2(h+16)\rceil$, 7, 2 per outer round,
+0 for the independent batch and 1 per inner round. The labeled digest
+has zero algebraic loss.
+
+\paragraph{Input Shout.}
+The CPU and RAM proof must authenticate the loaded word on each enabled
+row and constrain the held pointer, bounds and output-bank address to
+the same entry. The ROM fixes the five lane bits and gate. Under those
+conditions, any disagreement of the loaded word with the table gives a
+nonzero gated bit table. Six word coordinates and $n$ cycle coordinates
+test its multilinear extension. The ledger charges $n+7$ conservatively
+to the \emph{one} squeeze run containing both draws. The histogram sumcheck
+opens the table value and a product tree authenticates its address against
+the program and pointer. The ROM lookup authenticates tags through another
+product tree. Register Mosaic returns three port claims to the register proof.
+Its temporary fourth port is zero.
+
+For $d$ tree layers let $D(d,n)=3(dn+d(d-1)/2)+2d$. Each layer charges
+one for the batch, three per product round and one for the child interpolation.
+An interpolation and the next batch share a one-bit nonce. With
+$a=\lceil\log_2(h+5)\rceil$ and $f=\lceil\log_2 w\rceil$, the lookup loss is
+\[
+\begin{aligned}
+ & (n+7)+3n+2(h+5)+D(a,n)\\
+ &\quad{}+1+2(w+n)+D(f,n)+1+2(n+8).
+\end{aligned}
+\]
+A positive nonce starts the lookup. The value and port messages separate
+its last draw from RAM. The checked-store variant omits this lookup and
+relies on protected RAM writes. These formulas cover the added sites.
+The existing CPU, RAM, register, Shout and commitment checks remain necessary.
+For the measured SLH guest $(n,h,w)=(26,20,12)$ the two losses are
+273 and 1,075. The live test replays both stages on a smaller $(17,3,8)$ fixture and
+checks the messages, grinding and run boundaries. Other sizes use the formulas.
+
+\subsection{Numerical scope}
+The workload script starts with the guest ledger at the measured CPU, RAM,
+program and advice geometry, updates the number of trace Mosaic rounds, and
+adds the enabled reductions. The two slot costs use their trace and precommitted
+roles. The table reports $\log_2$ of a \emph{single-copy interactive union sum}
+before grinding, including the fresh-stream BitZ term when present.
+The carrier columns give log sizes of the trace and the other slot (program
+for Reth, trusted advice for the two signature guests).
+\begin{center}\small
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Guest & Carriers & Frontend & Akita & WHIR R & flock Slim\\
+\midrule
+Reth 26439257 & 26, 21 & $-102.75$ & $-102.75$ & $-102.75$ & $-102.75$\\
+Reth 26447715 & 27, 21 & $-102.75$ & $-102.75$ & $-102.75$ & $-102.75$\\
+ML-DSA-44, 16,384 & 29, 23 & $-100.79$ & $-100.79$ & $-100.79$ & $-100.79$\\
+SLH, 486 & 29, 18 & $-116.15$ & $-114.29$ & $-110.85$ & $-110.34$\\
+\bottomrule
+\end{tabular}
+\end{center}
+The ML-DSA lane contributes $4970/2^{128}+160/p+\kappa_0$ with
+$\log_2\kappa_0\simeq-100.792234$ and $p=2^{128}-2^{32}+22537$.
+For this lane the seed event is charged $\lceil 2^{128}\kappa_0\rceil =
+155{,}007{,}811$ with a 28-bit nonce. Both this integer and its $9/8$
+multiple lie below $2^{28}$. The per-query inequality therefore holds
+even though the single-copy term before grinding dominates the sum. The BitZ
+term also dominates the two block sums. For SLH, flock Fast
+(the measured profile) gives $-110.08$. Other entries are projections on
+the same public geometry. No proof on those rows is implied.
+
+The modeled physical runs meet the per-query target with grinding.
+The minimum PCS margins over the checked inventories are zero bits for Akita,
+at least 1.08 for binary WHIR and at least 1.00 to displayed precision for
+flock. The live comparison covers
+15 Akita trace rows, 162 WHIR role rows and 102 flock role rows. The WHIR
+check covers trace, program and trusted advice separately. The Akita model
+uses the same catalog row for both slots of a given size. Its trace export
+does not constitute a separate multi-slot extraction proof. Sectional scope
+restrictions still apply, including the draft status of the larger Akita rows
+and the extraction hypotheses. At carrier logs 27 and 29 the existing Akita
+catalog reports a completed minimum of 169.335 modeled quantum bits. No new
+lattice estimates were run. The inventory is in
+\path{docs/security/artifacts/ledger-workloads.json}.
+
+\paragraph{Release boundary.}
+A per-query gate and a single-copy interactive sum answer different questions.
+The sums omit the adaptive Fiat--Shamir reduction, the fork coupling term,
+setup, binding and extraction failures, hash collisions and any lifetime
+query or multi-proof budget. The good-stream variant also has its own
+conditioning. No 128-bit end-to-end conclusion follows. Remaining work
+includes independent review of the guest implementations, each backend's
+extraction assumptions and the composed argument with overlapping lanes,
+and a budget for the intended application. Keep admission closed.

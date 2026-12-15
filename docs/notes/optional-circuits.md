@@ -343,6 +343,10 @@ from these post-build checks.
 
 ### Security and performance checks
 
+The [subsequent review](../security/optional-circuits-review.md) checks
+the live transcripts, prices the four guest layouts and records the
+remaining conditions for admission. The tests below describe the timing revisions.
+
 * The initial optimized library run selected 312 tests. 293 passed and 19
   were ignored by default. The separate Akita linked-guest and 2³¹-bit
   BitZ shape runs both passed. Tests include altered or replayed records,

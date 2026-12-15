@@ -1,0 +1,122 @@
+\section{Optional circuits and the generic prover}
+\label{sec:optional-review}
+\paragraph{Review draft.}
+This supplement covers the experimental branch at
+the 2026-12-15 revision\par
+\noindent\texttt{dfd06b92cdaff8675edb8d6c94ac5e08f44cf0d2}.\par
+The comparison starts at the version 0.10 implementation. The intervening changes
+include the linked ML-DSA proof, the guest and benchmark tools and the prover
+kernels described below. The Reth control uses the separate fixtures from pull
+request 93. The published parameter claims still apply only to their original
+profiles. The matching security supplement states the additional hypotheses.
+
+\subsection{What belongs to the statement}
+Reth, ML-DSA aggregation and SLH-DSA aggregation are separate guest executions.
+Reth authenticates the program and proves block execution. A signature guest
+commits an ordered sequence of records as trusted advice. The relying party
+must authenticate that commitment, the code, the live count and the required
+outputs. Otherwise an honest proof about a different batch or a rejected
+signature can satisfy the wrong application policy. Keys and messages can
+change for every call in every proof. A policy about unique or authorized
+signers would require additional checks.
+
+The verifier selects the enabled relations from public, bound parameters.
+It checks the program and statement against those parameters before replaying
+any optional proof. A declared lane fixes its section, session, challenge
+order and claims. Missing or extra sections and unconsumed lane bytes cause
+rejection. The terminal evaluations must enter the appropriate reductions
+on the same committed columns. The public dimensions can affect verification
+time and proof size. Neither a witness-dependent verifier program nor a new
+verifier key for each signing key is required.
+
+\paragraph{ML-DSA.}
+The linked mode in \path{specs/nullstar/mldsa.md} adds a binary component
+$W$ to the trace slot $G$. For $2^b$ padded calls its bit dimension is $21+b$
+for set 44 or $22+b$ for set 87. The default guest checks the message
+representative. The fixed variant checks it inside the lane for exactly 512
+message bytes with empty context. Its records use 8,192 bytes and bind the
+key, signature, representative, hash of the key and message. The proof includes
+the SHAKE computations. There is no verifier-side recomputation of an omitted
+matrix expansion or challenge hash.
+
+On the forked transcript the prover runs the binary circuit, proves the
+permutations by GKR, checks ordered rejection sampling and reduces the prime
+arithmetic through BitZ. The final link compares the statement part of $W$
+with the ordered trusted records $T$ and the verdicts with whole words in
+untrusted advice $U$. The main transcript absorbs the checked lane digest
+before Mosaic. The join adds 10 or 16 claims on $W$, one on $U$ and one on
+$T$. The ordinary trace and trusted-advice openings authenticate them. A
+guest that requires all live signatures must test the expected verdict at
+each index. Counting successes across a mixture of live and padded records
+could accept the wrong subset. The linked witness builder also refuses
+records that exhaust its bounded sampling streams.
+
+\paragraph{SLH-DSA.}
+The SHAKE-128s guest in \path{tools/fixture-guests/slhdsa/guest.rs} implements
+the message digest, address generation, FORS, WOTS+, XMSS and the root check
+in RV64 code. It uses Section~\ref{sec:keccak-guest}'s permutation relation.
+A program fixes the input binding and table location. The CPU authenticates
+the state at each call. The permutation argument checks even the padded
+entries. Two internal-state components and the input/output bank use the
+same $G$ commitment. This arrangement leaves the control flow and the
+variable number of chain steps in the guest.
+
+\subsection{How the candidate computes the same proof}
+\begin{itemize}
+\item Transposing a tile of at most 64 independent binary witnesses gives
+one bit per call in each word. Bitwise operations evaluate the same gates
+in parallel. Replay places the bits back in the original coordinates and
+masks the tail. The assignment and order of committed columns stay fixed.
+\item The streamed product kernel accumulates the coefficients of the same
+round polynomial. When an equality prefix vanishes the weighted polynomial
+is zero and its running claim must vanish. The terminal checks still run.
+In the prime field, evaluations at zero and one and the leading coefficient
+$a$ determine a quadratic by its constant second difference $2a$.
+\item The filter skips a line product only if a factor vanishes at both
+endpoints. BitZ reads early layers from the committed words. Histogram and
+tree work reuse address data and recompute deterministic folds before
+materializing dense suffixes. These are storage and arithmetic choices.
+\item Preparation of the first Keccak instance can overlap the binary
+prover. It reads the immutable witness and receives no transcript handle.
+The compact Keccak prover folds tiled rows regenerated from round states.
+Absorption order, including the final opening points, is fixed by the
+verifier.
+\item The AArch64 Poly64 butterfly in the vendored Plonky3 code processes
+independent pairs in registers. The forward update is
+$x'=x+t y$, $y'=y+x'$ in characteristic two. The inverse first recovers
+$y=y'+x'$ and then $x=x'+t y$. Scalar tails use the same order. The
+change is recorded in \path{local-prover.diff}. The protocol patch and
+WHIR parameters are unchanged.
+\end{itemize}
+
+The equivalence argument requires an unchanged accepting relation, including
+shared arithmetic, transcript encodings and application checks. A prover-only
+optimization can generate only byte strings an arbitrary prover could already
+send. The comparison in \path{docs/notes/optional-circuits.csv} found identical
+proof hashes for 43 paired executions at the revisions named there. It is
+regression evidence for the sampled executions. It cannot establish underlying
+soundness or equivalence on all architectures.
+
+\subsection{Costs and the next design}
+The largest measured ML-DSA-44 proof used 16,384 fresh keys on flock Slim.
+It took 51.55 seconds to prove and 56.86 seconds including setup, assembly
+and verification. The 8,192-record proof took 26.76 seconds in total
+(306 signatures per second). The separate 486-record SLH proof on flock
+Fast took 34.49 seconds to prove and 41.70 seconds in total. That batch used
+1,046,913 permutations. The same capacity fits 271 records at the worst-case
+per-record bound. Both large
+signature layouts used $2^{29}$ trace carriers. The two Reth controls used
+$2^{26}$ and $2^{27}$. These measurements on a 64 GiB M4 Max exclude fixture
+generation and signing. Compare only like inputs, profiles and timing boundaries.
+
+At 8,192 records an end-to-end target of 1,000 per second allows 8.192 seconds.
+The ML-DSA permutation proof alone took 9.912 seconds. Commitment, opening
+and prime work together took 10.306 seconds in the same profile. Removing
+just one cost cannot close that gap. A future design can batch common
+permutation work, reduce the amount of data committed per call and share
+binary-to-prime conversions. Any such change needs an explicit record of
+the public shape, exact equality of shared bits and disposal of every claim.
+A new transcript or relation requires a distinct parameter identity and a
+fresh security analysis. Ordinary RISC-V guests should retain their current
+path. The two block fixtures and generic guests are independent performance
+controls for that requirement.
