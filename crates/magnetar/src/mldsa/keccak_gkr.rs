@@ -26,8 +26,9 @@ use super::f2::{CALL_LOG, KECCAK_IN_BASE, KECCAK_OUT_BASE, PERMS_LOG, STATE_LOG}
 use super::params::{KECCAK_GKR, KECCAK_ZERO};
 use super::f2lane::{zerocheck_bits, Prover};
 use super::keccak::{RC, RHO};
-use crate::field::eq::eq_table_par;
+use crate::field::{bit_sums::BitSums, eq::eq_table_par};
 use crate::protocol::{compressed_eval, eq1, grind_bits, one, zero, Error, Labeled, ProverTr, Result, VerifierTr, K};
+use crate::zkvm::witness::transpose64;
 use rayon::prelude::*;
 
 pub const LABEL: &[u8] = super::params::KECCAK_LABEL;
@@ -178,6 +179,37 @@ fn states(calls: &[Vec<u64>], slot0: usize, log: usize) -> Vec<[[u64; 25]; 25]> 
         .collect()
 }
 
+/// V_r(y, point) for every state bit y. Each column of a 64-copy tile becomes a mask
+/// selecting the copy weights for that bit. Positions 1600..2048 stay zero.
+fn fold_copies(st: &[[[u64; 25]; 25]], round: usize, point: &[K]) -> Vec<K> {
+    let weights = eq_table_par(point);
+    assert_eq!(weights.len(), st.len());
+    st.par_chunks(64)
+        .zip_eq(weights.par_chunks(64))
+        .fold(|| vec![zero(); 1 << STATE_LOG], |mut out, (tile, w)| {
+            let sums = BitSums::new(w);
+            for lane in 0..25 {
+                let mut cols = [0u64; 64];
+                for (word, state) in cols.iter_mut().zip(tile) {
+                    *word = state[round][lane];
+                }
+                transpose64(&mut cols);
+                for (chunk, masks) in cols.as_chunks::<8>().0.iter().enumerate() {
+                    let base = 64 * lane + 8 * chunk;
+                    for (dst, x) in out[base..base + 8].iter_mut().zip(sums.sums_at(0, masks)) {
+                        *dst += x;
+                    }
+                }
+            }
+            out
+        })
+        .reduce_with(|mut a, b| {
+            a.iter_mut().zip(b).for_each(|(x, y)| *x += y);
+            a
+        })
+        .expect("at least one permutation")
+}
+
 fn fold(t: &mut Vec<K>, r: K) {
     let h = t.len() / 2;
     *t = (0..h).into_par_iter().with_min_len(1 << 12).map(|y| t[2 * y] + r * (t[2 * y] + t[2 * y + 1])).collect();
@@ -280,26 +312,11 @@ fn prove_instance<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8],
     }
     tr.grind(grind_bits(l1 as u64));
     let mut z = tr.challenges(l1);
-    // V_24~(z) from the outputs.
-    let table_of = |r: usize| -> Vec<u64> {
-        let mut t = vec![0u64; st.len() * WORDS];
-        t.par_chunks_mut(WORDS).zip(st.par_iter()).for_each(|(o, s)| o[..25].copy_from_slice(&s[r]));
-        t
-    };
-    let mle_bits = |t: &[u64], p: &[K]| -> K {
-        let e = eq_table_par(p);
-        t.par_iter().enumerate().map(|(wi, &w)| {
-            let mut acc = zero();
-            let mut x = w;
-            while x != 0 {
-                let j = x.trailing_zeros() as usize;
-                acc += e[wi * 64 + j];
-                x &= x - 1;
-            }
-            acc
-        }).reduce(zero, |a, c| a + c)
-    };
-    let out_value = mle_bits(&table_of(24), &z);
+    // eq(z, (y, c)) factors into state and copy weights. Avoid the full
+    // 2^(STATE_LOG + lc) field table, including the 448 padding bits per copy.
+    let (z_g, z_c) = z.split_at(STATE_LOG);
+    let out_value = fold_copies(&st, 24, z_c).into_iter().zip(eq_table_par(z_g))
+        .fold(zero(), |s, (v, e)| s + v * e);
     tr.send(&[out_value]);
     let top = z.clone();
     let mut claim = out_value;
@@ -328,17 +345,7 @@ fn prove_instance<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8],
         let (r_g, r_c) = pt.split_at(STATE_LOG);
         // Sumcheck 2 over y: Σ_y w(y)·Vr(y) with Vr(y) = Σ_copies eq(r_c, copy)·V_r(y, copy).
         let mut w = wiring(r_g, alpha);
-        let ec = eq_table_par(r_c);
-        let mut vr: Vec<K> = (0..1usize << STATE_LOG)
-            .into_par_iter()
-            .map(|y| {
-                let (lane, j) = (y / 64, y % 64);
-                if lane >= 25 {
-                    return zero();
-                }
-                st.iter().zip(&ec).fold(zero(), |acc, (s, &e)| if (s[r][lane] >> j) & 1 == 1 { acc + e } else { acc })
-            })
-            .collect();
+        let mut vr = fold_copies(&st, r, r_c);
         let mut run2 = v0 + alpha * v1 + alpha * alpha * v2;
         let mut ry = Vec::with_capacity(STATE_LOG);
         for _ in 0..STATE_LOG {
@@ -472,6 +479,30 @@ mod tests {
             }
         }
         acc
+    }
+
+    #[test]
+    fn copy_fold_matches_individual_bits() {
+        let mut rng = TestRng(0x64c0);
+        for log in [3, 6, 8] {
+            let mut states = vec![[[0u64; 25]; 25]; 1 << log];
+            let point = rng.ks(log);
+            for round in [0, 13, 24] {
+                for st in &mut states {
+                    st[round] = std::array::from_fn(|_| rng.next_u64());
+                }
+                let weights = eq_table_par(&point);
+                let mut expected = vec![zero(); 1 << STATE_LOG];
+                for (state, &weight) in states.iter().zip(&weights) {
+                    for (bit, x) in expected.iter_mut().enumerate().take(1600) {
+                        if state[round][bit / 64] >> (bit % 64) & 1 != 0 {
+                            *x += weight;
+                        }
+                    }
+                }
+                assert_eq!(fold_copies(&states, round, &point), expected);
+            }
+        }
     }
 
     #[test]
