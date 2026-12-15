@@ -295,13 +295,18 @@ final digest. The driver does not export a proof checksum by default.
 
 ## Reproduction
 
+The PR 93 integration keeps its multi-workload `module_bench` driver
+unchanged so CI can build it against both revisions. The Flock Fast
+Keccak driver measured at the implementation pin now builds as
+`keccak_bench`. At the pin itself the binary was called `module_bench`.
+
 Build from `crates/magnetar`. Keep a separate output directory or copy
 the binaries before changing revisions.
 
 ```sh
 RUSTFLAGS='-C target-cpu=native' CARGO_PROFILE_RELEASE_DEBUG=0 \
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 cargo build --locked --release \
-  --no-default-features --features pcs-flock --bin module_bench \
+  --no-default-features --features pcs-flock --bin keccak_bench \
   --bin slhdsa_bench --bin mldsa_fresh_bench
 cargo build --locked --profile build-fast --bin slhdsa_bench --bin mldsa_fresh_bench
 ```
@@ -322,8 +327,8 @@ python3 "$slh/sweep.py" "$bin/slhdsa_bench" "$records" --counts 30 --backend flo
 python3 "$slh/sweep.py" "$bin/slhdsa_bench" "$records" --counts 271 --backend flock-fast --shake-blocks --worst-case
 python3 "$slh/sweep.py" "$bin/slhdsa_bench" "$records" --largest --backend flock-fast --shake-blocks
 python3 tools/fixture-guests/asm/gen_keccak_shout.py "$chain" --hashes 32768
-"$bin/module_bench" "$chain" 32768 --shout
-"$bin/module_bench" "$chain" 32768 --shout --gkr
+"$bin/keccak_bench" "$chain" 32768 --shout
+"$bin/keccak_bench" "$chain" 32768 --shout --gkr
 "$bin/mldsa_fresh_bench" --flock-fast "$shared_guest" 8192
 ```
 

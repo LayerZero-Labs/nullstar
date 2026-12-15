@@ -120,6 +120,11 @@ name = "module_bench"
 path = "src/bin/module_bench.rs"
 required-features = ["pcs-flock"]
 
+[[bin]]
+name = "keccak_bench"
+path = "src/bin/keccak_bench.rs"
+required-features = ["pcs-flock"]
+
 [[example]]
 name = "guest_layout"
 required-features = ["pcs-flock"]
