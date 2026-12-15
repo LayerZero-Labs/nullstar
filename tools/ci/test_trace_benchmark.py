@@ -33,6 +33,7 @@ class BenchmarkTests(unittest.TestCase):
                                     "phase=mul.bitz secs=0.250 cpu=2\n")
         self.assertEqual(timings, {"mul.bitz": 375})
 
+    @patch.dict(os.environ, {}, clear=True)
     @patch.object(bench.sys, "platform", "linux")
     def test_reth_peak_samples(self):
         log, number = cases.RETH[0]
@@ -47,7 +48,7 @@ class BenchmarkTests(unittest.TestCase):
                           **dict.fromkeys(cases.PROFILE, 2))
 
             def run(command, env, **kwargs):
-                self.assertEqual(env["MAGNETAR_BENCH_RSS"], "1")
+                self.assertEqual(env.get("MAGNETAR_BENCH_RSS"), "1" if bench.sys.platform == "linux" else None)
                 Path(env["MAGNETAR_BENCH_PROOF_OUT"]).write_bytes(b"abc")
                 line = " ".join(f"{k}={v}" for k, v in fields.items())
                 return subprocess.CompletedProcess(command, 0, line, "")
@@ -61,6 +62,11 @@ class BenchmarkTests(unittest.TestCase):
                 del fields["verify_peak_bytes"]
                 with self.assertRaisesRegex(ValueError, "verify_peak_bytes"):
                     bench.run_application("driver", directory, args, prepared)
+                del fields["prove_peak_bytes"]
+                with patch.object(bench.sys, "platform", "darwin"):
+                    local = bench.run_application("driver", directory, args, prepared)
+                    self.assertNotIn("prove_peak_bytes", local)
+                    self.assertNotIn("verify_peak_bytes", local)
 
     @patch.dict(os.environ, GITHUB_REPOSITORY="org/repo", GITHUB_RUN_ID="123")
     def test_matrix_report(self):

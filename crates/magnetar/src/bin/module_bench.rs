@@ -143,7 +143,7 @@ fn run<B: Pcs>(dir: &Path, arg: &str, mode: &str) -> pcs::Result<()> {
     let proving = t.elapsed();
     let (verification, total, outputs) = if rss {
         let prove_peak = bench_rss::peak_rss()?;
-        drop(pk);
+        drop((pk, params, elf));
         let outputs = hex(&parts.statement.outputs);
         let (elapsed, verify_peak) =
             bench_rss::verify_without_witness::<B>(parts, &vk, trusted.as_deref(), &proof)?;

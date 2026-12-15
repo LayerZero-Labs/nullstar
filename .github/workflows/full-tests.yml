@@ -202,9 +202,11 @@ jobs:
           [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]]
           # The harness can be applied to its immediate parent without changing protocol code.
           test "$(git rev-parse HEAD^)" = "$TARGET"
-          git diff --exit-code "$TARGET" HEAD -- . ':(exclude)tests/corpus.rs'
+          git diff --exit-code "$TARGET" HEAD -- . ':(exclude)tests/corpus.rs' \
+            ':(exclude)src/bin/module_bench.rs' ':(exclude)tools/bench_rss.rs'
           git worktree add --detach "$RUNNER_TEMP/base-source" "$TARGET"
-          cp tests/corpus.rs "$RUNNER_TEMP/base-source/crates/magnetar/tests/corpus.rs"
+          cp --parents tests/corpus.rs src/bin/module_bench.rs tools/bench_rss.rs \
+            "$RUNNER_TEMP/base-source/crates/magnetar/"
           export CARGO_TARGET_DIR="$PWD/target"
           cd "$RUNNER_TEMP/base-source/crates/magnetar"
           out="$RUNNER_TEMP/instrumented-base"

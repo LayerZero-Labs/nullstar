@@ -42,6 +42,10 @@ pub fn verify_without_witness<B: Pcs>(
         parts.slots_w,
     ));
     let lane = parts.mldsa.map(|(public, _)| public);
+    // Committed programs only need the compact module descriptors. Drop the
+    // code rows before clearing the pool and resetting the verifier peak.
+    let modules = parts.table.modules().to_vec();
+    let table = (parts.key.mode == ProgramMode::Full).then_some(parts.table);
     magnetar::runtime::pool::clear();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     // SAFETY: malloc_trim takes only a padding size and is thread-safe.
@@ -53,12 +57,12 @@ pub fn verify_without_witness<B: Pcs>(
         key: &parts.key,
         params: &parts.params,
         statement: &parts.statement,
-        table: (parts.key.mode == ProgramMode::Full).then_some(&parts.table),
+        table: table.as_ref(),
         ram: &parts.ram,
         advice: &parts.advice,
         program: &parts.program,
         slots: &parts.slots,
-        modules: parts.table.modules(),
+        modules: &modules,
         mldsa: lane.as_ref(),
     };
     reset_peak_rss()?;
