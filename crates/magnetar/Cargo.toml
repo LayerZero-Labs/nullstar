@@ -120,6 +120,11 @@ name = "module_bench"
 path = "src/bin/module_bench.rs"
 required-features = ["pcs-flock"]
 
+[[bin]]
+name = "slhdsa_bench"
+path = "src/bin/slhdsa_bench.rs"
+required-features = ["pcs-flock"]
+
 [dev-dependencies]
 magnetar = { path = ".", default-features = false, features = ["testkit"] }
 # Oracle of the ML-DSA lane's reference verifier (src/mldsa, specs/nullstar/mldsa.md V10.1).
