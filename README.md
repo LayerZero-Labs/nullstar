@@ -66,6 +66,11 @@ The original heavy MUL chain executed 33,554,424 guest instructions in full-prog
 in committed-program mode and reproduced the fixture's block hash, state root, and receipts root.
 [MUL chain ELF](https://github.com/LayerZero-Labs/nullstar/blob/8b5771911c6ef24a5034d2c7ba29cfbf68fb2ba4/tests/fixtures/benchmarks/mul-chain.elf) · [Reth ELF and block input](https://github.com/LayerZero-Labs/nullstar/tree/ac0a4184ca662fba7cd0bc93dd7bbfc4f84fe6fc/tests/fixtures/reth-mainnet-26439257)
 
+The [PR benchmark matrix](.github/scripts/benchmark_cases.py) runs each workload on WHIR, Ligerito and Akita / LaBinius.
+It includes [four Reth mainnet blocks](tools/fixture-guests/reth-block/README.md), linked ML-DSA-44 and ML-DSA-87
+batches of 4 and 128 signatures, and a 100,000-call Keccak-256 chain. The arithmetic controls include a
+[dense MUL guest](tools/fixture-guests/asm/gen_dense_mul.py) with 128 dependent multiplies per loop iteration.
+
 ## Techniques
 
 The protocol is specified in [`specs/nullstar`](specs/nullstar/README.md). In outline:

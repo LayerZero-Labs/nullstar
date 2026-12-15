@@ -1,0 +1,12 @@
+{
+  "block_number": 26442479,
+  "block_hash": "0xfb7b6ab5ca4620ff52c337ea86a36c6affd1bdce1dd92dccca449792ba51a92b",
+  "state_root": "0x5147e06bf15bf21c17478a664f6b5686bc8c938512c56163ea08ecbe3e2d62d2",
+  "receipts_root": "0x738986aa7ada8ced0e55afbb2721fada6e9745eafb4ed62adf53af49addd4a18",
+  "transactions": 4,
+  "gas_used": 1304556,
+  "guest_steps": 47629157,
+  "cycles_to_halt": 69267498,
+  "elf_sha256": "47b4e3dfa0058729d593ab3ae0d880edecc9f57e91fcb4895edb441e63a9a6e2",
+  "input_sha256": "0047006ee57a1129cdcfd4441782c9204f0b13b304a813bc086b8b243ea6d4e6"
+}
