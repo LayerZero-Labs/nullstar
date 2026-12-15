@@ -183,12 +183,22 @@ pub(crate) fn prove_lanes(
     // Measurement scopes (`crate::runtime::measure`, off unless enabled): the lane's phases, by time and memory.
     let t0 = std::time::Instant::now();
     let m = crate::runtime::measure::scope("mldsa.f2", None);
-    let f2c = super::f2lane::prove(tr, com, circ, bits)?;
+    // Only this branch has a channel. The other can read W, but
+    // cannot draw challenges or affect which instances get verified.
+    // Limit the overlapping scratch to the first 2^17 permutations.
+    let mut prove_f2 = || super::f2lane::prove(tr, com, circ, bits);
+    let (f2c, prepared) = if bits.len() <= (1 << 17) >> super::keccak_gkr::LOG0 {
+        rayon::join(prove_f2, || Some(super::keccak_gkr::prepare(bits)))
+    } else {
+        ((prove_f2)(), None)
+    };
+    let f2c = f2c?;
     m.end(None);
     rep.f2 = t0.elapsed().as_secs_f64();
     let t0 = std::time::Instant::now();
     let m = crate::runtime::measure::scope("mldsa.keccak_gkr", None);
-    let kc = super::keccak_gkr::prove(tr, com, bits)?;
+    let prepared = prepared.unwrap_or_else(|| super::keccak_gkr::prepare(bits));
+    let kc = super::keccak_gkr::prove_prepared(tr, com, prepared, super::f2lane::Prover::Fast)?;
     m.end(None);
     let m = crate::runtime::measure::scope("mldsa.expand_filter", None);
     let (fp, fv) = super::expand_filter::prove(tr, com, bits)?;
@@ -376,6 +386,20 @@ mod tests {
 /// The honest witness of a padded statement: every call's 2^21 bits (circuit::call_bits) and prime words.
 pub fn witness(calls: &[Call]) -> (Vec<Vec<u64>>, Vec<prime::Words>) {
     let pad = padded(calls);
+    if pad.len() >= 256 {
+        // Prepare independent traces across all workers, then transpose
+        // complete tiles. Avoid retaining full reference traces.
+        let ((mut bits, inputs), words): ((Vec<_>, Vec<_>), Vec<_>) = pad.par_iter().map(|c| {
+            let t = super::reference::verify_record(&c.pk, &c.mu, &c.tr, &c.msg, &c.sig).expect("the fixed streams suffice");
+            let w = prime::witness(&t);
+            let initial = super::circuit::initial_bits(&c.pk, &c.mu, &c.sig, Some(&t), &w, c.out);
+            ((initial, t.perms), w)
+        }).unzip();
+        bits.par_chunks_mut(64).zip_eq(inputs.par_chunks(64)).for_each(|(tile, trace)| {
+            super::circuit::replay::generate64(tile, trace)
+        });
+        return (bits, words);
+    }
     pad.par_iter()
         .map(|c| {
             let t = super::reference::verify_record(&c.pk, &c.mu, &c.tr, &c.msg, &c.sig).expect("the fixed streams suffice");

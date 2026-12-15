@@ -81,16 +81,20 @@ impl Plan {
     }
 }
 
-pub(super) fn generate(w: &mut [u64], trace: &Trace) {
+fn plan() -> &'static Plan {
     // Each parameter set and message mode has its own circuit module and plan.
     static PLAN: OnceLock<Plan> = OnceLock::new();
-    let plan = PLAN.get_or_init(|| {
+    PLAN.get_or_init(|| {
         let tweak = Tweak::default();
         let mut cx = Cx::new(None, &tweak);
         cx.plan = Some(Plan::default());
         define(&mut cx);
         cx.plan.take().unwrap()
-    });
+    })
+}
+
+pub(super) fn generate(w: &mut [u64], trace: &Trace) {
+    let plan = plan();
     assert_eq!(trace.perms.len(), USED_PERMS);
     for step in &plan.steps {
         match step {
@@ -124,4 +128,83 @@ pub(super) fn generate(w: &mut [u64], trace: &Trace) {
         let ob = (KECCAK_OUT_BASE + (k << STATE_LOG)) / 64;
         w[ob..ob + 25].copy_from_slice(&z);
     }
+}
+
+/// Replay the same plan on 64 unrelated records. Wire i is a mask
+/// whose c-th bit belongs to record c. Only wiring is shared.
+pub(in super::super) fn generate64(copies: &mut [Vec<u64>], inputs: &[Vec<[u64; 25]>]) {
+    use crate::subprotocols::binary::{pack64, unpack64};
+    use crate::zkvm::witness::transpose64;
+    let plan = plan();
+    assert_eq!(inputs.len(), 64);
+    assert!(inputs.iter().all(|trace| trace.len() == USED_PERMS));
+    let mut w = pack64(copies);
+    let linear = |one: bool, indices: &[u32], w: &[u64]| {
+        indices
+            .iter()
+            .fold(if one { u64::MAX } else { 0 }, |v, &b| v ^ w[b as usize])
+    };
+    let eval = |l: &Form, w: &[u64]| {
+        let start = l.start as usize;
+        linear(l.one, &plan.indices[start..start + l.len as usize], w)
+    };
+    for step in &plan.steps {
+        match step {
+            Step::Gate(z, x, y, add) => {
+                w[*z as usize] = (eval(x, &w) & eval(y, &w)) ^ eval(add, &w);
+            }
+            Step::Perm(k, forms) => {
+                // Check every input against the reference stream before
+                // using that permutation's output in subsequent assignments.
+                let ib = KECCAK_IN_BASE + (k << STATE_LOG);
+                let ob = KECCAK_OUT_BASE + (k << STATE_LOG);
+                let mut states = [[0u64; 25]; 64];
+                assert_eq!(forms.len(), 1600);
+                for (lane, group) in forms.chunks_exact(64).enumerate() {
+                    let mut tile = std::array::from_fn(|i| eval(&group[i], &w));
+                    w[ib + 64 * lane..ib + 64 * (lane + 1)].copy_from_slice(&tile);
+                    transpose64(&mut tile);
+                    for (state, word) in states.iter_mut().zip(tile) {
+                        state[lane] = word;
+                    }
+                }
+                for (st, trace) in states.iter_mut().zip(inputs) {
+                    assert_eq!(*st, trace[*k], "F2 Keccak input differs at slot {k}");
+                    f1600(st);
+                }
+                for lane in 0..25 {
+                    let mut tile = std::array::from_fn(|i| states[i][lane]);
+                    transpose64(&mut tile);
+                    w[ob + 64 * lane..ob + 64 * (lane + 1)].copy_from_slice(&tile);
+                }
+            }
+            Step::Hint(i) => {
+                let h = &plan.hints[*i];
+                let eval = |l: &Lin| linear(l.one, &l.bits, &w);
+                let (hp, hn) = (eval(&h.hp), eval(&h.hn));
+                let mut values = [0u64; 64];
+                for (j, l) in h.u.iter().enumerate() {
+                    values[j] = eval(l);
+                }
+                transpose64(&mut values);
+                for (j, value) in values.iter_mut().enumerate() {
+                    let cand = *value as i64 + ((hp >> j) & 1) as i64 - ((hn >> j) & 1) as i64;
+                    *value = cand.rem_euclid(W1_MOD as i64) as u64
+                        | (((cand >= W1_MOD as i64) as u64) << W1_BITS)
+                        | (((cand < 0) as u64) << (W1_BITS + 1));
+                }
+                transpose64(&mut values);
+                w[h.base..h.base + W1_BITS + 2].copy_from_slice(&values[..W1_BITS + 2]);
+            }
+        }
+    }
+    let mut z = [0; 25];
+    f1600(&mut z);
+    for k in USED_PERMS..super::super::keccak_gkr::KECCAK_COVER {
+        let ob = KECCAK_OUT_BASE + (k << STATE_LOG);
+        for i in 0..1600 {
+            w[ob + i] = 0u64.wrapping_sub((z[i / 64] >> (i % 64)) & 1);
+        }
+    }
+    unpack64(w, copies);
 }

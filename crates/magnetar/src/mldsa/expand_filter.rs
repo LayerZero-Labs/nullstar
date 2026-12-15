@@ -24,8 +24,9 @@
 use super::f2::{ACC_BASE, CALL_LOG, KECCAK_OUT_BASE, PERMS_LOG, PRIME_BASE, PRIME_LOG, RANK_BASE, SAMPLES, SAMPLES_LOG, SAMPLES_PER_ENTRY, STATE_LOG};
 use super::params as pp;
 use super::prime::{Grp, Layout};
-use crate::field::eq::eq_table_par;
-use crate::protocol::{compressed_eval, grind_bits, one, poly_eval, prove_round, verify_round, zero, Error, Labeled, ProverTr, Result, VerifierTr, K};
+use crate::field::eq::{eq_table_par, ByteTables};
+use crate::subprotocols::sumcheck::lines;
+use crate::protocol::{grind_bits, one, poly_eval, prove_round, verify_round, zero, Error, Labeled, ProverTr, Result, VerifierTr, K};
 use rayon::prelude::*;
 
 pub const LABEL: &[u8] = pp::FILTER_LABEL;
@@ -85,19 +86,8 @@ fn bit_of(w: &[u64], x: usize) -> bool {
 
 /// Σ_c eq(point, c)·W(base + x, c) for x < 2^log (base and 2^log multiples of 64).
 fn fold_calls(calls: &[Vec<u64>], base: usize, log: usize, point: &[K]) -> Vec<K> {
-    let ec = eq_table_par(point);
-    let mut out = vec![zero(); 1 << log];
-    out.par_chunks_mut(64).enumerate().for_each(|(wi, o)| {
-        for (w, &e) in calls.iter().zip(&ec) {
-            let mut x = w[base / 64 + wi];
-            while x != 0 {
-                let j = x.trailing_zeros() as usize;
-                o[j] += e;
-                x &= x - 1;
-            }
-        }
-    });
-    out
+    assert!(base.is_multiple_of(64) && log >= 6);
+    crate::subprotocols::binary::fold_bits(calls, base / 64, 1 << (log - 6), point)
 }
 
 /// eq(point, x) for many x: a low and a high table.
@@ -165,35 +155,15 @@ fn w_eval(rt: &[K], ze: &[K]) -> K {
     (0..SAMPLES).fold(zero(), |acc, t| acc + et[t] * ee[t / SAMPLES_PER_ENTRY])
 }
 
-fn fold(t: &mut Vec<K>, r: K) {
-    let h = t.len() / 2;
-    *t = (0..h).into_par_iter().with_min_len(1 << 12).map(|y| t[2 * y] + r * (t[2 * y] + t[2 * y + 1])).collect();
-}
-
 /// The degree-2 gather sumcheck Σ_x p(x)·q(x) = claim (prover): its point and q's last value, sent.
-fn gather_prove<T: ProverTr + ?Sized>(tr: &mut T, mut p: Vec<K>, mut q: Vec<K>, mut claim: K, check: bool) -> Result<(Vec<K>, K)> {
-    let g = grind_bits(2);
-    let mut pt = Vec::with_capacity(p.len().trailing_zeros() as usize);
-    while p.len() > 1 {
-        let h = p.len() / 2;
-        let (c0, c2) = (0..h)
-            .into_par_iter()
-            .with_min_len(1 << 12)
-            .map(|y| (p[2 * y] * q[2 * y], (p[2 * y] + p[2 * y + 1]) * (q[2 * y] + q[2 * y + 1])))
-            .reduce(|| (zero(), zero()), |a, b| (a.0 + b.0, a.1 + b.1));
-        tr.send(&[c0, c2]);
-        tr.grind(g);
-        let r = tr.challenge();
-        claim = compressed_eval(c0, &[c2], claim, r);
-        fold(&mut p, r);
-        fold(&mut q, r);
-        pt.push(r);
-    }
-    if check && p[0] * q[0] != claim {
+fn gather_prove<T: ProverTr + ?Sized>(tr: &mut T, p: Vec<K>, q: Vec<K>, claim: K, check: bool) -> Result<(Vec<K>, K)> {
+    let n = p.len().trailing_zeros() as usize;
+    let (pt, a, b, final_claim) = crate::subprotocols::sumcheck::dense_product_rounds(tr, p, q, claim, n, grind_bits(2));
+    if check && a * b != final_claim {
         return Err(Error::Witness("mldsa filter: gather sumcheck"));
     }
-    tr.send(&[q[0]]);
-    Ok((pt, q[0]))
+    tr.send(&[b]);
+    Ok((pt, b))
 }
 
 /// The verifier's gather sumcheck over `vars` variables: its point, the prover's last value and the final claim.
@@ -257,34 +227,33 @@ fn prove_inner<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], ca
     let lt = SAMPLES_LOG;
     let n = 1usize << (lt + b);
     let (ee, ec, ef) = (eq_table_par(ze), eq_table_par(zc), eq_table_par(zf));
-    let mut tabs: Vec<Vec<K>> = Vec::with_capacity(DEG);
-    tabs.push((0..n).into_par_iter().map(|y| {
+    // Read the first round directly from W. Padded sample positions
+    // still carry the actual rank and acceptance bits through every fold.
+    let samples = ByteTables::new(&ef[..SAMPLE_BITS]);
+    let row = |y: usize| {
         let (t, c) = (y & ((1 << lt) - 1), y >> lt);
-        if t < SAMPLES { ee[t / SAMPLES_PER_ENTRY] * ec[c] } else { zero() }
-    }).collect());
-    let col = |base: usize| -> Vec<K> {
-        (0..n).into_par_iter().map(|y| {
-            let (t, c) = (y & ((1 << lt) - 1), y >> lt);
-            if bit_of(&calls[c], base + t) { one() } else { zero() }
-        }).collect()
-    };
-    tabs.push(col(ACC_BASE));
-    for (i, &zi) in zm.iter().enumerate() {
-        let mut v = col(RANK_BASE + (i << lt));
-        v.par_iter_mut().for_each(|x| *x += one() + zi);
-        tabs.push(v);
-    }
-    tabs.push((0..n).into_par_iter().map(|y| {
-        let (t, c) = (y & ((1 << lt) - 1), y >> lt);
-        if t >= SAMPLES {
-            return zero();
+        let w = &calls[c];
+        let mut out = [zero(); DEG];
+        let bit = |at| if bit_of(w, at) { one() } else { zero() };
+        out[1] = bit(ACC_BASE + t);
+        for (i, &zi) in zm.iter().enumerate() {
+            out[2+i] = bit(RANK_BASE + (i << lt) + t) + one() + zi;
         }
-        (0..SAMPLE_BITS).fold(zero(), |acc, f| if bit_of(&calls[c], KECCAK_OUT_BASE + psi(t, f)) { acc + ef[f] } else { acc })
-    }).collect());
-    debug_assert_eq!(tabs.len(), DEG);
+        if t < SAMPLES {
+            out[0] = ee[t / SAMPLES_PER_ENTRY] * ec[c];
+            let at = KECCAK_OUT_BASE + psi(t, 0);
+            let shift = at % 64;
+            let mut bits = w[at / 64] >> shift;
+            if shift + SAMPLE_BITS > 64 {
+                bits |= w[at / 64 + 1] << (64 - shift);
+            }
+            out[DEG - 1] = samples.sum_bits(&[bits & ((1 << SAMPLE_BITS) - 1)]);
+        }
+        out
+    };
     #[cfg(test)]
     let r_val = if cheat == Some(CheatR::Filter) {
-        (0..n).into_par_iter().map(|y| tabs.iter().fold(one(), |acc, t| acc * t[y])).reduce(zero, |a, c| a + c)
+        (0..n).into_par_iter().map(|y| row(y).into_iter().fold(one(), |acc, t| acc * t)).reduce(zero, |a, c| a + c)
     } else {
         r_ahat
     };
@@ -294,42 +263,29 @@ fn prove_inner<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], ca
     let g = grind_bits(DEG as u64);
     let mut claim = r_val;
     let mut pt = Vec::with_capacity(lt + b);
-    for _ in 0..lt + b {
-        let h = tabs[0].len() / 2;
-        let coeffs = (0..h)
-            .into_par_iter()
-            .with_min_len(1 << 10)
-            .fold(
-                || [zero(); DEG + 1],
-                |mut acc, y| {
-                    let mut poly = [zero(); DEG + 1];
-                    poly[0] = one();
-                    for (deg, t) in tabs.iter().enumerate() {
-                        let (lo, d) = (t[2 * y], t[2 * y] + t[2 * y + 1]);
-                        for k in (0..=deg + 1).rev() {
-                            poly[k] = poly[k] * lo + if k > 0 { poly[k - 1] * d } else { zero() };
-                        }
-                    }
-                    for k in 0..=DEG {
-                        acc[k] += poly[k];
-                    }
-                    acc
-                },
-            )
-            .reduce(|| [zero(); DEG + 1], |a, c| std::array::from_fn(|k| a[k] + c[k]));
+    let mut rows: Vec<[K; DEG]> = Vec::new();
+    for j in 0..lt + b {
+        let h = n >> (j + 1);
+        let coeffs: [K; DEG + 1] = if j == 0 {
+            lines::round(h, |i| (row(2*i), row(2*i+1)))
+        } else {
+            lines::round(h, |i| (rows[2*i], rows[2*i+1]))
+        };
         if honest && coeffs[1..].iter().fold(zero(), |a, &c| a + c) != claim {
             return Err(Error::Witness("mldsa filter: Â is not the accepted samples"));
         }
         let r = prove_round(tr, &coeffs, g);
         claim = poly_eval(&coeffs, r);
-        for t in tabs.iter_mut() {
-            fold(t, r);
-        }
+        rows = if j == 0 {
+            (0..h).into_par_iter().with_min_len(512).map(|i| lines::fold(&row(2*i), &row(2*i+1), r)).collect()
+        } else {
+            rows.par_chunks_exact(2).with_min_len(512).map(|p| lines::fold(&p[0], &p[1], r)).collect()
+        };
         pt.push(r);
     }
-    let a_v = tabs[1][0];
-    let ranks: Vec<K> = (0..8).map(|i| tabs[2 + i][0] + one() + zm[i]).collect();
-    let s_v = tabs[DEG - 1][0];
+    let a_v = rows[0][1];
+    let ranks: Vec<K> = (0..8).map(|i| rows[0][2 + i] + one() + zm[i]).collect();
+    let s_v = rows[0][DEG - 1];
     let mut vals = vec![a_v];
     vals.extend_from_slice(&ranks);
     vals.push(s_v);

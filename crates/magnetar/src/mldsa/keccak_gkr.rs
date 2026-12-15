@@ -159,39 +159,71 @@ fn b_lanes(a: &[u64; 25]) -> [[u64; 25]; 3] {
     [b, sh(1), sh(2)]
 }
 
-/// Every copy's states V_0..V_24 for the instance of 2^log slots from `slot0` (copy index k + 2^log·c).
-fn states(calls: &[Vec<u64>], slot0: usize, log: usize) -> Vec<[[u64; 25]; 25]> {
+// A tile contains all rounds for up to 64 copies. Within it the
+// states for each round are consecutive for the two scans of that layer.
+type State = [u64; 25];
+const TILE: usize = 64;
+
+struct States(Vec<State>);
+
+impl States {
+    fn len(&self) -> usize {
+        self.0.len() / 25
+    }
+
+    fn layer(&self, r: usize) -> impl IndexedParallelIterator<Item = &[State]> {
+        self.0.par_chunks(TILE * 25).map(move |tile| {
+            let n = tile.len() / 25;
+            &tile[r*n..(r+1)*n]
+        })
+    }
+}
+
+fn states(calls: &[Vec<u64>], slot0: usize, log: usize) -> States {
     let slots = 1usize << log;
-    (0..calls.len() * slots)
-        .into_par_iter()
-        .map(|ci| {
+    let mut st = vec![[0u64; 25]; calls.len() * slots * 25];
+    st.par_chunks_mut(TILE * 25).enumerate().for_each(|(block, tile)| {
+        let n = tile.len() / 25;
+        for i in 0..n {
+            let ci = block * TILE + i;
             let (k, c) = (ci % slots, ci / slots);
             let base = (KECCAK_IN_BASE + ((slot0 + k) << STATE_LOG)) / 64;
-            let mut a: [u64; 25] = std::array::from_fn(|l| calls[c][base + l]);
-            let mut out = [[0u64; 25]; 25];
-            out[0] = a;
+            let mut a: State = std::array::from_fn(|l| calls[c][base + l]);
+            tile[i] = a;
             for r in 0..24 {
                 super::keccak::round(&mut a, RC[r]);
-                out[r + 1] = a;
+                tile[(r+1)*n+i] = a;
             }
-            out
-        })
-        .collect()
+        }
+    });
+    States(st)
+}
+
+/// Deterministic work for the first instance. Keep the source by reference
+/// so a prepared layer cannot accidentally be used with a different W.
+pub(super) struct Prepared<'a> {
+    calls: &'a [Vec<u64>],
+    first: States,
+}
+
+pub(super) fn prepare(calls: &[Vec<u64>]) -> Prepared<'_> {
+    let (slot0, log) = KECCAK_GKR[0];
+    Prepared { calls, first: states(calls, slot0, log) }
 }
 
 /// V_r(y, point) for every state bit y. Each column of a 64-copy tile becomes a mask
 /// selecting the copy weights for that bit. Positions 1600..2048 stay zero.
-fn fold_copies(st: &[[[u64; 25]; 25]], round: usize, point: &[K]) -> Vec<K> {
+fn fold_copies(st: &States, round: usize, point: &[K]) -> Vec<K> {
     let weights = eq_table_par(point);
     assert_eq!(weights.len(), st.len());
-    st.par_chunks(64)
+    st.layer(round)
         .zip_eq(weights.par_chunks(64))
         .fold(|| vec![zero(); 1 << STATE_LOG], |mut out, (tile, w)| {
             let sums = BitSums::new(w);
             for lane in 0..25 {
                 let mut cols = [0u64; 64];
                 for (word, state) in cols.iter_mut().zip(tile) {
-                    *word = state[round][lane];
+                    *word = state[lane];
                 }
                 transpose64(&mut cols);
                 for (chunk, masks) in cols.as_chunks::<8>().0.iter().enumerate() {
@@ -237,8 +269,13 @@ pub fn prove<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], call
 }
 
 pub(crate) fn prove_with<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], calls: &[Vec<u64>], how: Prover) -> Result<KeccakClaims> {
+    prove_prepared(tr, commitment, prepare(calls), how)
+}
+
+pub(super) fn prove_prepared<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], prepared: Prepared<'_>, how: Prover) -> Result<KeccakClaims> {
+    let Prepared { calls, first } = prepared;
     let (slot0, log) = KECCAK_GKR[0];
-    let mut first = prove_instance(tr, commitment, calls, how, slot0, log, true)?;
+    let mut first = prove_instance(tr, commitment, calls, how, slot0, log, true, first)?;
     first.more = prove_rest(tr, commitment, calls, how, true)?;
     Ok(first)
 }
@@ -249,7 +286,7 @@ pub(crate) fn prove_with<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment:
 pub(crate) fn prove_rest<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], calls: &[Vec<u64>], how: Prover, check: bool) -> Result<Vec<(Vec<K>, K)>> {
     let mut more = Vec::new();
     for &(slot0, log) in &KECCAK_GKR[1..] {
-        let c = prove_instance(tr, commitment, calls, how, slot0, log, check)?;
+        let c = prove_instance(tr, commitment, calls, how, slot0, log, check, states(calls, slot0, log))?;
         more.extend([(c.out_point, c.out_value), (c.in_point, c.in_value)]);
     }
     let b = calls.len().trailing_zeros() as usize;
@@ -295,20 +332,22 @@ fn zero_claims(z: &[K], b: usize) -> Vec<(Vec<K>, K)> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn prove_instance<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], calls: &[Vec<u64>], how: Prover, slot0: usize, log: usize, check: bool) -> Result<KeccakClaims> {
+fn prove_instance<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], calls: &[Vec<u64>], how: Prover, slot0: usize, log: usize, check: bool, st: States) -> Result<KeccakClaims> {
     let b = calls.len().trailing_zeros() as usize;
     let lc = log + b; // copy variables
     let l1 = STATE_LOG + lc;
     bind(tr, commitment, b, slot0, log);
-    let st = states(calls, slot0, log);
     // The committed outputs must be Keccak-f of the committed inputs.
     let slots = 1usize << log;
-    for (ci, s) in st.iter().enumerate() {
-        let (k, c) = (ci % slots, ci / slots);
-        let base = (KECCAK_OUT_BASE + ((slot0 + k) << STATE_LOG)) / 64;
-        if check && (0..WORDS).any(|l| calls[c][base + l] != if l < 25 { s[24][l] } else { 0 }) {
-            return Err(Error::Witness("keccak GKR: an output slot is not Keccak-f of its input"));
-        }
+    if check && st.layer(24).enumerate().any(|(block, tile)| {
+        tile.iter().enumerate().any(|(i, state)| {
+            let ci = block * TILE + i;
+            let (k, c) = (ci % slots, ci / slots);
+            let base = (KECCAK_OUT_BASE + ((slot0 + k) << STATE_LOG)) / 64;
+            calls[c][base..base+25] != state[..] || calls[c][base+25..base+WORDS].iter().any(|&w| w != 0)
+        })
+    }) {
+        return Err(Error::Witness("keccak GKR: an output slot is not Keccak-f of its input"));
     }
     tr.grind(grind_bits(l1 as u64));
     let mut z = tr.challenges(l1);
@@ -323,15 +362,23 @@ fn prove_instance<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8],
     let g2 = grind_bits(2);
     for r in (0..24).rev() {
         // Bit tables of the zerocheck's a = B1, b = B2, c = B + B2 from V_r.
-        let mut tb = [vec![0u64; st.len() * WORDS], vec![0u64; st.len() * WORDS], vec![0u64; st.len() * WORDS]];
+        let mut tb = std::array::from_fn(|_| crate::runtime::pool::take::<u64>(st.len() * WORDS));
         {
             let [t0, t1, t2] = &mut tb;
-            t0.par_chunks_mut(WORDS).zip(t1.par_chunks_mut(WORDS)).zip(t2.par_chunks_mut(WORDS)).zip(st.par_iter()).for_each(|(((o0, o1), o2), s)| {
-                let [b0, b1, b2] = b_lanes(&s[r]);
-                o0[..25].copy_from_slice(&b1);
-                o1[..25].copy_from_slice(&b2);
-                for l in 0..25 {
-                    o2[l] = b0[l] ^ b2[l];
+            let size = TILE * WORDS;
+            t0.par_chunks_mut(size).zip_eq(t1.par_chunks_mut(size)).zip_eq(t2.par_chunks_mut(size)).zip_eq(st.layer(r)).for_each(|(((a, b), c), tile)| {
+                for (i, state) in tile.iter().enumerate() {
+                    let [b0, b1, b2] = b_lanes(state);
+                    let range = i*WORDS..(i+1)*WORDS;
+                    let (o0, o1, o2) = (&mut a[range.clone()], &mut b[range.clone()], &mut c[range]);
+                    o0[..25].copy_from_slice(&b1);
+                    o1[..25].copy_from_slice(&b2);
+                    for l in 0..25 {
+                        o2[l] = b0[l] ^ b2[l];
+                    }
+                    for o in [o0, o1, o2] {
+                        o[25..].fill(0);
+                    }
                 }
             });
         }
@@ -485,17 +532,21 @@ mod tests {
     fn copy_fold_matches_individual_bits() {
         let mut rng = TestRng(0x64c0);
         for log in [3, 6, 8] {
-            let mut states = vec![[[0u64; 25]; 25]; 1 << log];
+            let mut states = States(vec![[0u64; 25]; 25 << log]);
             let point = rng.ks(log);
             for round in [0, 13, 24] {
-                for st in &mut states {
-                    st[round] = std::array::from_fn(|_| rng.next_u64());
+                let mut reference = vec![[0u64; 25]; 1 << log];
+                for (tile, chunk) in states.0.chunks_mut(25*TILE).zip(reference.chunks_mut(TILE)) {
+                    for i in 0..chunk.len() {
+                        chunk[i] = std::array::from_fn(|_| rng.next_u64());
+                        tile[chunk.len()*round+i] = chunk[i];
+                    }
                 }
                 let weights = eq_table_par(&point);
                 let mut expected = vec![zero(); 1 << STATE_LOG];
-                for (state, &weight) in states.iter().zip(&weights) {
+                for (state, &weight) in reference.iter().zip(&weights) {
                     for (bit, x) in expected.iter_mut().enumerate().take(1600) {
-                        if state[round][bit / 64] >> (bit % 64) & 1 != 0 {
+                        if state[bit / 64] >> (bit % 64) & 1 != 0 {
                             *x += weight;
                         }
                     }

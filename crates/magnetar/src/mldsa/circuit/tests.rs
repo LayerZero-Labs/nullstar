@@ -482,3 +482,24 @@ fn replay_matches_interpreter() {
         }
     }
 }
+
+#[test]
+fn replay_tile_matches_scalar_on_mixed_calls() {
+    let mut bits = Vec::new();
+    let mut inputs = Vec::new();
+    let mut expected = Vec::new();
+    for i in 0..64 {
+        let (pk, mu, mut sig) = signed(100 + i);
+        if i % 3 == 2 {
+            sig[0] ^= 1;
+        }
+        let x = call(pk, mu, sig);
+        bits.push(initial_bits(&x.pk, &x.mu, &x.sig, Some(&x.t), &x.words, x.t.out));
+        expected.push(call_bits(&x.pk, &x.mu, &x.sig, &x.t, &x.words, x.t.out));
+        inputs.push(x.t.perms);
+    }
+    replay::generate64(&mut bits, &inputs);
+    for (i, (actual, scalar)) in bits.iter().zip(expected).enumerate() {
+        assert!(actual == &scalar, "different witness for call {i}");
+    }
+}

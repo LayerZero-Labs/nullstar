@@ -123,7 +123,15 @@ impl ProductInst {
 /// s_i(X) = pi_i eq(tau_i[k], X) q_i(X), and binds every instance's variable k to the challenge, which it returns.
 pub fn gruen_round<P: ProverTr + ?Sized>(tr: &mut P, insts: &mut [ProductInst], k: usize, q: &[K], grind: u32) -> crate::protocol::Result<K> {
     let comps = q.len() / insts.len();
-    let polys: Vec<Vec<K>> = insts.iter().zip(q.chunks_exact(comps)).map(|(i, q)| gruen_coeffs(i.claim, i.pi, i.tau[k], q[0], &q[1..])).collect::<crate::protocol::Result<_>>()?;
+    let polys: Vec<Vec<K>> = insts.iter().zip(q.chunks_exact(comps)).map(|(i, q)| {
+        // A zero bound equality factor annihilates the entire polynomial.
+        // Keep rejecting an inconsistent claim and avoid inverting zero.
+        if i.pi == zero() && i.claim == zero() {
+            Ok(vec![zero(); comps + 2])
+        } else {
+            gruen_coeffs(i.claim, i.pi, i.tau[k], q[0], &q[1..])
+        }
+    }).collect::<crate::protocol::Result<_>>()?;
     let mut total = vec![zero(); comps + 2];
     for (inst, s) in insts.iter().zip(&polys) {
         for (t, &c) in total.iter_mut().zip(s) {
@@ -879,7 +887,20 @@ impl Drop for ProductBatch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{jt, TestRng};
+    use crate::protocol::{jt, one, TestRng};
+
+    #[test]
+    fn annihilated_prefix_requires_zero_claim() {
+        for claim in [zero(), one()] {
+            let mut i = ProductInst { tau: vec![one()], coef: one(), claim, pi: zero(), prods: vec![(0,1)], lin: vec![] };
+            let mut tr = jt::prover(b"product-batch/zero-prefix");
+            let result = gruen_round(&mut tr, std::slice::from_mut(&mut i), 0, &[one(),one()], 0);
+            assert_eq!(result.is_ok(), claim == zero());
+            if result.is_ok() {
+                assert_eq!(i.claim, zero());
+            }
+        }
+    }
 
     type Tr = jt::P<jt::ProverState>;
     type Bufs = (Vec<u128>, Vec<u128>);

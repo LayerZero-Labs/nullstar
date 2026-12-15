@@ -49,6 +49,14 @@ fn kb(x: bool) -> K {
 /// Bit tables of A·z, B·z, C·z over x = i + 2^m·c (packed u64).
 fn bit_tables(circ: &Circuit, m: usize, calls: &[Vec<u64>]) -> [Vec<u64>; 3] {
     let rows = 1usize << m;
+    let _span = crate::runtime::measure::span("binary.apply_rows");
+    if calls.len() >= 64 && calls.len().is_multiple_of(64) && rows >= calls[0].len() {
+        return crate::subprotocols::binary::apply_rows(calls, circ.rows.len(), rows / 64, |i, wires| {
+            let form = |l: &Lin| l.bits.iter().fold(if l.one { u64::MAX } else { 0 }, |x, &j| x ^ wires[j as usize]);
+            let row = &circ.rows[i];
+            [form(&row.a), form(&row.b), form(&row.c)]
+        });
+    }
     let words = (rows * calls.len()).div_ceil(64);
     let mk = |sel: fn(&super::f2::Row) -> &Lin| -> Vec<u64> {
         let mut t = vec![0u64; words];
@@ -146,9 +154,10 @@ pub(crate) fn prove_with<T: ProverTr + Labeled + ?Sized>(
     let gamma = tr.challenge();
     // Reshape: Σ_x u(x)·Wc(x) with Wc = W~(·, r_call).
     let (r_row, r_call) = r.split_at(m);
-    let (u, kappa) = weights(circ, r_row, gamma);
+    let _span = crate::runtime::measure::span("binary.weights_and_fold");
+    let ((u, kappa), wc) = rayon::join(|| weights(circ, r_row, gamma), || fold_calls_k(calls, r_call));
+    drop(_span);
     let target = va + gamma * vb + gamma * gamma * vc + kappa;
-    let wc = fold_calls_k(calls, r_call);
     let (r_star, v) = reshape_prove(tr, u, wc, target)?;
     Ok(WEval { point: r_star.into_iter().chain(r_call.iter().copied()).collect(), value: v })
 }
@@ -242,6 +251,9 @@ pub(crate) fn zerocheck_bits<T: ProverTr + ?Sized>(tr: &mut T, tau: &[K], tables
         return reference::zerocheck_bits(tr, tau, tables, claim);
     }
     let _ = how;
+    if l >= 17 && !tau.contains(&zero()) {
+        return crate::subprotocols::sumcheck::packed::prove(tr, tau, tables, claim);
+    }
     let g3 = grind_bits(3);
     let mut r: Vec<K> = Vec::with_capacity(l);
     let mut alpha = one();
@@ -260,15 +272,7 @@ pub(crate) fn zerocheck_bits<T: ProverTr + ?Sized>(tr: &mut T, tau: &[K], tables
     };
     let small = SMALL.min(l);
     let [ta, tb, tc] = &tables;
-    // The first three rounds can reduce all the pairs in a word together.
-    // Amortize the per-round byte tables only over large inputs.
-    let packed = if l >= 17 { 3 } else { 0 };
-    for j in 0..packed {
-        let kernel = crate::subprotocols::sumcheck::packed::Quadratic::new(&r, &tau[j + 1..6]);
-        let q = SplitEq::new(&tau[6..]).sum(|i| Some(kernel.word(ta[i], tb[i], tc[i])));
-        round(tr, &mut r, q);
-    }
-    for j in packed..small {
+    for j in 0..small {
         let t = subset_sums(&crate::field::eq::eq_table(&r));
         let (w, half) = (1usize << (j + 1), 1usize << j);
         let lo_mask = (1u64 << half) - 1;
@@ -374,57 +378,18 @@ pub(crate) mod reference {
 
 /// Wc(x) = Σ_c eq(r_call, c)·W(x, c) over K.
 pub fn fold_calls_k(calls: &[Vec<u64>], r_call: &[K]) -> Vec<K> {
-    let e = eq_table_par(r_call);
-    let words = calls[0].len();
-    (0..words)
-        .into_par_iter()
-        .flat_map_iter(|wi| {
-            let mut out = [zero(); 64];
-            for (c, bits) in calls.iter().enumerate() {
-                let mut x = bits[wi];
-                while x != 0 {
-                    let j = x.trailing_zeros() as usize;
-                    out[j] += e[c];
-                    x &= x - 1;
-                }
-            }
-            out
-        })
-        .collect()
+    crate::subprotocols::binary::fold_bits(calls, 0, calls[0].len(), r_call)
 }
 
 /// The reshape sumcheck over K: Σ_x u(x)·wc(x) = claim → (r*, wc~(r*)). Degree 2: sends (c0, c2).
-pub fn reshape_prove<T: ProverTr + ?Sized>(tr: &mut T, mut u: Vec<K>, mut wc: Vec<K>, mut claim: K) -> Result<(Vec<K>, K)> {
+pub fn reshape_prove<T: ProverTr + ?Sized>(tr: &mut T, u: Vec<K>, wc: Vec<K>, claim: K) -> Result<(Vec<K>, K)> {
     let n = u.len().trailing_zeros() as usize;
-    let g = grind_bits(2);
-    let mut r = Vec::with_capacity(n);
-    for _ in 0..n {
-        let h = u.len() / 2;
-        let s = (0..h)
-            .into_par_iter()
-            .with_min_len(1 << 12)
-            .map(|y| {
-                let (a0, a1, b0, b1) = (u[2 * y], u[2 * y + 1], wc[2 * y], wc[2 * y + 1]);
-                let (da, db) = (a0 + a1, b0 + b1);
-                // (a0 + da X)(b0 + db X) = a0 b0 + (a0 db + da b0) X + da db X²
-                [a0 * b0, da * db]
-            })
-            .reduce(|| [zero(); 2], |x, y| [x[0] + y[0], x[1] + y[1]]);
-        // (c0, c2); c1 follows from s(0) + s(1) = c1 + c2 = claim.
-        let (c0, c2) = (s[0], s[1]);
-        tr.send(&[c0, c2]);
-        tr.grind(g);
-        let rv = tr.challenge();
-        claim = compressed_eval(c0, &[c2], claim, rv);
-        fold(&mut u, rv);
-        fold(&mut wc, rv);
-        r.push(rv);
-    }
-    if u[0] * wc[0] != claim {
+    let (r, a, b, final_claim) = crate::subprotocols::sumcheck::dense_product_rounds(tr, u, wc, claim, n, grind_bits(2));
+    if a * b != final_claim {
         return Err(Error::Witness("mldsa reshape over K: the claim is false"));
     }
-    tr.send(&[wc[0]]);
-    Ok((r, wc[0]))
+    tr.send(&[b]);
+    Ok((r, b))
 }
 
 /// Verifier side of [`reshape_prove`]; `u` is the verifier's own weight table.
@@ -568,11 +533,12 @@ mod tests {
     #[test]
     fn zerocheck_fast_matches_reference_on_random_tables() {
         let mut rng = TestRng(0x2c);
-        for l in [1usize, 3, 5, 6, 7, 9, 12, 16, 17, 18] {
+        for l in [1usize, 3, 5, 6, 7, 9, 12, 16, 17, 18, 19] {
             let words = (1usize << l).div_ceil(64);
             let mask = if l >= 6 { u64::MAX } else { (1u64 << (1 << l)) - 1 };
             let tabs: [Vec<u64>; 3] = std::array::from_fn(|_| (0..words).map(|_| rng.next_u64() & mask).collect());
-            let tau: Vec<K> = (0..l).map(|_| K::from_raw(rng.next_u64() as u128 | (rng.next_u64() as u128) << 64)).collect();
+            let mut tau: Vec<K> = (0..l).map(|_| K::from_raw(rng.next_u64() as u128 | (rng.next_u64() as u128) << 64)).collect();
+            if l == 19 { tau[0] = zero(); }
             let claim = {
                 let e = eq_table_par(&tau);
                 (0..1usize << l).fold(zero(), |acc, x| if (bit(&tabs[0], x) & bit(&tabs[1], x)) ^ bit(&tabs[2], x) { acc + e[x] } else { acc })

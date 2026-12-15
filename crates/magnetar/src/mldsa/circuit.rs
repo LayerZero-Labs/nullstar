@@ -55,7 +55,7 @@ use super::reference::Trace;
 use std::ops::Range;
 
 #[path = "circuit/replay.rs"]
-mod replay;
+pub(super) mod replay;
 
 /// Bits of a Keccak state.
 const STATE_BITS: usize = 1600;
@@ -187,7 +187,7 @@ pub fn call_bits(pk: &[u8; PK_BYTES], mu: &[u8; 64], sig: &[u8; SIG_BYTES], trac
     w
 }
 
-fn initial_bits(pk: &[u8; PK_BYTES], mu: &[u8; 64], sig: &[u8; SIG_BYTES], trace: Option<&Trace>, words: &prime::Words, out: bool) -> Vec<u64> {
+pub(super) fn initial_bits(pk: &[u8; PK_BYTES], mu: &[u8; 64], sig: &[u8; SIG_BYTES], trace: Option<&Trace>, words: &prime::Words, out: bool) -> Vec<u64> {
     let mut w = vec![0u64; (1 << CALL_LOG) / 64];
     let pb = words.bits(&prime::Layout::new());
     w[PRIME_BASE / 64..PRIME_BASE / 64 + pb.len()].copy_from_slice(&pb);

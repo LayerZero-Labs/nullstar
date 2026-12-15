@@ -2,7 +2,7 @@
 //! equality-weighted sumcheck over lane words and independent hashes.
 use super::{circuit::{LOCAL_BITS, SLACK_CHECKS}, module::ChiRows, Packing};
 use crate::field::eq::{eq_eval, eq_table, ByteTables};
-use crate::field::simd::{Mul, Wide, V};
+use crate::field::simd::{mul, Mul, Wide, V};
 use crate::pcs::flock::challenger::{from_flock, to_flock};
 use crate::protocol::*;
 use crate::runtime::measure::span;
@@ -124,8 +124,21 @@ fn bind_axis(
     mut data: Vec<Sides>,
     mut stride: usize,
 ) -> Result<Vec<Sides>> {
+    // A single long block would leave just one worker for the entire
+    // copy axis. Factor the equality tensor once and bind the low bits
+    // in parallel. Only the last tile can require extra zero rows.
+    if high.len() == 1 && high[0] == one() && stride >= 1 << 12 && tau.len() >= 12 {
+        const LOW: usize = 8;
+        let tile = 1 << LOW;
+        let blocks = stride.div_ceil(tile);
+        data.resize(blocks * tile, [zero(); 3]);
+        let (lo, hi) = tau.split_at(LOW);
+        let weights = eq_table(hi);
+        let data = bind_axis(tr, g, point, lo, &weights[..blocks], data, tile)?;
+        return bind_axis(tr, g, point, hi, high, data, blocks);
+    }
     let pitch = stride;
-    let mut previous = None;
+    let mut previous: Option<K> = None;
     let zeros = [zero(); 3];
     for (k, &t) in tau.iter().enumerate() {
         let low: Vec<_> = eq_table(&tau[k + 1..]).into_iter().map(Mul::new).collect();
@@ -134,6 +147,7 @@ fn bind_axis(
         } else {
             stride
         };
+        let multiplier = previous.map(Mul::new);
         let (q0, qi) = data
             .par_chunks_mut(pitch)
             .zip(high)
@@ -141,7 +155,7 @@ fn bind_axis(
                 let mut sums = [Wide::zero(); 2];
                 for (pair, w) in low.iter().take(width.div_ceil(2)).enumerate() {
                     let left = 2 * pair;
-                    let (l, h) = if let Some(r) = previous {
+                    let (l, h) = if let Some(r) = &multiplier {
                         let mut fold = |i: usize| {
                             let a = block[2 * i];
                             let b = if 2 * i + 1 < stride {
@@ -149,7 +163,10 @@ fn bind_axis(
                             } else {
                                 zeros
                             };
-                            let value = std::array::from_fn(|j| a[j] + r * (a[j] + b[j]));
+                            let value = std::array::from_fn(|j| {
+                                let x = V::of(a[j]);
+                                x.add(r.mul(x.add(V::of(b[j])))).get()
+                            });
                             block[i] = value;
                             value
                         };
@@ -171,9 +188,9 @@ fn bind_axis(
                             },
                         )
                     };
-                    let (a, b) = moments(l, h);
-                    sums[0].madd(w, V::of(a));
-                    sums[1].madd(w, V::of(b));
+                    let [x, y, z] = l.map(V::of);
+                    sums[0].madd(w, mul(x, y).add(z));
+                    sums[1].madd(w, mul(x.add(V::of(h[0])), y.add(V::of(h[1]))));
                 }
                 (weight * sums[0].get(), weight * sums[1].get())
             })
@@ -221,12 +238,10 @@ pub(super) fn prove(
     let phase = span("keccak.chi.fold");
     let bits = ByteTables::new(&lane);
     let word_tau = &tau[..LOCAL_BITS - SKIP];
-    let (data, groups, bound) = if rows.blocks * stride <= DIRECT_ENTRIES / 2 {
-        (
-            (0..rows.blocks).into_par_iter().flat_map_iter(|i| rows.block(i).into_iter().map(|row| lane_values(&row, &bits))).collect(),
-            stride,
-            0,
-        )
+    let phase_rows = span("keccak.chi.rows");
+    let direct = rows.blocks * stride <= DIRECT_ENTRIES / 2;
+    let bound = if direct {
+        0
     } else {
         // Reduce the initial field table before materializing it. Two folds
         // keep the largest workload inside the previous prover's memory bound.
@@ -270,19 +285,32 @@ pub(super) fn prove(
                 point.push(g.round(tr, word_tau[k], a, &[b], 2)?);
             }
         }
-        let tables: Vec<_> = eq_table(&point)
+        bound
+    };
+    // Use the indexed writer below also in the direct case. This avoids
+    // concatenating independently allocated vectors of full field rows.
+    let tables: Vec<_> = if direct {
+        vec![bits]
+    } else {
+        eq_table(&point)
             .into_iter()
             .map(|e| ByteTables::new(&lane.iter().map(|&x| e * x).collect::<Vec<_>>()))
-            .collect();
-        let width = tables.len();
-        let groups = stride.div_ceil(width);
-        let len = groups * (rows.blocks);
-        let mut data = Vec::<Sides>::with_capacity(len);
-        data.spare_capacity_mut()[..len]
-            .par_chunks_mut(groups)
-            .enumerate()
-            .for_each(|(i, out)| {
-                let block = rows.block(i);
+            .collect()
+    };
+    let width = tables.len();
+    let groups = stride.div_ceil(width);
+    let len = groups * rows.blocks;
+    let mut data = Vec::<Sides>::with_capacity(len);
+    data.spare_capacity_mut()[..len]
+        .par_chunks_mut(groups)
+        .enumerate()
+        .for_each(|(i, out)| {
+            let block = rows.block(i);
+            if direct {
+                for (dst, row) in out.iter_mut().zip(&block) {
+                    dst.write(lane_values(row, &tables[0]));
+                }
+            } else {
                 for (dst, lanes) in out.iter_mut().zip(block.chunks(width)) {
                     let mut value = [zero(); 3];
                     for (row, table) in lanes.iter().zip(&tables) {
@@ -293,11 +321,13 @@ pub(super) fn prove(
                     }
                     dst.write(value);
                 }
-            });
-        // SAFETY: every block wrote exactly ceil(stride / width) entries.
-        unsafe { data.set_len(len) };
-        (data, groups, bound)
-    };
+            }
+        });
+    // SAFETY: each block fills groups slots. In direct mode width is
+    // one and groups equals block.len(). Otherwise chunks cover the tail.
+    unsafe { data.set_len(len) };
+    drop(phase_rows);
+    let phase_words = span("keccak.chi.words");
     let data = bind_axis(
         tr,
         &mut g,
@@ -307,6 +337,8 @@ pub(super) fn prove(
         data,
         groups,
     )?;
+    drop(phase_words);
+    let phase_copies = span("keccak.chi.copies");
     let data = if packing.copies == 1 {
         data
     } else {
@@ -326,6 +358,7 @@ pub(super) fn prove(
         data,
         count,
     )?;
+    drop(phase_copies);
     drop(phase);
     let v = data[0];
     if g.claim != g.pi * (v[0] * v[1] + v[2]) {
@@ -360,4 +393,41 @@ pub(super) fn verify(tr: &mut impl VerifierTr, hash_bits: usize) -> Result<(RowW
         },
         v,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::{jt, TestRng};
+
+    #[test]
+    fn tiled_axis_matches_zero_padded_dense_messages() {
+        let mut rng = TestRng(7201);
+        for len in [599usize, 4096, 4179, 8191] {
+            let tau = rng.ks(len.next_power_of_two().trailing_zeros() as usize);
+            let mut data: Vec<Sides> = (0..len).map(|_| [rng.k(),rng.k(),rng.k()]).collect();
+            let claim = data.iter().zip(eq_table(&tau)).fold(zero(), |s,(v,w)| s + w * (v[0]*v[1]+v[2]));
+            let mut g = GruenClaim { claim, pi: one() };
+            let mut reference = g;
+            let mut tr = jt::prover(b"chi-axis");
+            let mut point = Vec::new();
+            let out = bind_axis(&mut tr, &mut g, &mut point, &tau, &[one()], data.clone(), len).unwrap();
+            let mut scalar = jt::prover(b"chi-axis");
+            data.resize(len.next_power_of_two(), [zero(); 3]);
+            for (i, &t) in tau.iter().enumerate() {
+                let (mut q0, mut qi) = (zero(), zero());
+                for (pair, w) in data.chunks_exact(2).zip(eq_table(&tau[i+1..])) {
+                    let (a,b) = moments(pair[0], pair[1]);
+                    q0 += w*a;
+                    qi += w*b;
+                }
+                let r = reference.round(&mut scalar, t, q0, &[qi], 2).unwrap();
+                assert_eq!(r, point[i]);
+                data = data.chunks_exact(2).map(|p| std::array::from_fn(|j| p[0][j]+r*(p[0][j]+p[1][j]))).collect();
+            }
+            assert_eq!(tr.narg(), scalar.narg());
+            assert_eq!(out, data);
+            assert_eq!(g.claim, reference.claim);
+        }
+    }
 }

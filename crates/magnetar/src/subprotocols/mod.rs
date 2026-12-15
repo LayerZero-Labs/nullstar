@@ -1,5 +1,6 @@
 //! The binary-field reductions: sumcheck, Spartan, Twist, trees, Routers, DL, Next, Mosaic, M table, BitZ, fpcheck.
 
+pub(crate) mod binary;
 pub mod bitz;
 pub mod dl;
 pub mod fpcheck;
