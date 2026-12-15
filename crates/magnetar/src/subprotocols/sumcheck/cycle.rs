@@ -70,6 +70,19 @@ impl Plan {
         if self.used == self.slots {
             return eq_table_par(tau);
         }
+        if self.calls == 1 {
+            // A single padded guest table has no call dimension. Fold
+            // its repeated suffix once, with no multiply-by-one pass.
+            mass = eq_table_par(tau);
+            let rest = mass[self.used..]
+                .par_iter()
+                .copied()
+                .with_min_len(4096)
+                .reduce(zero, |a, b| a + b);
+            mass.truncate(self.used);
+            mass.push(rest);
+            return mass;
+        }
         let (lo, hi) = tau.split_at(self.slots.ilog2() as usize);
         let low = eq_table(lo);
         let high = eq_table_par(hi);
@@ -221,6 +234,10 @@ fn words<const N: usize>(rows: &Copies, t: &Bytes, tau: &[K]) -> [K; 2] {
 // first challenge there are 13 triples. Keep one 39-element row across
 // all five rounds instead of writing out the initial 75 elements.
 const STRIDE: usize = 13 * 3;
+// Keep the base of each tile fixed. Once the first challenge has
+// expanded a row into 13 triples, pack the shrinking rows forward in
+// the same tile. No write can overwrite a later row's unread data.
+const TILE: usize = 64;
 
 #[inline(always)]
 fn gate(v: &[K; 25], i: usize) -> Triple {
@@ -249,6 +266,53 @@ fn terms(sum: &mut [Wide; 2], w: &Mul, a: Triple, b: Triple) {
 
 fn add(a: [K; 2], b: [K; 2]) -> [K; 2] {
     [a[0] + b[0], a[1] + b[1]]
+}
+
+#[inline(always)]
+fn lane_terms<const N: usize>(w: &[Mul], bound: &[Triple; N], h: K) -> [K; 2] {
+    let mut sum = [Wide::zero(); 2];
+    for i in 0..N.div_ceil(2) {
+        let hi = if 2 * i + 1 < N {
+            bound[2 * i + 1]
+        } else {
+            [zero(); 3]
+        };
+        terms(&mut sum, &w[i], bound[2 * i], hi);
+    }
+    sum.map(|a| a.get() * h)
+}
+
+fn shrink<const OLD: usize, const NEW: usize>(
+    data: &mut [K],
+    weights: &[K],
+    w: &[Mul],
+    r: K,
+) -> [K; 2] {
+    const {
+        assert!(NEW == OLD.div_ceil(2));
+    }
+    let r = Mul::new(r);
+    data.par_chunks_mut(STRIDE * TILE)
+        .zip_eq(weights.par_chunks(TILE))
+        .map(|(tile, mass)| {
+            let rows = tile.as_chunks_mut::<3>().0;
+            let mut total = [zero(); 2];
+            for (i, &h) in mass.iter().enumerate() {
+                let prev = &rows[i * OLD..][..OLD];
+                let bound = std::array::from_fn::<_, NEW, _>(|j| {
+                    let hi = if 2 * j + 1 < OLD {
+                        prev[2 * j + 1]
+                    } else {
+                        [zero(); 3]
+                    };
+                    bind(prev[2 * j], hi, &r)
+                });
+                total = add(total, lane_terms(w, &bound, h));
+                rows[i * NEW..][..NEW].copy_from_slice(&bound);
+            }
+            total
+        })
+        .reduce(|| [zero(); 2], add)
 }
 
 pub(crate) fn prove<P: ProverTr + ?Sized>(
@@ -301,71 +365,57 @@ pub(crate) fn prove<P: ProverTr + ?Sized>(
     let t = Bytes::new(&point);
     let n = rows.states.len();
     let mut data = crate::runtime::pool::take::<K>(n * STRIDE);
-    let mut width: usize = 25;
-    let mut prev = None;
-    let mut old_width = width;
     for j in 6..11 {
         let w: Vec<_> = eq_table(&tau[j + 1..11])
             .into_iter()
             .map(Mul::new)
             .collect();
-        let r = prev.map(Mul::new);
-        let q = data
-            .par_chunks_exact_mut(STRIDE)
-            .zip_eq(rows.states)
-            .zip_eq(&rows.weights)
-            .with_min_len(64)
-            .map(|((row, s), &h)| {
-                let mut sum = [Wide::zero(); 2];
-                if let Some(r) = &r {
-                    let v = row.as_chunks_mut::<3>().0;
-                    if j == 7 {
-                        let raw: [K; 25] = v.as_flattened()[..25].try_into().unwrap();
-                        for (i, dst) in v.iter_mut().enumerate() {
-                            *dst = bind(gate(&raw, 2 * i), gate(&raw, 2 * i + 1), r);
-                        }
-                    } else {
-                        for i in 0..width {
-                            let hi = if 2 * i + 1 < old_width {
-                                v[2 * i + 1]
-                            } else {
-                                [zero(); 3]
-                            };
-                            v[i] = bind(v[2 * i], hi, r);
-                        }
-                    }
-                    for i in 0..width.div_ceil(2) {
-                        let hi = if 2 * i + 1 < width {
-                            v[2 * i + 1]
-                        } else {
-                            [zero(); 3]
-                        };
-                        terms(&mut sum, &w[i], v[2 * i], hi);
-                    }
-                } else {
+        let q = match j {
+            6 => data
+                .par_chunks_exact_mut(STRIDE)
+                .zip_eq(rows.states)
+                .zip_eq(&rows.weights)
+                .with_min_len(64)
+                .map(|((row, s), &h)| {
+                    let mut sum = [Wide::zero(); 2];
                     let raw = s.map(|x| t.eval::<8>(x).get());
                     row[..25].copy_from_slice(&raw);
                     for i in 0..13 {
                         terms(&mut sum, &w[i], gate(&raw, 2 * i), gate(&raw, 2 * i + 1));
                     }
-                }
-                sum.map(|a| a.get() * h)
-            })
-            .reduce(|| [zero(); 2], add);
+                    sum.map(|a| a.get() * h)
+                })
+                .reduce(|| [zero(); 2], add),
+            7 => data
+                .par_chunks_exact_mut(STRIDE)
+                .zip_eq(&rows.weights)
+                .with_min_len(64)
+                .map(|(row, &h)| {
+                    let r = Mul::new(point[6]);
+                    let raw: [K; 25] = row[..25].try_into().unwrap();
+                    let bound = std::array::from_fn::<_, 13, _>(|i| {
+                        bind(gate(&raw, 2 * i), gate(&raw, 2 * i + 1), &r)
+                    });
+                    row.copy_from_slice(bound.as_flattened());
+                    lane_terms(&w, &bound, h)
+                })
+                .reduce(|| [zero(); 2], add),
+            8 => shrink::<13, 7>(&mut data, &rows.weights, &w, point[7]),
+            9 => shrink::<7, 4>(&mut data, &rows.weights, &w, point[8]),
+            10 => shrink::<4, 2>(&mut data, &rows.weights, &w, point[9]),
+            _ => unreachable!(),
+        };
         let r = gruen_round(tr, std::slice::from_mut(&mut inst), j, &q, g)?;
         point.push(r);
-        prev = Some(r);
-        old_width = width;
-        width = width.div_ceil(2);
     }
     let r = Mul::new(point[10]);
-    // Bind directly into the batch in the original (uncompressed)
-    // copy order. The single repeated row always uses the same r.
+    // Restore the original logical order before binding copy variables.
     let fill = |start: usize, out: &mut [u128]| {
-        let rows = data.as_chunks::<STRIDE>().0;
+        let triples = data.as_chunks::<3>().0;
         for (i, row) in out.chunks_exact_mut(3).enumerate() {
-            let v = rows[plan.index(start + i)].as_chunks::<3>().0;
-            row.copy_from_slice(&bind(v[0], v[1], &r).map(|x| x.to_raw()));
+            let pos = plan.index(start + i);
+            let index = (pos / TILE) * TILE * (STRIDE / 3) + (pos % TILE) * 2;
+            row.copy_from_slice(&bind(triples[index], triples[index + 1], &r).map(|x| x.to_raw()));
         }
     };
     let mut batch = ProductBatch::produce(

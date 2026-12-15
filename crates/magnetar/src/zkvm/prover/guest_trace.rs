@@ -319,11 +319,11 @@ impl GuestTrace {
             }
             #[cfg(feature = "pcs-flock")]
             if super::keccak_shout::is_row(row) {
-                let t = table.modules.iter().find(|t| matches!(t.module, super::modules::Module::KeccakShout | super::modules::Module::KeccakCheckedStore))
+                let t = table.modules.first()
                     .ok_or("Keccak Shout row without table")?;
                 let word = emu.get_mut_cpu().get_mut_mmu().load_word_raw(pc);
                 let entry = super::keccak_shout::offset(*t, shout_index)?;
-                if t.module == super::modules::Module::KeccakShout {
+                if t.module.shout() {
                     let input = super::keccak_shout::read_input(emu.get_mut_cpu(), word)?;
                     let stored = fixture.untrusted_advice.get(entry..entry+200).ok_or("missing Keccak input")?;
                     if !stored.chunks_exact(8).zip(input).all(|(a,b)| a == b.to_le_bytes()) {

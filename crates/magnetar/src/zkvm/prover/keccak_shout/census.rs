@@ -16,6 +16,8 @@ struct Census {
     w_f: u32,
     compact: Vec<sites::Site>,
     lookup: Vec<sites::Site>,
+    endpoint: Vec<sites::Site>,
+    shake: Vec<sites::Site>,
 }
 
 fn check(draws: &[sites::Draw], sites: &[sites::Site]) {
@@ -35,9 +37,24 @@ fn check(draws: &[sites::Draw], sites: &[sites::Site]) {
 
 #[test]
 fn live_compact_and_input_lookup_match_ledger() {
+    live(false);
+}
+
+#[test]
+fn live_endpoints_and_shake_lookup_match_ledger() {
+    live(true);
+}
+
+fn live(shake: bool) {
     let dir = tempfile::tempdir().unwrap();
-    let (elf, config, mut fixture) = super::tests::duplicate_fixture(dir.path());
+    let (elf, config, mut fixture) =
+        super::tests::duplicate_with_suffix(dir.path(), if shake { 8 } else { 0 });
     let (provider, _) = prepare(&elf, &config, &mut fixture, 0, 10000).unwrap();
+    let provider = if shake {
+        provider.shake_blocks()
+    } else {
+        provider
+    };
     let providers: &[&dyn TemplateProvider] = &[
         &provider,
         &templates::virt::Virtual,
@@ -66,12 +83,19 @@ fn live_compact_and_input_lookup_match_ledger() {
     let mut v = Recorder::new(jt::lane_verifier(&[1; 32], &[0; 64], p.narg()));
     let actual = verify_table(&mut v, t, public.statement.d_u.unwrap() as usize).unwrap();
     assert_eq!(claims, actual);
-    assert_eq!(actual.len(), 3);
+    assert_eq!(actual.len(), if shake { 5 } else { 3 });
     v.label(b"nullstar/compact-keccak/digest/v1");
     assert_eq!(v.challenges(jt::M_LANE_ELEMENTS), digest);
     let (inner, draws) = v.into_parts();
     inner.finish().unwrap();
-    check(&draws, &census.compact);
+    check(
+        &draws,
+        if shake {
+            &census.endpoint
+        } else {
+            &census.compact
+        },
+    );
 
     // Supply real Spartan register claims. Store claims are passed through unchanged.
     let mut p = jt::lane_prover(&[2; 32], &[0; 64]);
@@ -86,5 +110,5 @@ fn live_compact_and_input_lookup_match_ledger() {
     let (inner, draws) = v.into_parts();
     inner.finish().unwrap();
     assert_eq!(pool, verified);
-    check(&draws, &census.lookup);
+    check(&draws, if shake { &census.shake } else { &census.lookup });
 }

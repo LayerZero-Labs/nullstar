@@ -125,8 +125,8 @@ fn check_before_transcript(pcs: &impl PcsKey, pub_: &PublicJ, slots: &SlotLayout
 /// mode a table whose header (w_f, J_G, R_pool, P) is the key's (J9.3: P is recomputed from the table), in committed
 /// mode no table; and the circuit manifest of (n, L, w_pc, P) (J4.1 item 6).
 ///
-/// Not covered (the caller's obligation, J9.3): in full mode the table's rows and Img′ are bound to the key's image
-/// digest only through the ELF they are built from (`keygen::program_key`), which `PublicJ` does not carry.
+/// Full mode checks the ELF-derived binding kept with the immutable rows, including the module profile and
+/// every word of Img′. The caller still selects the expected program key and trusted template providers.
 fn check_derived(pub_: &PublicJ) -> Result<CircuitsJ> {
     let (key, params, statement) = (pub_.key, pub_.params, pub_.statement);
     // The key's own ranges first (w_f, the mode's fields, the advice capacities): the derivations below index by them.
@@ -153,6 +153,9 @@ fn check_derived(pub_: &PublicJ) -> Result<CircuitsJ> {
             let image = ImageTerm::new(n_image, ram_w, params.l_ram, false)?;
             if program.image != image || program.w_f != key.w_f || program.img.as_ref().map(Vec::len) != Some(1usize << image.m) {
                 return refuse("program part (image block)");
+            }
+            if !table.matches_full_image(key, program.img.as_deref().unwrap(), (ram_w - image.a0) as usize) {
+                return refuse("full-mode ROM or initial image");
             }
         }
         ProgramMode::Committed => {
@@ -798,6 +801,20 @@ mod tests {
         let mut table = parts.table.clone();
         table.ops ^= 1;
         refused("a table of another operation set", verify_unadmitted::<B>(&vk, &PublicJ { table: Some(&table), ..parts.public() }, None, &narg), "table header");
+        // Matching lengths and public table headers are insufficient.
+        let mut image = public.program.clone();
+        let words = image.img.as_mut().unwrap();
+        let i = words.iter().position(|&x| x != 0).unwrap();
+        words[i] ^= 1;
+        let forged = PublicJ { program: &image, ..parts.public() };
+        refused("changed initial image", verify_unadmitted::<B>(&vk, &forged, None, &narg), "full-mode ROM");
+        assert!(prove::<B>(&pk, &forged, &witness, witness.slots.words.clone(), Vec::new()).is_err());
+        let mut key = parts.key.clone();
+        key.image_digest.as_mut().unwrap()[0] ^= 1;
+        refused("changed ELF digest", verify_unadmitted::<B>(&vk, &PublicJ { key: &key, ..parts.public() }, None, &narg), "full-mode ROM");
+        let mut table = parts.table.clone();
+        table.digest[0] ^= 1;
+        refused("changed table digest", verify_unadmitted::<B>(&vk, &PublicJ { table: Some(&table), ..parts.public() }, None, &narg), "full-mode ROM");
         // Circuits whose rows are not the instance's under the same manifest digests: the M circuit of n + 1 (the digest
         // does not bind n; finding E-13: with it, prover and verifier accepted the honest run), refused first by the M
         // block's own check of n (`check_parameters`), and CPU rows dropped.

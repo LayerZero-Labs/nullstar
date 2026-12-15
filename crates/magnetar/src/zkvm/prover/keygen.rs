@@ -148,26 +148,12 @@ fn key_fields(record: &ProgramRecord, table: &TableJ, mode: ProgramMode) -> Prog
 /// Committed mode needs the program slot's commitment under the parameter set's backend: [`program_key_committed`]
 /// (refused here, Π7).
 pub fn program_key(record: &ProgramRecord, providers: &[&dyn TemplateProvider]) -> Result<(ProgramKey, TableJ), Refusal> {
-    let (table, starts) = checked_table(record, providers)?;
-    let image = &record.image;
+    let (table, _) = checked_table(record, providers)?;
     let key = match record.mode {
-        ProgramMode::Full => {
-            let starts_digest = starts.digest(table.j_g).map_err(|e| refuse("J9.2", e))?;
-            let digest = crate::zkvm::statement::program_image_digest(
-                &runtime_bytes(record),
-                image.text_start,
-                image.text_end,
-                image.entry,
-                &starts_digest,
-            );
-            let digest = if table.modules.is_empty() {
-                digest
-            } else {
-                let profile = super::modules::instance(digest, &table.modules);
-                crate::zkvm::statement::digest_framed(b"nullstar/module-program/v1", &[&profile, &table.digest])
-            };
-            ProgramKey { image_digest: Some(digest), ..key_fields(record, &table, ProgramMode::Full) }
-        }
+        ProgramMode::Full => ProgramKey {
+            image_digest: Some(table.full_digest().ok_or_else(|| refuse("J9.2", "missing full image binding"))?),
+            ..key_fields(record, &table, ProgramMode::Full)
+        },
         ProgramMode::Committed => return Err(refuse("Π7", "committed mode: program_key_committed (the program slot's commitment)")),
     };
     key.check()?;

@@ -163,13 +163,35 @@ fn short(prefix: [u64; 5]) -> State {
     s
 }
 
+// The SHAKE profile reads only the payload and proves the remainder
+// of the entire state against the SHAKE256 suffix inside the lookup.
+#[inline(always)]
+fn short_permutation<const N: usize>(s: &State) -> &'static State {
+    #[cfg(shake_blocks)]
+    unsafe {
+        let ptr: *const State;
+        let code = match N { 8 => 126, 10 => 127, _ => panic!() };
+        // funct7 is an assembler immediate.
+        if code == 126 {
+            asm!(".insn r 0x0b, 2, 126, {out}, {src}, zero", out = out(reg) ptr, src = in(reg) s,
+                 options(nostack, readonly));
+        } else {
+            asm!(".insn r 0x0b, 2, 127, {out}, {src}, zero", out = out(reg) ptr, src = in(reg) s,
+                 options(nostack, readonly));
+        }
+        &*ptr
+    }
+    #[cfg(not(shake_blocks))]
+    permutation(s)
+}
+
 // All WOTS+ chain hashes and the FORS leaves use this one-block F function.
 #[inline(always)]
 fn f(s: &mut State, address: u64, x: Node) -> Node {
     s[5] = address;
     s[6] = x[0];
     s[7] = x[1];
-    first(permutation(s))
+    first(short_permutation::<8>(s))
 }
 
 fn climb(prefix: [u64; 5], mut idx: u64, mut node: Node, auth: &[Node]) -> Node {
@@ -187,7 +209,7 @@ fn climb(prefix: [u64; 5], mut idx: u64, mut node: Node, auth: &[Node]) -> Node 
         s[7] = left[1];
         s[8] = right[0];
         s[9] = right[1];
-        node = first(permutation(&s));
+        node = first(short_permutation::<10>(&s));
     }
     node
 }
@@ -225,12 +247,38 @@ fn wots(seed: Node, layer: u64, tree: u64, leaf: u64, msg: Node, sig: &[Node]) -
     let mut s = short(prefix(seed, layer, tree, 0, leaf));
     let mut pk = [0; 6 + 2 * 35];
     pk[..5].copy_from_slice(&prefix(seed, layer, tree, 1, leaf));
-    for (i, (&start, &initial)) in digits.iter().zip(sig).enumerate() {
-        let mut x = initial;
-        // Reuse the seed, address prefix and SHAKE padding across all 35 chains.
-        for step in u64::from(start)..15 {
-            x = f(&mut s, ((i as u64) << 24) | (step << 56), x);
-        }
+    for (i, (&start, initial)) in digits.iter().zip(sig).enumerate() {
+        #[cfg(shake_blocks)]
+        let x = {
+            // The second pointer addresses either a signature element or
+            // a previous immutable SHAKE output. A zero-step chain uses
+            // the signature element itself.
+            let mut node = initial as *const Node;
+            let address = ((i as u64) << 24) | (u64::from(start) << 56);
+            // Branch on the address directly. Its high byte is the
+            // step and the chain number stays in the low 56 bits.
+            unsafe {
+                asm!("bgeu {addr}, {limit}, 3f",
+                     "2:",
+                     "sd {addr}, 40({prefix})",
+                     ".insn r 0x0b, 2, 125, {ptr}, {prefix}, {ptr}",
+                     "add {addr}, {addr}, {inc}",
+                     "bltu {addr}, {limit}, 2b",
+                     "3:",
+                     addr = inout(reg) address => _, ptr = inout(reg) node,
+                     prefix = in(reg) &mut s, inc = in(reg) 1u64 << 56,
+                     limit = in(reg) 15u64 << 56, options(nostack));
+                *node
+            }
+        };
+        #[cfg(not(shake_blocks))]
+        let x = {
+            let mut x = *initial;
+            for step in u64::from(start)..15 {
+                x = f(&mut s, ((i as u64) << 24) | (step << 56), x);
+            }
+            x
+        };
         pk[6 + 2 * i..8 + 2 * i].copy_from_slice(&x);
     }
     first(shake(&pk, 0, 0))

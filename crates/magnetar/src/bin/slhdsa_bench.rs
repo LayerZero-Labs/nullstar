@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Prove a batch of pure SLH-DSA-SHAKE-128s verifications using the compact Keccak circuit.
+//! Prove pure SLH-DSA-SHAKE-128s with compact or endpoint Keccak tables.
 use magnetar::{
     pcs::{self, Pcs, WithBackend},
     runtime::measure,
@@ -22,28 +22,38 @@ struct Bench {
     dir: PathBuf,
     trace_only: bool,
     checked: bool,
+    gkr: bool,
+    shake: bool,
     fast: bool,
     test_binding: bool,
 }
 
 fn main() -> pcs::Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let usage = "usage: slhdsa_bench GUEST [--trace-only] [--checked-stores] [--flock-fast] [--test-binding]";
+    let usage =
+        "usage: slhdsa_bench GUEST [--trace-only] [--checked-stores] [--gkr|--shake] [--flock-fast] [--test-binding]";
     let mut bench = Bench {
         dir: args.next().ok_or(usage)?.into(),
         trace_only: false,
         checked: false,
+        gkr: false,
+        shake: false,
         fast: false,
         test_binding: false,
     };
     for flag in args {
         match flag.to_str() {
             Some("--trace-only") => bench.trace_only = true,
+            Some("--shake") => bench.shake = true,
+            Some("--gkr") => bench.gkr = true,
             Some("--checked-stores") => bench.checked = true,
             Some("--flock-fast") => bench.fast = true,
             Some("--test-binding") => bench.test_binding = true,
             _ => return Err(format!("unknown flag {flag:?}").into()),
         }
+    }
+    if bench.shake && (bench.checked || bench.gkr) {
+        return Err("--shake selects its own endpoint Shout profile".into());
     }
     if bench.test_binding && bench.trace_only {
         return Err("--test-binding needs a proof".into());
@@ -117,11 +127,22 @@ impl WithBackend for Bench {
         };
         let metadata = std::fs::read(self.dir.join("program.json"))?;
         let start = Instant::now();
-        let (provider, calls) =
-            keccak_shout::prepare(&elf, &config, &mut fixture, offset, 1 << 30)?;
+        let capacity = (config.max_untrusted_advice_size as usize - offset) / 512;
+        let (provider, calls) = if self.shake || self.gkr {
+            keccak_shout::prepare_reserved(&elf, &config, &mut fixture, offset, 1 << 30, capacity)?
+        } else {
+            keccak_shout::prepare(&elf, &config, &mut fixture, offset, 1 << 30)?
+        };
         let discovery_s = start.elapsed().as_secs_f64();
         let provider = if self.checked {
             provider.checked_stores()
+        } else {
+            provider
+        };
+        let provider = if self.shake {
+            provider.shake_blocks()
+        } else if self.gkr {
+            provider.endpoint_gkr()
         } else {
             provider
         };
@@ -165,10 +186,11 @@ impl WithBackend for Bench {
         }
         let mut report = json!({
             "backend": if self.fast { "flock-fast" } else { B::ID.name() },
+            "keccak_profile": if self.shake { "shake-v1" } else if self.gkr { "endpoint-v1" } else { "compact-v1" },
             "binding": if self.checked { "checked-stores" } else { "shout" },
             "m_table_log": facts.l, "count": count, "message_bytes": 512,
             "records_sha256": corpus, "elf_sha256": sha256(&elf),
-            "calls": calls, "padded_calls": calls.next_power_of_two(),
+            "calls": calls, "padded_calls": if self.shake || self.gkr { capacity } else { calls.next_power_of_two() },
             "active_rows": facts.halt_cycle + 1, "padded_rows": 1usize << facts.n,
             "ram_words": 1usize << facts.l_ram, "trace_bytes": parts.slots_w.words.len() * 16,
             "discovery_s": discovery_s,

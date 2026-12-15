@@ -50,7 +50,7 @@ use crate::runtime::{measure, workers};
 use crate::subprotocols::mtable::NO_TABLE;
 
 fn has_input_shout(public: &PublicJ) -> bool {
-    public.modules.first().is_some_and(|t| t.module == super::modules::Module::KeccakShout)
+    public.modules.first().is_some_and(|t| t.module.shout())
 }
 
 /// The stages before Mosaic, in transcript order: `$stage!(name, prover, verifier [, release witness.columns])`, the M

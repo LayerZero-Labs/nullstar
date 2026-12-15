@@ -1,10 +1,12 @@
 //! A read-only Keccak-f instruction. rs1 addresses the 25 input words. rd receives
 //! the guest address of the 25 output words. Each 512-byte advice entry consists
-//! of two 32-word banks. Intermediate rounds live only in the trace commitment.
-pub(super) mod lane;
-pub(crate) mod lookup;
+//! of two 32-word banks. The public program selects committed intermediate
+//! rounds or a GKR reduction to the same two banks.
 #[cfg(test)]
 mod census;
+mod endpoint;
+pub(super) mod lane;
+pub(crate) mod lookup;
 use super::{
     inputs::ProverInputs,
     modules::{Module, Table},
@@ -33,14 +35,52 @@ pub(crate) const ROUND_TAIL: u8 = 12;
 const BYTES: usize = 512;
 
 pub const fn instruction(w: u32) -> bool {
-    w & 0xfff0707f == 0x0200200b
+    input_words(w).is_some()
+}
+
+// SHAKE256 over the concatenation of a 48-byte prefix and a 16-byte
+// node. Both operands are ordinary guest addresses. This also allows
+// passing a previous result by pointer without staging its two words.
+const fn split_block(w: u32) -> bool {
+    w & 0xfe00707f == 0xfa00200b
+}
+
+const fn input_words(w: u32) -> Option<u8> {
+    if split_block(w) {
+        return Some(8);
+    }
+    match w & 0xfff0707f {
+        0x0200200b => Some(25), // full permutation
+        0xfc00200b => Some(8),  // SHAKE256 of 64 bytes
+        0xfe00200b => Some(10), // SHAKE256 of 80 bytes
+        _ => None,
+    }
+}
+
+pub(super) fn valid_template_length(w: u32, len: usize) -> bool {
+    match input_words(w) {
+        Some(25) => matches!(len, 30 | 55),
+        Some(n) => len == 6 + usize::from(n),
+        None => false,
+    }
+}
+
+const SHAKE_TAG: u64 = 0x4b53_484b;
+fn call_tag(module: Module) -> u64 {
+    match module {
+        Module::KeccakGkrShake => SHAKE_TAG,
+        Module::KeccakShout | Module::KeccakGkrShout => CALL_TAG,
+        Module::KeccakCheckedStore | Module::KeccakGkrCheckedStore => STORE_TAG,
+    }
 }
 const STORE_TAG: u64 = 0x4b53_544f;
 const CALL_TAG: u64 = 0x4b53_4854;
 /// The first row takes the entry index as advice. The following bound and
 /// address arithmetic use the same register as every lane load.
 pub fn is_row(row: &RowJ) -> bool {
-    row.mode == 1 << kmode::ADVICE && row.wd == 79 && matches!(row.imm, CALL_TAG | STORE_TAG)
+    row.mode == 1 << kmode::ADVICE
+        && row.wd == 79
+        && matches!(row.imm, CALL_TAG | STORE_TAG | SHAKE_TAG)
 }
 pub fn is_lane(row: &RowJ) -> bool {
     row.mode == 1 << kmode::LOAD
@@ -50,10 +90,7 @@ pub fn is_lane(row: &RowJ) -> bool {
         && (96..121).contains(&row.wd)
 }
 pub(crate) fn descriptor(p: &PublicJ) -> Option<Table> {
-    p.modules
-        .iter()
-        .copied()
-        .find(|t| matches!(t.module, Module::KeccakShout | Module::KeccakCheckedStore))
+    p.modules.first().copied()
 }
 /// Bind the immutable ROM's call markers to their provider when building the table.
 pub(super) fn program_modules(
@@ -66,10 +103,7 @@ pub(super) fn program_modules(
     };
     let mut tables = providers.iter().filter_map(|p| p.module());
     let table = tables.next().filter(|t| {
-        let tag = match t.module {
-            Module::KeccakShout => CALL_TAG,
-            Module::KeccakCheckedStore => STORE_TAG,
-        };
+        let tag = call_tag(t.module);
         first.imm == tag && calls.all(|row| row.imm == tag)
     });
     match (table, tables.next()) {
@@ -82,10 +116,13 @@ pub(super) fn program_modules(
 }
 
 pub(crate) fn validate(p: &PublicJ) -> Result<()> {
+    if p.modules.len() > 1 {
+        return Err(Error::Reject("multiple Keccak tables"));
+    }
     if let Some(t) = descriptor(p) {
         let provider = Provider::new(&p.key.config, t)
             .map_err(|_| Error::Reject("Keccak Shout reservation"))?;
-        let checked = t.module == Module::KeccakCheckedStore;
+        let checked = !t.module.shout();
         if checked {
             let start = p
                 .ram
@@ -112,7 +149,29 @@ pub struct Provider(Table, u64);
 impl Provider {
     /// Select ordinary value-preserving stores for the same guest instruction.
     pub fn checked_stores(mut self) -> Self {
-        self.0.module = Module::KeccakCheckedStore;
+        self.0.module = if self.0.module.gkr() {
+            Module::KeccakGkrCheckedStore
+        } else {
+            Module::KeccakCheckedStore
+        };
+        self
+    }
+
+    /// Reduce all 24 rounds to the two committed banks. Both input
+    /// binding modes remain available and are pinned in the program key.
+    pub fn endpoint_gkr(mut self) -> Self {
+        self.0.module = if self.0.module.shout() {
+            Module::KeccakGkrShout
+        } else {
+            Module::KeccakGkrCheckedStore
+        };
+        self
+    }
+
+    /// Enable the fixed-length SHAKE256 calls and their suffix checks
+    /// alongside ordinary Keccak-f calls in one endpoint table.
+    pub fn shake_blocks(mut self) -> Self {
+        self.0.module = Module::KeccakGkrShake;
         self
     }
 
@@ -122,8 +181,7 @@ impl Provider {
         let size = 1usize
             .checked_shl(u32::from(t.log_entries) + 9)
             .ok_or("Keccak Shout capacity overflow")?;
-        if !matches!(t.module, Module::KeccakShout | Module::KeccakCheckedStore)
-            || t.byte_offset % size != 0
+        if t.byte_offset % size != 0
             || start
                 .checked_add(t.byte_offset as u64)
                 .is_none_or(|a| a % size as u64 != 0)
@@ -138,7 +196,7 @@ impl Provider {
 }
 impl TemplateProvider for Provider {
     fn name(&self) -> &'static str {
-        if self.0.module == Module::KeccakCheckedStore {
+        if !self.0.module.shout() {
             "Keccak checked stores"
         } else {
             "Keccak Shout"
@@ -148,21 +206,25 @@ impl TemplateProvider for Provider {
         Some(self.0)
     }
     fn provide(&self, site: &Site) -> Provided {
-        if !instruction(site.word) {
+        let Some(words) = input_words(site.word) else {
             return Inlines.provide(site);
+        };
+        if words != 25 && self.0.module != Module::KeccakGkrShake {
+            return Provided::NonLive("SHAKE256 blocks require the SHAKE endpoint profile");
         }
         if site.rd() == 0 {
             return Provided::NonLive("Keccak Shout needs an output register");
         }
-        let checked = self.0.module == Module::KeccakCheckedStore;
+        let checked = !self.0.module.shout();
         let mut rows = super::templates::pointer_rows(self.0.log_entries, 9, self.1);
-        for lane in 0..25u8 {
-            let off = 8 * u64::from(lane);
+        for lane in 0..words {
+            let second = split_block(site.word) && lane >= 6;
+            let off = 8 * u64::from(if second { lane - 6 } else { lane });
             let tmp = Reg::X(if checked { 96 } else { 96 + lane });
             rows.push(CRow::Load {
                 bytes: 8,
                 rd: tmp,
-                base: Reg::Rs1,
+                base: if second { Reg::Rs2 } else { Reg::Rs1 },
                 off,
             });
             if checked {
@@ -174,6 +236,16 @@ impl TemplateProvider for Provider {
                 });
             }
         }
+        if words < 25 {
+            // A zero result with the held pointer on RV2. ROM chooses
+            // the suffix check at address 25 (64 B) or 26 (80 B).
+            rows.push(CRow::Alu {
+                op: AluOp::Add,
+                rd: Reg::X(if words == 8 { 121 } else { 122 }),
+                rs1: Reg::X(0),
+                src: Src::Imm(0),
+            });
+        }
         rows.push(CRow::Alu {
             op: AluOp::Add,
             rd: Reg::X(site.rd()),
@@ -181,10 +253,10 @@ impl TemplateProvider for Provider {
             src: Src::Imm(0),
         });
         let mut template = lower(&rows).expect("Keccak input template");
-        template.rows[0].imm =
-            super::templates::Imm::Const(if checked { STORE_TAG } else { CALL_TAG });
+        template.rows[0].imm = super::templates::Imm::Const(call_tag(self.0.module));
         if !checked {
-            for row in &mut template.rows[4..29] {
+            let end = template.rows.len() - 1;
+            for row in &mut template.rows[4..end] {
                 // Shout gets the entry pointer through the unused register port.
                 row.ra2 = super::templates::Reg::Cell(79);
             }
@@ -195,14 +267,30 @@ impl TemplateProvider for Provider {
 }
 pub(crate) fn read_input(cpu: &mut Cpu, w: u32) -> std::result::Result<[u64; 25], String> {
     let base = cpu.read_register(((w >> 15) & 31) as u8) as u64;
-    if !instruction(w) || base & 7 != 0 || base.checked_add(199).is_none() {
+    let words = input_words(w).ok_or("invalid Keccak opcode")? as usize;
+    let split = split_block(w);
+    let second = cpu.read_register(((w >> 20) & 31) as u8) as u64;
+    let bytes = if split { 48 } else { words * 8 };
+    if base & 7 != 0
+        || base.checked_add((bytes - 1) as u64).is_none()
+        || (split && (second & 7 != 0 || second.checked_add(15).is_none()))
+    {
         return Err("invalid Keccak Shout input pointer".into());
     }
     let mut state = [0; 25];
-    for (i, v) in state.iter_mut().enumerate() {
+    if words < 25 {
+        state[words] = 0x1f;
+        state[16] = 1 << 63;
+    }
+    for (i, v) in state[..words].iter_mut().enumerate() {
+        let address = if split && i >= 6 {
+            second + 8 * (i - 6) as u64
+        } else {
+            base + 8 * i as u64
+        };
         *v = cpu
             .get_mut_mmu()
-            .load_doubleword(base + 8 * i as u64)
+            .load_doubleword(address)
             .map_err(|_| "unreadable Keccak word")?
             .0;
     }
@@ -243,6 +331,38 @@ pub fn prepare(
     byte_offset: usize,
     max_steps: u64,
 ) -> std::result::Result<(Provider, usize), String> {
+    discover(elf, config, fixture, byte_offset, max_steps, None)
+}
+
+/// Fix the table size before execution. This supports a common program
+/// profile across batches with different numbers of actual permutations.
+pub fn prepare_reserved(
+    elf: &[u8],
+    config: &MemConfig,
+    fixture: &mut Fixture,
+    byte_offset: usize,
+    max_steps: u64,
+    capacity: usize,
+) -> std::result::Result<(Provider, usize), String> {
+    if !capacity.is_power_of_two()
+        || capacity
+            .checked_mul(BYTES)
+            .and_then(|size| byte_offset.checked_add(size))
+            .is_none_or(|end| end as u64 > config.max_untrusted_advice_size)
+    {
+        return Err("invalid fixed Keccak capacity".into());
+    }
+    discover(elf, config, fixture, byte_offset, max_steps, Some(capacity))
+}
+
+fn discover(
+    elf: &[u8],
+    config: &MemConfig,
+    fixture: &mut Fixture,
+    byte_offset: usize,
+    max_steps: u64,
+    reservation: Option<usize>,
+) -> std::result::Result<(Provider, usize), String> {
     if byte_offset < fixture.untrusted_advice.len()
         || byte_offset as u64 > config.max_untrusted_advice_size
     {
@@ -260,6 +380,9 @@ pub fn prepare(
         if !instruction(w) {
             vm.step().map_err(|e| e.to_string())?;
             continue;
+        }
+        if reservation == Some(calls) {
+            return Err("fixed Keccak capacity exceeded".into());
         }
         let at = byte_offset
             .checked_add(calls * BYTES)
@@ -284,7 +407,7 @@ pub fn prepare(
         calls += 1;
         vm.steps += 1;
     }
-    let capacity = calls.max(1).next_power_of_two();
+    let capacity = reservation.unwrap_or_else(|| calls.max(1).next_power_of_two());
     let size = capacity * BYTES;
     let t = Table {
         module: Module::KeccakShout,
@@ -304,6 +427,9 @@ pub fn prepare(
 }
 
 pub(crate) fn pack<B: Pcs>(parts: &mut ProverInputs, t: Table) -> std::result::Result<(), String> {
+    if t.module.gkr() {
+        return Ok(());
+    }
     let slots =
         super::modules::layout::<B>(&parts.public(), parts.slots.clone()).map_err(|e| e.why)?;
     let base = slots.g.of(Component::KeccakWord(ROUND_FIELD)).0 / 128;
@@ -359,6 +485,10 @@ pub(crate) fn prove_table(
     let entries = g
         .get(first..first + (1usize << (t.log_bytes() - 4)))
         .ok_or(Error::Witness("Keccak table outside G"))?;
+    if t.module.gkr() {
+        let _phase = crate::runtime::measure::scope("module.keccak_gkr", None);
+        return endpoint::prove(tr, t, p.statement.d_u.unwrap() as usize, entries);
+    }
     let _phase = crate::runtime::measure::scope("module.keccak_shout", None);
     tr.label(b"nullstar/keccak-shout/compact-rounds/v1");
     let part = |id| {
@@ -377,6 +507,9 @@ pub(crate) fn verify_table(
     t: Table,
     d: usize,
 ) -> Result<Vec<Claim>> {
+    if t.module.gkr() {
+        return endpoint::verify(tr, t, d);
+    }
     tr.label(b"nullstar/keccak-shout/compact-rounds/v1");
     Ok(table_claims(
         t,
@@ -393,12 +526,25 @@ mod tests {
     use sha3::{Digest, Keccak256};
 
     pub(super) fn duplicate_fixture(dir: &std::path::Path) -> (Vec<u8>, MemConfig, Fixture) {
+        duplicate_with_suffix(dir, 0)
+    }
+
+    pub(super) fn duplicate_with_suffix(
+        dir: &std::path::Path,
+        words: usize,
+    ) -> (Vec<u8>, MemConfig, Fixture) {
         let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tools/fixture-guests/asm/gen_keccak_shout.py");
         assert!(std::process::Command::new("python3")
             .arg(script)
             .arg(dir)
-            .args(["--hashes", "3", "--duplicate"])
+            .args([
+                "--hashes",
+                "3",
+                "--duplicate",
+                "--shake-words",
+                &words.to_string()
+            ])
             .status()
             .unwrap()
             .success());
@@ -407,11 +553,26 @@ mod tests {
 
     #[test]
     fn rom_call_markers_require_the_matching_provider() {
-        let call = RowJ { mode: 1 << kmode::ADVICE, wd: 79, imm: CALL_TAG, ..RowJ::default() };
-        let store = RowJ { imm: STORE_TAG, ..call };
-        let table = Table { module: Module::KeccakShout, byte_offset: 0, log_entries: 0 };
+        let call = RowJ {
+            mode: 1 << kmode::ADVICE,
+            wd: 79,
+            imm: CALL_TAG,
+            ..RowJ::default()
+        };
+        let store = RowJ {
+            imm: STORE_TAG,
+            ..call
+        };
+        let table = Table {
+            module: Module::KeccakShout,
+            byte_offset: 0,
+            log_entries: 0,
+        };
         let provider = Provider(table, 0);
-        assert_eq!(program_modules(&[call, call], &[&provider]).unwrap(), vec![table]);
+        assert_eq!(
+            program_modules(&[call, call], &[&provider]).unwrap(),
+            vec![table]
+        );
         assert!(program_modules(&[call], &[]).is_err());
         assert!(program_modules(&[call, store], &[&provider]).is_err());
         assert!(program_modules(&[store], &[&provider]).is_err());
@@ -420,20 +581,28 @@ mod tests {
     #[test]
     fn registering_an_unused_keccak_provider_preserves_the_guest_proof() {
         let (elf, config, fixture) = super::super::testkit::corpus_guest("fibonacci");
-        let table = Table { module: Module::KeccakShout, byte_offset: 0, log_entries: 0 };
+        let table = Table {
+            module: Module::KeccakShout,
+            byte_offset: 0,
+            log_entries: 0,
+        };
         let provider = Provider(table, 0);
         let mut providers = templates::STANDARD_PROVIDERS.to_vec();
         // Provider also handles ordinary inlines, so it replaces their standard provider.
         providers[0] = &provider;
         let prove = |providers: &[&dyn TemplateProvider]| {
-            let (mut guest, _) = assemble::parts_from_elf::<FlockFast>(&elf, config, &fixture, providers).unwrap();
+            let (mut guest, _) =
+                assemble::parts_from_elf::<FlockFast>(&elf, config, &fixture, providers).unwrap();
             assert!(guest.table.modules().is_empty());
             let params = FlockFast::params(&guest.slots.pcs).unwrap();
-            let env = KeyEnv { scratch: &std::env::temp_dir() };
+            let env = KeyEnv {
+                scratch: &std::env::temp_dir(),
+            };
             let pk = FlockFast::prover_key(&params, &env).unwrap();
             let vk = FlockFast::verifier_key(&params, &env).unwrap();
             let g = guest.take_g();
-            let (proof, sizes) = e2e::prove::<FlockFast>(&pk, &guest.public(), &guest.witness(), g, vec![]).unwrap();
+            let (proof, sizes) =
+                e2e::prove::<FlockFast>(&pk, &guest.public(), &guest.witness(), g, vec![]).unwrap();
             assert_eq!(sizes.keccak_lane, 0);
             e2e::verify_unadmitted::<FlockFast>(&vk, &guest.public(), None, &proof).unwrap();
             proof
@@ -490,17 +659,64 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_and_stale_snapshot_in_a_full_guest_proof() {
+    fn fixed_capacity_rejects_overflow_and_pads_with_valid_permutations() {
         let dir = tempfile::tempdir().unwrap();
-        let (elf, config, mut fixture) = duplicate_fixture(dir.path());
+        let (elf, config, mut fixture) = duplicate_with_suffix(dir.path(), 6);
+        for n in [0, 4, 7, 32, usize::MAX] {
+            assert!(prepare_reserved(&elf, &config, &mut fixture, 0, 10000, n).is_err());
+        }
+        let (provider, calls) = prepare_reserved(&elf, &config, &mut fixture, 0, 10000, 8).unwrap();
+        assert_eq!(calls, 6);
+        assert_eq!(provider.0.log_entries, 3);
+        assert_eq!(
+            fixture.untrusted_advice[calls * BYTES..],
+            entry([0; 25]).repeat(8 - calls)
+        );
+    }
+
+    #[test]
+    fn duplicate_and_stale_snapshot_in_a_full_guest_proof() {
+        check_duplicate(false, 0);
+    }
+
+    #[test]
+    fn endpoint_gkr_binds_the_original_guest_loads() {
+        check_duplicate(true, 0);
+    }
+
+    #[test]
+    fn shake_rejects_valid_permutations_with_forged_suffixes() {
+        // Six prefix words denotes the split 6+2 form in this fixture.
+        check_duplicate(true, 6);
+        check_duplicate(true, 8);
+        check_duplicate(true, 10);
+    }
+
+    fn check_duplicate(gkr: bool, words: usize) {
+        let dir = tempfile::tempdir().unwrap();
+        let (elf, config, mut fixture) = duplicate_with_suffix(dir.path(), words);
+        let split = words == 6;
+        let words = if split { 8 } else { words };
         let (provider, calls) = prepare(&elf, &config, &mut fixture, 0, 10000).unwrap();
         assert_eq!(calls, 6);
+        let provider = if words > 0 {
+            provider.shake_blocks()
+        } else if gkr {
+            provider.endpoint_gkr()
+        } else {
+            provider
+        };
         let table = provider.0;
         assert_eq!(table.log_entries, 3);
-        assert_eq!(
-            fixture.untrusted_advice[..512],
-            fixture.untrusted_advice[512..1024]
-        );
+        if words == 0 {
+            assert_eq!(
+                fixture.untrusted_advice[..512],
+                fixture.untrusted_advice[512..1024]
+            );
+        } else {
+            assert_eq!(fixture.untrusted_advice[8 * words], 0x1f);
+            assert_eq!(fixture.untrusted_advice[135], 128);
+        }
         let providers: &[&dyn TemplateProvider] = &[
             &provider,
             &templates::virt::Virtual,
@@ -525,17 +741,27 @@ mod tests {
             let [base, pointer, loaded] = [roles::RV1, roles::RV2, roles::WV]
                 .map(|s| port_words(&cpu, &guest.circuits.cpu.segments[s]));
             let mut lanes = 0;
+            let pair = if words == 0 { 50 } else { words + 25 };
             for (i, &pc) in fetched.iter().enumerate() {
                 let row = w.table.fetch(pc.into());
                 if !is_lane(row) {
                     continue;
                 }
-                let (j, k) = (lanes / 25, lanes % 25);
+                let raw = lanes % pair >= pair - 25;
+                let j = 2 * (lanes / pair) + usize::from(raw);
+                let k = lanes % pair - if raw { pair - 25 } else { 0 };
                 assert_eq!(usize::from(row.wd - 96), k);
                 assert_eq!(pointer[i], provider.1 + (j * BYTES) as u64);
                 assert_eq!(
                     Some(w.ram.addr[i] as u64),
-                    guest.ram.window.index(base[i] + 8 * k as u64)
+                    guest.ram.window.index(
+                        base[i]
+                            + 8 * if split && !raw && k >= 6 {
+                                k as u64 - 6
+                            } else {
+                                k as u64
+                            }
+                    )
                 );
                 assert_eq!(w.ram.inc[i], 0);
                 let at = j * BYTES + k * 8;
@@ -545,7 +771,7 @@ mod tests {
                 );
                 lanes += 1;
             }
-            assert_eq!(lanes, 25 * calls);
+            assert_eq!(lanes, pair * (calls / 2));
         }
         let expected = (0..3).fold([0u8; 32], |d, _| Keccak256::digest(d).into());
         assert_eq!(guest.statement.outputs, expected);
@@ -577,6 +803,17 @@ mod tests {
         trailing[header..header + 8]
             .copy_from_slice(&((sizes.keccak_lane - 7) as u64).to_le_bytes());
         assert!(verify(&trailing).is_err());
+        let mut other = guest.public();
+        let swapped = [Table {
+            module: if gkr {
+                Module::KeccakShout
+            } else {
+                Module::KeccakGkrShout
+            },
+            ..table
+        }];
+        other.modules = &swapped;
+        assert!(e2e::verify_unadmitted::<FlockFast>(&vk, &other, None, &proof).is_err());
         let mut missing = guest.public();
         missing.modules = &[];
         assert!(e2e::verify_unadmitted::<FlockFast>(&vk, &missing, None, &proof).is_err());
@@ -585,7 +822,13 @@ mod tests {
         // Substitute a valid permutation of a stale state, or change only the
         // last input bit. Update every representation, including ordinary M0.
         // The guest output and the Keccak arithmetic are valid in both cases.
-        for stale in [false, true] {
+        let flips = if words == 0 {
+            vec![Some(24), None]
+        } else {
+            vec![Some(7), Some(words), Some(16), Some(24), None]
+        };
+        for flip in flips {
+            let stale = flip.is_none();
             let mut guest = make();
             let at = 2 * BYTES;
             let source = if stale { 0 } else { at };
@@ -596,8 +839,8 @@ mod tests {
                         .unwrap(),
                 )
             });
-            if !stale {
-                state[24] ^= 1 << 63;
+            if let Some(index) = flip {
+                state[index] ^= 1 << 63;
             }
             let wrong = entry(state);
             guest.advice_w.untrusted[at..at + BYTES].copy_from_slice(&wrong);

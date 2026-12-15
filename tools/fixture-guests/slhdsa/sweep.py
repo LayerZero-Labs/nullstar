@@ -8,7 +8,7 @@ import tempfile
 from bisect import bisect_right
 from pathlib import Path
 
-from build import MAX_CALLS, build
+from build import MAX_CALLS, MAX_PER_RECORD, build
 from oracle import RECORD, power, verify
 
 
@@ -28,12 +28,13 @@ def sweep(args):
             raise ValueError(f"invalid signature in record {i // RECORD}")
         counts.append(counts[-1] + calls)
     limit = MAX_CALLS // 2 if args.mldsa else MAX_CALLS
-    largest = bisect_right(counts, limit) - 1
+    sizes = [n * MAX_PER_RECORD for n in range(len(counts))] if args.worst_case else counts
+    largest = bisect_right(sizes, limit) - 1
     if args.largest:
         batches = [largest]
     elif args.boundaries:
         batches = [n for n in range(1, largest + 1)
-                   if n == largest or power(counts[n]) < power(counts[n + 1])]
+                   if n == largest or power(sizes[n]) < power(sizes[n + 1])]
     else:
         batches = args.counts
     if not batches or any(n < 1 or n > largest for n in batches):
@@ -42,9 +43,16 @@ def sweep(args):
         prefix = data[:n * RECORD]
         with tempfile.TemporaryDirectory() as directory:
             guest = Path(directory)
-            build(guest, prefix, args.mldsa)
+            build(guest, prefix, args.mldsa, args.shake_blocks, args.worst_case)
             env = dict(os.environ, MAGNETAR_MEASURE="1")
             command = [args.binary.resolve(), guest]
+            profile = "compact-v1"
+            if args.shake_blocks:
+                command.append("--shake")
+                profile = "shake-v1"
+            elif args.gkr:
+                command.append("--gkr")
+                profile = "endpoint-v1"
             if args.backend == "flock-fast":
                 command.append("--flock-fast")
             else:
@@ -55,7 +63,8 @@ def sweep(args):
             for _ in range(args.reps):
                 sample = json.loads(subprocess.check_output(command, env=env).splitlines()[-1])
                 if (sample["count"] != n or sample["backend"] != args.backend
-                        or sample["calls"] != counts[n] or sample["padded_calls"] != power(counts[n])
+                        or sample["calls"] != counts[n] or sample["padded_calls"] != power(sizes[n])
+                        or sample["keccak_profile"] != profile
                         or sample["records_sha256"] != hashlib.sha256(prefix).hexdigest()
                         or sample["binding"] != ("checked-stores" if args.checked_stores else "shout")
                         or not sample["keccak_proof_bytes"] or sample["prove_s"] <= 0):
@@ -86,8 +95,16 @@ if __name__ == "__main__":
     parser.add_argument("--backend", choices=("whir", "flock", "flock-fast", "akita"), default="whir")
     parser.add_argument("--mldsa", type=Path, help="also prove this linked m512 fixture")
     parser.add_argument("--checked-stores", action="store_true")
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument("--gkr", action="store_true")
+    profile.add_argument("--shake-blocks", action="store_true")
+    parser.add_argument("--worst-case", action="store_true")
     parser.add_argument("--reps", type=int, default=1)
     args = parser.parse_args()
+    if args.shake_blocks and args.checked_stores:
+        parser.error("--shake-blocks requires Shout")
+    if args.worst_case and not (args.shake_blocks or args.gkr):
+        parser.error("--worst-case needs --shake-blocks or --gkr")
     if args.reps < 1:
         parser.error("reps must be positive")
     sweep(args)

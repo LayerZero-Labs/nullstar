@@ -12,11 +12,11 @@ use std::path::Path;
 
 fn main() -> pcs::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    if !matches!(args.as_slice(), [mode, _] if mode == "ml" || mode == "slh")
+    if !matches!(args.as_slice(), [mode, _] if mode == "ml" || mode == "slh" || mode == "shake")
         && !matches!(args.as_slice(), [mode, _, _] if mode == "reth")
     {
         return Err(
-            "usage: guest_layout (ml|slh) GUEST or guest_layout reth PROGRAM FIXTURE".into(),
+            "usage: guest_layout (ml|slh|shake) GUEST or guest_layout reth PROGRAM FIXTURE".into(),
         );
     }
     let dir = Path::new(&args[1]);
@@ -37,9 +37,16 @@ fn main() -> pcs::Result<()> {
             .0
         }
         "ml" => guest_parts_trusted::<FlockFast>(dir, None, &env)?.0,
-        "slh" => {
+        "slh" | "shake" => {
             let (elf, config, mut fixture) = load_guest(dir, None)?;
-            let (provider, _) = keccak_shout::prepare(&elf, &config, &mut fixture, 0, 1 << 30)?;
+            let provider = if args[0] == "shake" {
+                let capacity = config.max_untrusted_advice_size as usize / 512;
+                keccak_shout::prepare_reserved(&elf, &config, &mut fixture, 0, 1 << 30, capacity)?
+                    .0
+                    .shake_blocks()
+            } else {
+                keccak_shout::prepare(&elf, &config, &mut fixture, 0, 1 << 30)?.0
+            };
             let providers: &[&dyn templates::TemplateProvider] = &[
                 &provider,
                 &templates::virt::Virtual,
@@ -59,7 +66,7 @@ fn main() -> pcs::Result<()> {
             )?;
             program.parts_trusted(&fixture, &commitment)?.0
         }
-        _ => return Err("expected reth, ml or slh".into()),
+        _ => return Err("expected reth, ml, slh or shake".into()),
     };
     let p = &parts.params;
     let output = magnetar::zkvm::prover::ram::final_ram::OutputBlock::new(
@@ -76,6 +83,9 @@ fn main() -> pcs::Result<()> {
             "n_p":parts.slots.n_p, "slots":slots, "r1":p.bitz.r1, "b":p.mldsa.map(|l| l.b),
             "h":parts.public().modules.first().map(|t| t.log_entries),
     });
+    if args[0] == "shake" {
+        result["shake"] = serde_json::json!(true);
+    }
     if let Some(coordinates) = parts.slots.g.shared_coordinates() {
         result["shared_v1"] = serde_json::json!(coordinates);
     }

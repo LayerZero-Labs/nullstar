@@ -8,11 +8,21 @@ use crate::zkvm::prover::{
 
 #[test]
 fn mismatched_prefill_fails_the_checked_store_and_the_ram_verifier() {
+    check_prefill(false);
+}
+
+#[test]
+fn endpoint_gkr_requires_protected_input_stores() {
+    check_prefill(true);
+}
+
+fn check_prefill(gkr: bool) {
     let dir = tempfile::tempdir().unwrap();
     let (elf, config, mut fixture) = super::tests::duplicate_fixture(dir.path());
     let (provider, calls) = prepare(&elf, &config, &mut fixture, 0, 10000).unwrap();
     assert_eq!(calls, 6);
     let provider = provider.checked_stores();
+    let provider = if gkr { provider.endpoint_gkr() } else { provider };
     let providers: &[&dyn TemplateProvider] = &[
         &provider,
         &templates::virt::Virtual,

@@ -66,15 +66,34 @@ def compact(h):
     return t
 
 
-def lookup(n, h, w_f):
+def endpoint(h):
+    assert h >= 0
+    t = Transcript("endpoint Keccak")
+    variables = 11 + h
+    t.add("output", variables, (variables - 1).bit_length(), 0, variables)
+    for layer in reversed(range(24)):
+        # The top value, then the terminal V_r of each preceding layer.
+        t.sumcheck(f"round {layer} chi", 3, variables, extra=1)
+        t.add(f"round {layer} batch", 2, 1, 3)
+        t.sumcheck(f"round {layer} wiring", 2, 11)
+    loss = sum(7 + h + i for i in range(3))
+    t.add("padding", loss, (loss - 1).bit_length(), 1, 9 + h)
+    t.add("digest", 0, 0, 0, 4)
+    assert t.check() == variables + 24 * (3 * variables + 24) + loss
+    return t
+
+
+def lookup(n, h, w_f, shake=False):
     assert n > 0 and h >= 0 and w_f > 1
     t = Transcript("input Shout")
     # f and tau are contiguous. Use the implementation's conservative n+7.
-    t.add("word", 7, (n + 6).bit_length(), 0, 6)
+    t.add("word", 7, (n + (11 if shake else 6)).bit_length(), 0, 6)
+    if shake:
+        t.add("SHAKE suffix", 5, 0, 0, 5)
     t.add("cycle", n, 0, 0, n)
     t.sumcheck("gated difference", 3, n)
     t.sumcheck("address histogram", 2, h + 5, extra=3)
-    t.tree("input address", h + 5, n, 2)
+    t.tree("input address", h + 5, n, 6 if shake else 2)
     t.add("ROM tags", 1, 0, h + 5, 6)
     t.sumcheck("ROM Shout", 2, w_f + n)
     t.tree("fetch", w_f, n, 1)
@@ -93,16 +112,19 @@ def main():
     # the grind-bit ceilings. This grid does not assert that every layout fits.
     for h in range(0, 25):
         compact(h)
+        endpoint(h)
         for n in range(17, 33):
             for w_f in range(8, 16):
                 lookup(n, h, w_f)
+                lookup(n, h, w_f, True)
     n, h, w_f = 17, 3, 8
-    data = dict(n=n, h=h, w_f=w_f, compact=compact(h).sites, lookup=lookup(n, h, w_f).sites)
+    data = dict(n=n, h=h, w_f=w_f, compact=compact(h).sites, lookup=lookup(n, h, w_f).sites,
+                endpoint=endpoint(h).sites, shake=lookup(n, h, w_f, True).sites)
     path = Path(__file__).with_name("ledger-keccak-census.json")
     if args.write:
         path.write_text(json.dumps(data, indent=1) + "\n")
     assert json.loads(path.read_text()) == data, "stale Keccak census"
-    print("Keccak census matches. Run live_compact_and_input_lookup_match_ledger in magnetar.")
+    print("Keccak census matches. Run the keccak_shout::census tests in magnetar.")
 
 
 if __name__ == "__main__":

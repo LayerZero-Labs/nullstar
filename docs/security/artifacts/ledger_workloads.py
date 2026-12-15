@@ -1,4 +1,4 @@
-"""Conditional, single-copy interactive sums at seven measured guest layouts.
+"""Conditional, single-copy interactive sums at measured guest layouts.
 
 Run after the maintenance chain, with --sites-dir pointing at freshly exported
 akita.json, whir.json and flock-{slim,fast,ud}.json files. No use of the older separated flock runs.
@@ -33,6 +33,7 @@ CASES = {
     "ml44m-8192-shared": dict(n=17, L=25, w=8, v=4, u=16, n_g=34, n_pre=29, b=13,
                               shared_v1=[21, 18, 6]),
     "ml44m-16384": dict(n=17, L=26, w=8, v=4, u=17, n_g=36, n_pre=30, b=14),
+    "slh-endpoint-486": dict(n=25, L=28, w=12, v=9, u=29, n_g=34, n_pre=25, h=20, shake=True),
     "slh-shake-128s-486": dict(n=26, L=28, w=12, v=9, u=29, n_g=36, n_pre=25, h=20),
 }
 
@@ -63,7 +64,7 @@ def ml_cases():
     return sizes
 
 
-def frontend(n, L, w, v, u, n_g, n_pre, l_g=None, b=None, h=None, shared_v1=None):
+def frontend(n, L, w, v, u, n_g, n_pre, l_g=None, b=None, h=None, shared_v1=None, shake=False):
     # Reth has the committed program, M lane and pair table. The signature
     # guests have a public program and a trusted-advice precommitment.
     assert sum(x is not None for x in (l_g, b, h)) == 1
@@ -104,14 +105,15 @@ def frontend(n, L, w, v, u, n_g, n_pre, l_g=None, b=None, h=None, shared_v1=None
     elif h is not None:
         assert u == h + 9
         used = base["used_bits"]
-        for log in (h + 12, h + 15):  # modules::layout, tail then head
+        private = () if shake else (h + 12, h + 15)  # compact tail then head
+        for log in private:
             size = 1 << log
             used = ((used + size - 1) // size + 1) * size
         assert (used - 1).bit_length() == n_g
         # The lookup starts with a positive nonce and ends by sending the
         # slot value and the three ports. No run crosses these boundaries.
-        detail.update(keccak_loss=keccak.compact(h).check(),
-                      lookup_loss=keccak.lookup(n, h, w).check())
+        lane = keccak.endpoint(h) if shake else keccak.compact(h)
+        detail.update(keccak_loss=lane.check(), lookup_loss=keccak.lookup(n, h, w, shake).check())
         extra = (detail["keccak_loss"] + detail["lookup_loss"]) / 2**128
     else:
         assert base["n_G"] == n_g
@@ -210,6 +212,8 @@ def check_layout(path, args):
                     n_t=None if block else size,
                     slots=[dict(role="Program" if block else "TrustedAdvice", log_carriers=size - 7),
                            dict(role="Trace", log_carriers=args["n_g"] - 7)])
+    if args.get("shake"):
+        expected["shake"] = True
     if "shared_v1" in args:
         expected["shared_v1"] = args["shared_v1"]
     assert actual == expected, (path, actual, expected)

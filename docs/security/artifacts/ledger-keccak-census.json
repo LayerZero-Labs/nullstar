@@ -582,5 +582,1845 @@
     193
    ]
   }
+ ],
+ "endpoint": [
+  {
+   "index": 0,
+   "stage": "endpoint Keccak",
+   "role": "output",
+   "field": "K",
+   "kind": "site",
+   "elements": 14,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 14,
+   "grind_bits": 4,
+   "fresh": true,
+   "message_words": 0,
+   "runs": [
+    0,
+    0
+   ]
+  },
+  {
+   "index": 1,
+   "stage": "endpoint Keccak",
+   "role": "round 23 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    1,
+    14
+   ]
+  },
+  {
+   "index": 2,
+   "stage": "endpoint Keccak",
+   "role": "round 23 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    15,
+    15
+   ]
+  },
+  {
+   "index": 3,
+   "stage": "endpoint Keccak",
+   "role": "round 23 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    16,
+    26
+   ]
+  },
+  {
+   "index": 4,
+   "stage": "endpoint Keccak",
+   "role": "round 22 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    27,
+    40
+   ]
+  },
+  {
+   "index": 5,
+   "stage": "endpoint Keccak",
+   "role": "round 22 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    41,
+    41
+   ]
+  },
+  {
+   "index": 6,
+   "stage": "endpoint Keccak",
+   "role": "round 22 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    42,
+    52
+   ]
+  },
+  {
+   "index": 7,
+   "stage": "endpoint Keccak",
+   "role": "round 21 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    53,
+    66
+   ]
+  },
+  {
+   "index": 8,
+   "stage": "endpoint Keccak",
+   "role": "round 21 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    67,
+    67
+   ]
+  },
+  {
+   "index": 9,
+   "stage": "endpoint Keccak",
+   "role": "round 21 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    68,
+    78
+   ]
+  },
+  {
+   "index": 10,
+   "stage": "endpoint Keccak",
+   "role": "round 20 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    79,
+    92
+   ]
+  },
+  {
+   "index": 11,
+   "stage": "endpoint Keccak",
+   "role": "round 20 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    93,
+    93
+   ]
+  },
+  {
+   "index": 12,
+   "stage": "endpoint Keccak",
+   "role": "round 20 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    94,
+    104
+   ]
+  },
+  {
+   "index": 13,
+   "stage": "endpoint Keccak",
+   "role": "round 19 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    105,
+    118
+   ]
+  },
+  {
+   "index": 14,
+   "stage": "endpoint Keccak",
+   "role": "round 19 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    119,
+    119
+   ]
+  },
+  {
+   "index": 15,
+   "stage": "endpoint Keccak",
+   "role": "round 19 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    120,
+    130
+   ]
+  },
+  {
+   "index": 16,
+   "stage": "endpoint Keccak",
+   "role": "round 18 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    131,
+    144
+   ]
+  },
+  {
+   "index": 17,
+   "stage": "endpoint Keccak",
+   "role": "round 18 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    145,
+    145
+   ]
+  },
+  {
+   "index": 18,
+   "stage": "endpoint Keccak",
+   "role": "round 18 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    146,
+    156
+   ]
+  },
+  {
+   "index": 19,
+   "stage": "endpoint Keccak",
+   "role": "round 17 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    157,
+    170
+   ]
+  },
+  {
+   "index": 20,
+   "stage": "endpoint Keccak",
+   "role": "round 17 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    171,
+    171
+   ]
+  },
+  {
+   "index": 21,
+   "stage": "endpoint Keccak",
+   "role": "round 17 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    172,
+    182
+   ]
+  },
+  {
+   "index": 22,
+   "stage": "endpoint Keccak",
+   "role": "round 16 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    183,
+    196
+   ]
+  },
+  {
+   "index": 23,
+   "stage": "endpoint Keccak",
+   "role": "round 16 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    197,
+    197
+   ]
+  },
+  {
+   "index": 24,
+   "stage": "endpoint Keccak",
+   "role": "round 16 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    198,
+    208
+   ]
+  },
+  {
+   "index": 25,
+   "stage": "endpoint Keccak",
+   "role": "round 15 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    209,
+    222
+   ]
+  },
+  {
+   "index": 26,
+   "stage": "endpoint Keccak",
+   "role": "round 15 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    223,
+    223
+   ]
+  },
+  {
+   "index": 27,
+   "stage": "endpoint Keccak",
+   "role": "round 15 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    224,
+    234
+   ]
+  },
+  {
+   "index": 28,
+   "stage": "endpoint Keccak",
+   "role": "round 14 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    235,
+    248
+   ]
+  },
+  {
+   "index": 29,
+   "stage": "endpoint Keccak",
+   "role": "round 14 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    249,
+    249
+   ]
+  },
+  {
+   "index": 30,
+   "stage": "endpoint Keccak",
+   "role": "round 14 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    250,
+    260
+   ]
+  },
+  {
+   "index": 31,
+   "stage": "endpoint Keccak",
+   "role": "round 13 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    261,
+    274
+   ]
+  },
+  {
+   "index": 32,
+   "stage": "endpoint Keccak",
+   "role": "round 13 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    275,
+    275
+   ]
+  },
+  {
+   "index": 33,
+   "stage": "endpoint Keccak",
+   "role": "round 13 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    276,
+    286
+   ]
+  },
+  {
+   "index": 34,
+   "stage": "endpoint Keccak",
+   "role": "round 12 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    287,
+    300
+   ]
+  },
+  {
+   "index": 35,
+   "stage": "endpoint Keccak",
+   "role": "round 12 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    301,
+    301
+   ]
+  },
+  {
+   "index": 36,
+   "stage": "endpoint Keccak",
+   "role": "round 12 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    302,
+    312
+   ]
+  },
+  {
+   "index": 37,
+   "stage": "endpoint Keccak",
+   "role": "round 11 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    313,
+    326
+   ]
+  },
+  {
+   "index": 38,
+   "stage": "endpoint Keccak",
+   "role": "round 11 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    327,
+    327
+   ]
+  },
+  {
+   "index": 39,
+   "stage": "endpoint Keccak",
+   "role": "round 11 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    328,
+    338
+   ]
+  },
+  {
+   "index": 40,
+   "stage": "endpoint Keccak",
+   "role": "round 10 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    339,
+    352
+   ]
+  },
+  {
+   "index": 41,
+   "stage": "endpoint Keccak",
+   "role": "round 10 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    353,
+    353
+   ]
+  },
+  {
+   "index": 42,
+   "stage": "endpoint Keccak",
+   "role": "round 10 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    354,
+    364
+   ]
+  },
+  {
+   "index": 43,
+   "stage": "endpoint Keccak",
+   "role": "round 9 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    365,
+    378
+   ]
+  },
+  {
+   "index": 44,
+   "stage": "endpoint Keccak",
+   "role": "round 9 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    379,
+    379
+   ]
+  },
+  {
+   "index": 45,
+   "stage": "endpoint Keccak",
+   "role": "round 9 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    380,
+    390
+   ]
+  },
+  {
+   "index": 46,
+   "stage": "endpoint Keccak",
+   "role": "round 8 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    391,
+    404
+   ]
+  },
+  {
+   "index": 47,
+   "stage": "endpoint Keccak",
+   "role": "round 8 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    405,
+    405
+   ]
+  },
+  {
+   "index": 48,
+   "stage": "endpoint Keccak",
+   "role": "round 8 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    406,
+    416
+   ]
+  },
+  {
+   "index": 49,
+   "stage": "endpoint Keccak",
+   "role": "round 7 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    417,
+    430
+   ]
+  },
+  {
+   "index": 50,
+   "stage": "endpoint Keccak",
+   "role": "round 7 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    431,
+    431
+   ]
+  },
+  {
+   "index": 51,
+   "stage": "endpoint Keccak",
+   "role": "round 7 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    432,
+    442
+   ]
+  },
+  {
+   "index": 52,
+   "stage": "endpoint Keccak",
+   "role": "round 6 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    443,
+    456
+   ]
+  },
+  {
+   "index": 53,
+   "stage": "endpoint Keccak",
+   "role": "round 6 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    457,
+    457
+   ]
+  },
+  {
+   "index": 54,
+   "stage": "endpoint Keccak",
+   "role": "round 6 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    458,
+    468
+   ]
+  },
+  {
+   "index": 55,
+   "stage": "endpoint Keccak",
+   "role": "round 5 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    469,
+    482
+   ]
+  },
+  {
+   "index": 56,
+   "stage": "endpoint Keccak",
+   "role": "round 5 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    483,
+    483
+   ]
+  },
+  {
+   "index": 57,
+   "stage": "endpoint Keccak",
+   "role": "round 5 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    484,
+    494
+   ]
+  },
+  {
+   "index": 58,
+   "stage": "endpoint Keccak",
+   "role": "round 4 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    495,
+    508
+   ]
+  },
+  {
+   "index": 59,
+   "stage": "endpoint Keccak",
+   "role": "round 4 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    509,
+    509
+   ]
+  },
+  {
+   "index": 60,
+   "stage": "endpoint Keccak",
+   "role": "round 4 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    510,
+    520
+   ]
+  },
+  {
+   "index": 61,
+   "stage": "endpoint Keccak",
+   "role": "round 3 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    521,
+    534
+   ]
+  },
+  {
+   "index": 62,
+   "stage": "endpoint Keccak",
+   "role": "round 3 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    535,
+    535
+   ]
+  },
+  {
+   "index": 63,
+   "stage": "endpoint Keccak",
+   "role": "round 3 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    536,
+    546
+   ]
+  },
+  {
+   "index": 64,
+   "stage": "endpoint Keccak",
+   "role": "round 2 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    547,
+    560
+   ]
+  },
+  {
+   "index": 65,
+   "stage": "endpoint Keccak",
+   "role": "round 2 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    561,
+    561
+   ]
+  },
+  {
+   "index": 66,
+   "stage": "endpoint Keccak",
+   "role": "round 2 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    562,
+    572
+   ]
+  },
+  {
+   "index": 67,
+   "stage": "endpoint Keccak",
+   "role": "round 1 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    573,
+    586
+   ]
+  },
+  {
+   "index": 68,
+   "stage": "endpoint Keccak",
+   "role": "round 1 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    587,
+    587
+   ]
+  },
+  {
+   "index": 69,
+   "stage": "endpoint Keccak",
+   "role": "round 1 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    588,
+    598
+   ]
+  },
+  {
+   "index": 70,
+   "stage": "endpoint Keccak",
+   "role": "round 0 chi",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 14,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 4,
+   "runs": [
+    599,
+    612
+   ]
+  },
+  {
+   "index": 71,
+   "stage": "endpoint Keccak",
+   "role": "round 0 batch",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    613,
+    613
+   ]
+  },
+  {
+   "index": 72,
+   "stage": "endpoint Keccak",
+   "role": "round 0 wiring",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 11,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    614,
+    624
+   ]
+  },
+  {
+   "index": 73,
+   "stage": "endpoint Keccak",
+   "role": "padding",
+   "field": "K",
+   "kind": "site",
+   "elements": 12,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 33,
+   "grind_bits": 6,
+   "fresh": true,
+   "message_words": 1,
+   "runs": [
+    625,
+    625
+   ]
+  },
+  {
+   "index": 74,
+   "stage": "endpoint Keccak",
+   "role": "digest",
+   "field": "K",
+   "kind": "site",
+   "elements": 4,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 0,
+   "grind_bits": 0,
+   "fresh": false,
+   "message_words": 0,
+   "runs": [
+    625,
+    625
+   ]
+  }
+ ],
+ "shake": [
+  {
+   "index": 0,
+   "stage": "input Shout",
+   "role": "word",
+   "field": "K",
+   "kind": "site",
+   "elements": 6,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 7,
+   "grind_bits": 5,
+   "fresh": true,
+   "message_words": 0,
+   "runs": [
+    0,
+    0
+   ]
+  },
+  {
+   "index": 1,
+   "stage": "input Shout",
+   "role": "SHAKE suffix",
+   "field": "K",
+   "kind": "site",
+   "elements": 5,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 5,
+   "grind_bits": 0,
+   "fresh": false,
+   "message_words": 0,
+   "runs": [
+    0,
+    0
+   ]
+  },
+  {
+   "index": 2,
+   "stage": "input Shout",
+   "role": "cycle",
+   "field": "K",
+   "kind": "site",
+   "elements": 17,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 17,
+   "grind_bits": 0,
+   "fresh": false,
+   "message_words": 0,
+   "runs": [
+    0,
+    0
+   ]
+  },
+  {
+   "index": 3,
+   "stage": "input Shout",
+   "role": "gated difference",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 17,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    1,
+    17
+   ]
+  },
+  {
+   "index": 4,
+   "stage": "input Shout",
+   "role": "address histogram",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 8,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 5,
+   "runs": [
+    18,
+    25
+   ]
+  },
+  {
+   "index": 5,
+   "stage": "input Shout",
+   "role": "input address 0 gamma",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 1,
+   "grind_bits": 0,
+   "fresh": true,
+   "message_words": 6,
+   "runs": [
+    26,
+    26
+   ]
+  },
+  {
+   "index": 6,
+   "stage": "input Shout",
+   "role": "input address 0 product",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 17,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    27,
+    43
+   ]
+  },
+  {
+   "index": 7,
+   "stage": "input Shout",
+   "role": "input address 0 sigma",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 1,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    44,
+    44
+   ]
+  },
+  {
+   "index": 8,
+   "stage": "input Shout",
+   "role": "input address 1 gamma",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 1,
+   "grind_bits": 0,
+   "fresh": false,
+   "message_words": 0,
+   "runs": [
+    44,
+    44
+   ]
+  },
+  {
+   "index": 9,
+   "stage": "input Shout",
+   "role": "input address 1 product",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 18,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    45,
+    62
+   ]
+  },
+  {
+   "index": 10,
+   "stage": "input Shout",
+   "role": "input address 1 sigma",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 1,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    63,
+    63
+   ]
+  },
+  {
+   "index": 11,
+   "stage": "input Shout",
+   "role": "input address 2 gamma",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 1,
+   "grind_bits": 0,
+   "fresh": false,
+   "message_words": 0,
+   "runs": [
+    63,
+    63
+   ]
+  },
+  {
+   "index": 12,
+   "stage": "input Shout",
+   "role": "input address 2 product",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 19,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    64,
+    82
+   ]
+  },
+  {
+   "index": 13,
+   "stage": "input Shout",
+   "role": "input address 2 sigma",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 1,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    83,
+    83
+   ]
+  },
+  {
+   "index": 14,
+   "stage": "input Shout",
+   "role": "ROM tags",
+   "field": "K",
+   "kind": "site",
+   "elements": 6,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 1,
+   "grind_bits": 0,
+   "fresh": true,
+   "message_words": 8,
+   "runs": [
+    84,
+    84
+   ]
+  },
+  {
+   "index": 15,
+   "stage": "input Shout",
+   "role": "ROM Shout",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 25,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    85,
+    109
+   ]
+  },
+  {
+   "index": 16,
+   "stage": "input Shout",
+   "role": "fetch 0 gamma",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 1,
+   "grind_bits": 0,
+   "fresh": true,
+   "message_words": 1,
+   "runs": [
+    110,
+    110
+   ]
+  },
+  {
+   "index": 17,
+   "stage": "input Shout",
+   "role": "fetch 0 product",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 17,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    111,
+    127
+   ]
+  },
+  {
+   "index": 18,
+   "stage": "input Shout",
+   "role": "fetch 0 sigma",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 1,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    128,
+    128
+   ]
+  },
+  {
+   "index": 19,
+   "stage": "input Shout",
+   "role": "fetch 1 gamma",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 1,
+   "grind_bits": 0,
+   "fresh": false,
+   "message_words": 0,
+   "runs": [
+    128,
+    128
+   ]
+  },
+  {
+   "index": 20,
+   "stage": "input Shout",
+   "role": "fetch 1 product",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 18,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    129,
+    146
+   ]
+  },
+  {
+   "index": 21,
+   "stage": "input Shout",
+   "role": "fetch 1 sigma",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 1,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    147,
+    147
+   ]
+  },
+  {
+   "index": 22,
+   "stage": "input Shout",
+   "role": "fetch 2 gamma",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 1,
+   "grind_bits": 0,
+   "fresh": false,
+   "message_words": 0,
+   "runs": [
+    147,
+    147
+   ]
+  },
+  {
+   "index": 23,
+   "stage": "input Shout",
+   "role": "fetch 2 product",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 19,
+   "degree": 3,
+   "loss": 3,
+   "grind_bits": 2,
+   "fresh": true,
+   "message_words": 3,
+   "runs": [
+    148,
+    166
+   ]
+  },
+  {
+   "index": 24,
+   "stage": "input Shout",
+   "role": "fetch 2 sigma",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 1,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    167,
+    167
+   ]
+  },
+  {
+   "index": 25,
+   "stage": "input Shout",
+   "role": "register merge",
+   "field": "K",
+   "kind": "site",
+   "elements": 7,
+   "multiplicity": 1,
+   "degree": null,
+   "loss": 1,
+   "grind_bits": 0,
+   "fresh": true,
+   "message_words": 8,
+   "runs": [
+    168,
+    168
+   ]
+  },
+  {
+   "index": 26,
+   "stage": "input Shout",
+   "role": "register Mosaic",
+   "field": "K",
+   "kind": "site",
+   "elements": 1,
+   "multiplicity": 25,
+   "degree": 2,
+   "loss": 2,
+   "grind_bits": 1,
+   "fresh": true,
+   "message_words": 2,
+   "runs": [
+    169,
+    193
+   ]
+  }
  ]
 }
