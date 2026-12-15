@@ -52,7 +52,9 @@ MAGNETAR_TIMING=1 MAGNETAR_PCS=whir crates/magnetar/target/build-fast/module_ben
 
 ## Run the CI comparison
 
-Build the same driver against both revisions. The comparison checks the outputs, trace shape, selected backend and proof determinism for each revision.
+Build the same driver against both revisions, including its shared [memory measurement helper](../../../crates/magnetar/tools/bench_rss.rs). The comparison checks the outputs, trace shape, selected backend and proof determinism for each revision.
+
+On Linux the comparison sets `MAGNETAR_BENCH_RSS=1` to record peak resident memory separately for proving and verification. The driver resets the process high-water mark before each call. Before verification it releases the prover key and witness, clears the table pool and asks glibc to return unused memory. The verifier peak includes the proof, public inputs and any memory the process retains. End-to-end timing excludes measurement and cleanup. The PR report compares medians in MiB. Raw samples use bytes.
 
 ```sh
 python3 tools/ci/trace_benchmark.py --base "$BASE_SHA" --head "$HEAD_SHA" \

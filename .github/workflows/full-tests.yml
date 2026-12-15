@@ -175,10 +175,11 @@ jobs:
           echo "$REVISION" > "$out/revision"
           # When the driver changes, compile it once against the exact target
           # sources too. Never compare a new workload with an older driver's default.
-          if [[ -n "$TARGET" ]] && ! git diff --quiet "$TARGET" "$REVISION" -- src/bin/module_bench.rs; then
+          driver=(src/bin/module_bench.rs tools/bench_rss.rs)
+          if [[ -n "$TARGET" ]] && ! git diff --quiet "$TARGET" "$REVISION" -- "${driver[@]}"; then
             git worktree add --detach "$RUNNER_TEMP/module-base" "$TARGET"
             root="$RUNNER_TEMP/module-base/crates/magnetar"
-            cp src/bin/module_bench.rs "$root/src/bin/module_bench.rs"
+            cp --parents "${driver[@]}" "$root/"
             export CARGO_TARGET_DIR="$PWD/target"
             (cd "$root" && cargo build --locked --profile build-fast --bin module_bench)
             cp "$CARGO_TARGET_DIR/build-fast/module_bench" "$out/base-module_bench"
