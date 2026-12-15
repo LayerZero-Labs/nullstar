@@ -9,6 +9,10 @@ The workloads have separate inputs, outputs and performance targets.
 
 ## ML-DSA aggregation
 
+The [fresh-key study](mldsa-fresh-keys.md) measures a single 1,280-signature proof,
+compares two smaller proofs of the same records and budgets the work for a 10× increase.
+It includes a [comparison with other provers and license record](mldsa-related-work.md).
+
 I built [PR 93's driver](https://github.com/LayerZero-Labs/nullstar/blob/651c818c8019d8aba70a0374dcfc6bff3fafdec0/crates/magnetar/src/bin/module_bench.rs)
 against the same prover. The first pass used 16 Rayon workers, eight lane workers and
 `MAGNETAR_TIMING=1`. Each ML-DSA row is one verified proof. The
