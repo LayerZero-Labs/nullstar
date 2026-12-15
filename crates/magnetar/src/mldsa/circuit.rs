@@ -2,8 +2,8 @@
 //! The F2 lane's circuit and its witness (specs/nullstar/mldsa.md V3, V4.1): every obligation of one call that the
 //! prime lane does not prove, as uniform GF(2) rows over the call's 2^21 bits ([`super::f2`]).
 //!
-//! **One code path.** [`build`] and [`call_bits`] run the same `define`: in circuit mode it records rows, in witness
-//! mode it evaluates them on the call's bits and sets every fresh bit. Allocation is identical in both modes, so the
+//! [`build`] and [`call_bits`] share `define`. Circuit mode records rows. The prover records the assignments
+//! once, then executes them on each call's bits. Tests can also interpret them directly with tweaks. Thus the
 //! layout ([`CircuitLayout`]) agrees by construction. Almost every F2 bit is a deterministic function of the statement
 //! and the prime words (Keccak slot states, comparator chains, counters, the compaction networks, the swap states, the
 //! hint scatter); the only free witness is UseHint's (w1′, a, b), which the rows pin down uniquely.
@@ -53,6 +53,9 @@ use super::params::*;
 use super::prime::{self, Grp};
 use super::reference::Trace;
 use std::ops::Range;
+
+#[path = "circuit/replay.rs"]
+mod replay;
 
 /// Bits of a Keccak state.
 const STATE_BITS: usize = 1600;
@@ -179,19 +182,12 @@ pub fn build() -> (Circuit, CircuitLayout) {
 /// the honest F2 witness. `out` is the claimed verdict written into the statement (the rows hold iff it is
 /// `trace.out`). Panics if the Keccak inputs disagree with the trace's recorded permutations.
 pub fn call_bits(pk: &[u8; PK_BYTES], mu: &[u8; 64], sig: &[u8; SIG_BYTES], trace: &Trace, prime_words: &prime::Words, out: bool) -> Vec<u64> {
-    gen(pk, mu, sig, Some(trace), prime_words, out, &Tweak::default()).0
+    let mut w = initial_bits(pk, mu, sig, Some(trace), prime_words, out);
+    replay::generate(&mut w, trace);
+    w
 }
 
-/// [`call_bits`] with a tweak, also returning the layout.
-pub(crate) fn gen(
-    pk: &[u8; PK_BYTES],
-    mu: &[u8; 64],
-    sig: &[u8; SIG_BYTES],
-    trace: Option<&Trace>,
-    words: &prime::Words,
-    out: bool,
-    tweak: &Tweak,
-) -> (Vec<u64>, CircuitLayout) {
+fn initial_bits(pk: &[u8; PK_BYTES], mu: &[u8; 64], sig: &[u8; SIG_BYTES], trace: Option<&Trace>, words: &prime::Words, out: bool) -> Vec<u64> {
     let mut w = vec![0u64; (1 << CALL_LOG) / 64];
     let pb = words.bits(&prime::Layout::new());
     w[PRIME_BASE / 64..PRIME_BASE / 64 + pb.len()].copy_from_slice(&pb);
@@ -208,6 +204,21 @@ pub(crate) fn gen(
             f2::set(&mut w, STMT_BASE + 8 * i + j, (byte >> j) & 1 == 1);
         }
     }
+    w
+}
+
+#[cfg(test)]
+/// [`call_bits`] with a tweak, also returning the layout.
+pub(crate) fn gen(
+    pk: &[u8; PK_BYTES],
+    mu: &[u8; 64],
+    sig: &[u8; SIG_BYTES],
+    trace: Option<&Trace>,
+    words: &prime::Words,
+    out: bool,
+    tweak: &Tweak,
+) -> (Vec<u64>, CircuitLayout) {
+    let w = initial_bits(pk, mu, sig, trace, words, out);
     let mut cx = Cx::new(Some(w), tweak);
     define(&mut cx);
     if let Some(t) = trace {
@@ -261,6 +272,7 @@ struct Item {
 
 struct Cx<'t> {
     b: Builder,
+    plan: Option<replay::Plan>,
     w: Option<Vec<u64>>,
     nrows: usize,
     tweak: &'t Tweak,
@@ -271,7 +283,7 @@ struct Cx<'t> {
 
 impl<'t> Cx<'t> {
     fn new(w: Option<Vec<u64>>, tweak: &'t Tweak) -> Self {
-        Cx { b: Builder::new(), w, nrows: 0, tweak, lay: CircuitLayout::default(), perm_inputs: Vec::new(), plo: prime::Layout::new() }
+        Cx { b: Builder::new(), plan: None, w, nrows: 0, tweak, lay: CircuitLayout::default(), perm_inputs: Vec::new(), plo: prime::Layout::new() }
     }
 
     fn finish(&mut self) -> CircuitLayout {
@@ -285,19 +297,22 @@ impl<'t> Cx<'t> {
         lay
     }
 
-    fn val(&self, l: &Lin) -> bool {
-        l.eval(self.w.as_ref().expect("witness mode"))
-    }
-
-    fn set(&mut self, z: usize, v: bool) {
-        if let Some(w) = self.w.as_mut() {
+    fn gate(&mut self, z: usize, x: &Lin, y: &Lin, add: &Lin) {
+        if let Some(p) = &mut self.plan {
+            p.gate(z, x, y, add);
+        } else if let Some(w) = &mut self.w {
+            let v = (x.eval(w) & y.eval(w)) ^ add.eval(w);
             f2::set(w, z, v);
         }
     }
 
+    fn assign(&mut self, z: usize, l: &Lin) {
+        self.gate(z, l, &Lin::one(), &Lin::zero());
+    }
+
     fn row(&mut self, a: Lin, b: Lin, c: Lin) {
         self.nrows += 1;
-        if self.w.is_none() {
+        if self.w.is_none() && self.plan.is_none() {
             self.b.row(a, b, c);
         }
     }
@@ -321,10 +336,7 @@ impl<'t> Cx<'t> {
             return if y.one { x.clone() } else { Lin::zero() };
         }
         let z = self.b.alloc(1);
-        if self.w.is_some() {
-            let v = self.val(x) & self.val(y);
-            self.set(z, v);
-        }
+        self.gate(z, x, y, &Lin::zero());
         self.row(x.clone(), y.clone(), bit(z));
         bit(z)
     }
@@ -336,10 +348,7 @@ impl<'t> Cx<'t> {
             return l;
         }
         let z = self.b.alloc(1);
-        if self.w.is_some() {
-            let v = self.val(&l);
-            self.set(z, v);
-        }
+        self.assign(z, &l);
         self.eq(bit(z), &l);
         bit(z)
     }
@@ -347,10 +356,10 @@ impl<'t> Cx<'t> {
     /// A flag: always a fresh committed bit equal to `l` (forcible in witness mode by the tweak).
     fn flag(&mut self, f: Flag, l: Lin) -> Lin {
         let z = self.b.alloc(1);
-        if self.w.is_some() {
-            let forced = self.tweak.force.iter().find(|(g, _)| *g == f).map(|&(_, v)| v);
-            let v = forced.unwrap_or_else(|| self.val(&l));
-            self.set(z, v);
+        if let Some(&(_, v)) = self.tweak.force.iter().find(|(g, _)| *g == f) {
+            self.assign(z, &cst(v));
+        } else {
+            self.assign(z, &l);
         }
         self.eq(bit(z), &l);
         self.lay.flags.push((f, z));
@@ -379,10 +388,7 @@ impl<'t> Cx<'t> {
             Some(t) => t,
             None => {
                 let z = self.b.alloc(1);
-                if self.w.is_some() {
-                    let v = self.val(stay) ^ (self.val(sel) & self.val(&d));
-                    self.set(z, v);
-                }
+                self.gate(z, sel, &d, stay);
                 bit(z)
             }
         };
@@ -518,10 +524,6 @@ impl<'t> Cx<'t> {
         (0..prime::Layout::width(g)).map(|f| bit(b + f)).collect()
     }
 
-    fn val_word(&self, x: &[Lin]) -> u64 {
-        x.iter().enumerate().fold(0, |acc, (f, l)| acc | (self.val(l) as u64) << f)
-    }
-
     fn section<R>(&mut self, name: &'static str, f: impl FnOnce(&mut Self) -> R) -> R {
         let s = self.nrows;
         let r = f(self);
@@ -542,7 +544,9 @@ impl<'t> Cx<'t> {
         assert!(k < 1 << PERMS_LOG, "more permutations than GKR slots");
         let (ib, ob) = (KECCAK_IN_BASE + (k << STATE_LOG), KECCAK_OUT_BASE + (k << STATE_LOG));
         let r0 = self.nrows;
-        if let Some(w) = self.w.as_mut() {
+        if let Some(p) = &mut self.plan {
+            p.perm(k, input);
+        } else if let Some(w) = self.w.as_mut() {
             let mut st = [0u64; 25];
             for (i, l) in input.iter().enumerate() {
                 if l.eval(w) {
@@ -688,17 +692,11 @@ impl<'t> Cx<'t> {
     fn mul_into(&mut self, x: &Lin, y: &Lin, target: usize) {
         if x.bits.is_empty() || y.bits.is_empty() {
             let v = if x.bits.is_empty() { if x.one { y.clone() } else { Lin::zero() } } else if y.one { x.clone() } else { Lin::zero() };
-            if self.w.is_some() {
-                let b = self.val(&v);
-                self.set(target, b);
-            }
+            self.assign(target, &v);
             self.eq(bit(target), &v);
             return;
         }
-        if self.w.is_some() {
-            let b = self.val(x) & self.val(y);
-            self.set(target, b);
-        }
+        self.gate(target, x, y, &Lin::zero());
         self.row(x.clone(), y.clone(), bit(target));
     }
 
@@ -712,10 +710,7 @@ impl<'t> Cx<'t> {
             let s = match targets {
                 Some(t) if k < 8 => {
                     let tb = t[k];
-                    if self.w.is_some() {
-                        let v = self.val(&sum);
-                        self.set(tb, v);
-                    }
+                    self.assign(tb, &sum);
                     self.eq(bit(tb), &sum);
                     bit(tb)
                 }
@@ -930,18 +925,11 @@ impl<'t> Cx<'t> {
             let hp = self.mul(hx, &pos);
             let hn = norm(hx.clone().xor(&hp));
             let base = self.b.alloc(W1_BITS + 2);
-            if self.w.is_some() {
-                let cand = self.val_word(&u) as i64 + self.val(&hp) as i64 - self.val(&hn) as i64;
-                let honest = (cand.rem_euclid(W1_MOD as i64) as u32, cand >= W1_MOD as i64, cand < 0);
-                let (w1, a, b) = match self.tweak.w1 {
-                    Some((tx, w1, a, b)) if tx == x => (w1, a, b),
-                    _ => honest,
-                };
-                for f in 0..W1_BITS {
-                    self.set(base + f, (w1 >> f) & 1 == 1);
-                }
-                self.set(base + W1_BITS, a);
-                self.set(base + W1_BITS + 1, b);
+            if let Some(p) = &mut self.plan {
+                p.hint(base, &u, &hp, &hn);
+            } else if let Some(w) = &mut self.w {
+                let forced = self.tweak.w1.filter(|&(tx, ..)| tx == x).map(|(_, v, a, b)| (v, a, b));
+                hint_bits(w, base, &u, &hp, &hn, forced);
             }
             let w1: Vec<Lin> = (0..W1_BITS).map(|f| bit(base + f)).collect();
             let l = self.lt_const(&w1, W1_MOD as u64);
@@ -998,6 +986,17 @@ impl<'t> Cx<'t> {
         let all = self.and_all(&same);
         self.flag(Flag::Msg, all)
     }
+}
+
+fn hint_bits(w: &mut [u64], base: usize, u: &[Lin], hp: &Lin, hn: &Lin, forced: Option<(u32, bool, bool)>) {
+    let value = u.iter().enumerate().fold(0i64, |acc, (f, l)| acc | (l.eval(w) as i64) << f);
+    let cand = value + hp.eval(w) as i64 - hn.eval(w) as i64;
+    let (w1, a, b) = forced.unwrap_or((cand.rem_euclid(W1_MOD as i64) as u32, cand >= W1_MOD as i64, cand < 0));
+    for f in 0..W1_BITS {
+        f2::set(w, base + f, (w1 >> f) & 1 == 1);
+    }
+    f2::set(w, base + W1_BITS, a);
+    f2::set(w, base + W1_BITS + 1, b);
 }
 
 fn define(cx: &mut Cx) {

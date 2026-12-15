@@ -2,6 +2,7 @@
 
 mod batch;
 mod dense;
+pub(crate) mod packed;
 mod passes;
 pub(crate) mod product;
 mod rows;

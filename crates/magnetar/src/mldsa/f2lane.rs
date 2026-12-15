@@ -260,7 +260,15 @@ pub(crate) fn zerocheck_bits<T: ProverTr + ?Sized>(tr: &mut T, tau: &[K], tables
     };
     let small = SMALL.min(l);
     let [ta, tb, tc] = &tables;
-    for j in 0..small {
+    // The first three rounds can reduce all the pairs in a word together.
+    // Amortize the per-round byte tables only over large inputs.
+    let packed = if l >= 17 { 3 } else { 0 };
+    for j in 0..packed {
+        let kernel = crate::subprotocols::sumcheck::packed::Quadratic::new(&r, &tau[j + 1..6]);
+        let q = SplitEq::new(&tau[6..]).sum(|i| Some(kernel.word(ta[i], tb[i], tc[i])));
+        round(tr, &mut r, q);
+    }
+    for j in packed..small {
         let t = subset_sums(&crate::field::eq::eq_table(&r));
         let (w, half) = (1usize << (j + 1), 1usize << j);
         let lo_mask = (1u64 << half) - 1;
@@ -560,7 +568,7 @@ mod tests {
     #[test]
     fn zerocheck_fast_matches_reference_on_random_tables() {
         let mut rng = TestRng(0x2c);
-        for l in [1usize, 3, 5, 6, 7, 9, 12] {
+        for l in [1usize, 3, 5, 6, 7, 9, 12, 16, 17, 18] {
             let words = (1usize << l).div_ceil(64);
             let mask = if l >= 6 { u64::MAX } else { (1u64 << (1 << l)) - 1 };
             let tabs: [Vec<u64>; 3] = std::array::from_fn(|_| (0..words).map(|_| rng.next_u64() & mask).collect());
