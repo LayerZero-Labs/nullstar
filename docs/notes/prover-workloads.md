@@ -5,7 +5,8 @@ Nullstar prover at [bb0be46c](https://github.com/LayerZero-Labs/nullstar/commit/
 on a 64 GiB Apple M4 Max, Rust 1.95, Cargo profile `build-fast`. All proofs use the research verifier.
 The workloads have separate inputs, outputs and performance targets.
 
-[Raw samples with phase times and proof digests](prover-workloads.csv)
+[Raw samples with phase times and proof digests](prover-workloads.csv) ·
+[Follow-up with shared prover changes and ordinary guest controls](prover-optimizations.md)
 
 ## ML-DSA aggregation
 

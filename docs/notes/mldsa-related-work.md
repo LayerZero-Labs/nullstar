@@ -23,11 +23,12 @@ takes 2.4–2.5 times native verification on that machine. This is evidence for 
 with fresh keys. It does **not** establish Nullstar latency, a small verifier over an opaque
 commitment, or the cost of carrying keys and messages.
 
-* **Change the public statement deliberately.** Publish the commitment hash c̃ per signature.
+* **A different public statement.** Consider exposing the commitment hash c̃ per signature.
   Given the ordered keys, formatted messages and c̃, the verifier can compute the matrix A,
   key hash tr, message representative μ and challenge c on every batch. The witness contains
   the response z and hint h. The SHAKE hash of μ and the reconstructed high bits still has to
   be proved. This leaves seven Keccak permutations for set 44 and nine for set 87.
+  The [current implementation](prover-optimizations.md) keeps all hashes inside the proof.
 * **Schedule around the shared bits.** The paper uses a prime-field polynomial IOP and Akita
   for lattice arithmetic, a binary Flock proof for hashing, and a sparse parity check between
   committed copies of the encoded high bits. Serializing the hash proof after the prime proof

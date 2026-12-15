@@ -7,16 +7,20 @@ sample](prover-workloads.md#ml-dsa-aggregation) took 2.50 s to prove on an M4 Ma
 target of 512 signatures/s. The corresponding set 87 reference is 5.89 s per 128. We have not
 reached either target.
 
-**Result** — One 1,280-signature set 44 proof verified in 44.65 ms after 31.92 s of
+**Follow-up** — With packed rounds and witness replay, [two paired runs](prover-optimizations.md)
+of 1,280 fresh signatures averaged 15.71 → 11.70 s to prove and 28.25 → 12.72 s end to
+end against the tiled prover. Compare within each experiment because host load varied.
+
+**Original tile experiment** — One 1,280-signature set 44 proof verified in 44.65 ms after 31.92 s of
 proving and 56.25 s end to end on the repeat run. Its baseline took 39.55 s to prove.
 The initial pair had much longer wall times and the opposite wall-time ordering.
 Proving used 18–20% fewer CPU-seconds across the two large pairs. Every before/after
 pair had the same proof digest.
 
-**Decision** — Keep the existing committed-record semantics as the default. Spend the next
-protocol experiment on packed Keccak and eliminating inactive calls. In parallel, evaluate a
-separately identified aggregate for consumers that already read every key and message. It can
-remove most SHAKE work from the proof, even with fresh keys. Its verifier does linear work.
+**Decision** — Preserve the committed-record statement. Prove every hash and keep the
+verifier input fixed. The [shared prover work](prover-optimizations.md) uses generic
+arithmetic kernels and replays data-independent assignments. Design B below remains a
+research comparison only. It would require extra public inputs and linear verifier work.
 
 [Measurements](mldsa-fresh-keys.csv) · [Run the benchmark](../../tools/fixture-guests/mldsa-linked/README.md) ·
 [Prior art and license record](mldsa-related-work.md) · [Current relation](../../specs/nullstar/mldsa.md)
@@ -209,7 +213,7 @@ tables only. Recompute all key-dependent work for every proof.
   for hashing and prime work only after both bind the same W and after measuring core and
   bandwidth contention. The current lane runs these stages in sequence.
 
-## Design B — verifier sees every public input
+## Design B — verifier sees every public input (excluded from this implementation)
 
 This optional aggregate follows the [public-input split in ePrint 2026/2936](mldsa-related-work.md#the-most-relevant-ml-dsa-result).
 It targets applications whose verifier already knows the keys and messages. It cannot
@@ -284,7 +288,7 @@ set 87 proof** was timed.
   separately. Report median, spread, end-to-end, CPU, peak memory, proof plus public bytes,
   and verification including public derivation. Claim 10× only for one verified 1,280 proof
   within the matched 128 latency, with the same statement and verification obligations.
-  Track the public-input variant separately. Keep the [SLH](slh-dsa-128s.md) and
+  Keep the [SLH](slh-dsa-128s.md) and
   [Reth](prover-workloads.md#ethereum-block-proving) regression runs independent.
 * **After merge.** The tile calculation changes prover implementation only. Follow
   [report maintenance](../report/MAINTAINING.md) in a subsequent documentation commit

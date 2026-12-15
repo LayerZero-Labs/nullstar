@@ -55,6 +55,8 @@ known inputs, the exact prefix count permits much larger batches.
 
 ## Measurements
 
+See the [shared prover follow-up](prover-optimizations.md) for paired runs on the same records.
+
 The prover is from [main at bb0be46c](https://github.com/LayerZero-Labs/nullstar/commit/bb0be46c6f84e775473678f3abe8e33fe9b084e9).
 The bench used the Cargo `build-fast` profile, Rust 1.95, OpenSSL 3.5.10, 16 Rayon threads and eight lane
 workers. It measured fresh processes with phase recording enabled. Prove time excludes assembly and key
