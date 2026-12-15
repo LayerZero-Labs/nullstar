@@ -175,3 +175,108 @@ pub(super) fn i_round_slots(tl: &TreeLayer, child_tabs: &[Vec<K>], r_pre: &[K], 
         (i / npre + side * ns, weight)
     })
 }
+
+/// (s0, s_inf) of an i round at one address: sum_rest L_{0,rest} R_{0,rest} and
+/// sum_rest (L_0 + L_1)(R_0 + R_1).
+#[cfg(all(test, not(zmm)))]
+fn i_round_value(bs: &ByteSlots, a: u32, nrest: usize) -> (K, K) {
+    let mut buf = [zero(); 32];
+    let v = &mut buf[..4 * nrest];
+    bs.add(a, v);
+    products(v, nrest)
+}
+
+#[cfg(not(zmm))]
+fn products(v: &[K], nrest: usize) -> (K, K) {
+    let (l, r) = v.split_at(2 * nrest);
+    let (mut s0, mut si) = (zero(), zero());
+    for rest in 0..nrest {
+        s0 += l[2 * rest] * r[2 * rest];
+        si += (l[2 * rest] + l[2 * rest + 1]) * (r[2 * rest] + r[2 * rest + 1]);
+    }
+    (s0, si)
+}
+
+#[cfg(not(zmm))]
+impl AddrHist {
+    /// A rest index spans 4·2^j consecutive children, a power of two. The
+    /// corresponding address bits either fit in a byte or span whole bytes.
+    /// Precompute the products only in the former case. In the latter case
+    /// sum the four factors first, retaining every cross-byte term.
+    pub(super) fn isum(&self, bs: &ByteSlots, nrest: usize) -> (K, K) {
+        let nb = bs.bytes.len();
+        if self.single.len() < 4096 {
+            return self.isum_direct(bs, nrest);
+        }
+        if nrest >= nb {
+            let mut tables = vec![[(zero(), zero()); 256]; nb];
+            for (b, tab) in tables.iter_mut().enumerate() {
+                for (m, entry) in tab.iter_mut().enumerate() {
+                    let mut v = [zero(); 32];
+                    bs.add_byte(b, m, &mut v);
+                    *entry = products(&v[..4 * nrest], nrest);
+                }
+            }
+            return self.sum2(|a| {
+                tables.iter().enumerate().fold((zero(), zero()), |(x, y), (b, t)| {
+                    let (u, v) = t[((a >> (8 * b)) & 255) as usize];
+                    (x + u, y + v)
+                })
+            });
+        }
+        let bytes_per_rest = nb / nrest;
+        let mut tables = vec![[[zero(); 4]; 256]; nb];
+        for (b, tab) in tables.iter_mut().enumerate() {
+            let l = 2 * (b / bytes_per_rest);
+            let r = 2 * nrest + l;
+            for (m, entry) in tab.iter_mut().enumerate() {
+                let mut v = [zero(); 32];
+                bs.add_byte(b, m, &mut v);
+                *entry = [v[l], v[r], v[l] + v[l + 1], v[r] + v[r + 1]];
+            }
+        }
+        self.sum2(|a| {
+            let mut q = (zero(), zero());
+            for (i, group) in tables.chunks_exact(bytes_per_rest).enumerate() {
+                let mut v = [zero(); 4];
+                for (b, tab) in group.iter().enumerate() {
+                    let m = (a >> (8 * (i * bytes_per_rest + b))) & 255;
+                    let t = &tab[m as usize];
+                    for j in 0..4 {
+                        v[j] += t[j];
+                    }
+                }
+                q.0 += v[0] * v[1];
+                q.1 += v[2] * v[3];
+            }
+            q
+        })
+    }
+}
+
+#[cfg(all(test, not(zmm)))]
+#[test]
+fn byte_products_match_direct_sum() {
+    let mut rng = TestRng(0x74b);
+    for d in [3, 4, 7, 8, 12, 16, 17, 25, 32] {
+        let bits = log_d(d);
+        let tl = TreeLayer { addr: vec![], pairs: None, rho: rng.ks(d), d, point: rng.ks(bits), claim: zero() };
+        let addrs: Vec<_> = (0..4099).map(|_| (rng.next_u64() >> (64 - d)) as u32).collect();
+        let h = AddrHist { single: rng.ks(addrs.len()), pair: None, addrs: Some(std::sync::Arc::new(addrs)) };
+        for layer in 0..bits - 1 {
+            let tabs = gate_tables(&tl.rho, d, layer);
+            let ivars = bits - 1 - layer;
+            for j in 0..ivars {
+                let bs = i_round_slots(&tl, &tabs, &rng.ks(j), j, ivars, 1 << layer);
+                let nrest = 1 << (ivars - 1 - j);
+                let mut direct = (zero(), zero());
+                for (&a, &weight) in h.addrs.as_ref().unwrap().iter().zip(&h.single) {
+                    let (x, y) = i_round_value(&bs, a, nrest);
+                    direct.0 += weight * x;
+                    direct.1 += weight * y;
+                }
+                assert_eq!(h.isum(&bs, nrest), direct, "d={d}, layer={layer}, round={j}");
+            }
+        }
+    }
+}
