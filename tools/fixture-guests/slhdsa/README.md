@@ -6,6 +6,33 @@ Each run proves one guest execution over distinct public keys, signatures and 51
 the [FIPS 205](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf) pure SHAKE variant with an empty
 context. SHA2-128s, prehashing and arbitrary message lengths are outside this benchmark.
 
+## Endpoint profiles
+
+The [endpoint specification](../../../specs/nullstar/jolt/keccak-endpoints.md)
+describes two independently selectable changes. Use `--gkr` on the original
+guest to replace the intermediate Keccak columns with input and output
+openings. Use `--shake-blocks` in the builder or sweep to enable the short
+SHAKE instructions as well. These instructions require the `--shake`
+profile on the benchmark binary. The verifier checks all hashes and
+suffixes. Public admission remains closed.
+
+After setting the variables in the quick check below, run
+
+```sh
+python3 "$tool/check.py" "$bin" "$out/small.bin" --shake-blocks
+python3 "$tool/sweep.py" "$bin" "$out/small.bin" --backend flock --gkr --counts 4
+python3 "$tool/sweep.py" "$bin" "$out/small.bin" --backend flock --shake-blocks --counts 4
+python3 "$tool/sweep.py" "$bin" "$out/small.bin" --backend flock --shake-blocks --worst-case --counts 4
+```
+
+Both endpoint modes use the full public reservation. By default the builder
+rounds the corpus permutation count up to a power of two. `--worst-case`
+uses the record count times 3,858 before rounding. This fixes the capacity
+across keys at that batch size. With the default million-entry layout,
+271 records fit for any chain lengths. An ordered corpus prefix may fit
+more when sized from actual calls. The CPU and RAM bounds still apply.
+The mixed guest reserves half the space for its ML-DSA verdict prefix.
+
 ## Quick check
 
 Run from the repository root with Python 3.10+, Rust and the RV64 target from `rust-toolchain.toml`, and

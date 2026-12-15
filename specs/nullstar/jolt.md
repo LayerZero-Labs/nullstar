@@ -448,6 +448,14 @@ commentary on that data and must agree with it; a disagreement is a spec defect 
 - the 27 inline templates by their digests (J11.2), the register-cell map (J3.1), `RAM_START` = 2^31 and the 128-byte
   canary, L in [17, 32], w_f in [8, 29] (J14.3).
 
+## Optional guest modules
+
+The [experimental Keccak profiles](jolt/keccak-endpoints.md) extend full-mode
+templates, the program and instance digests, the advice layout and the
+Fiat–Shamir schedule. Programs without a module keep the original transcript.
+The full-mode verifier also checks its aligned initial image, table identity
+and module list against the checked ELF retained at program construction.
+
 ## Section files
 
 | § | File | Part | Contents |

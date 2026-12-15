@@ -3,7 +3,7 @@
 \paragraph{Review draft.}
 This supplement covers the experimental branch at
 the 2026-12-15 revision\par
-\noindent\texttt{0d0017502c9bb43da02de86d7bc908f78687e51e}.\par
+\noindent\texttt{ccf70b8ff992bf4ccd3aac71d06bb3d003b8cd78}.\par
 The comparison starts at the version 0.10 implementation. The intervening changes
 include the linked ML-DSA proof, the guest and benchmark tools and the prover
 kernels described below. The Reth control uses the separate fixtures from pull
@@ -57,9 +57,52 @@ the message digest, address generation, FORS, WOTS+, XMSS and the root check
 in RV64 code. It uses Section~\ref{sec:keccak-guest}'s permutation relation.
 A program fixes the input binding and table location. The CPU authenticates
 the state at each call. The permutation argument checks even the padded
-entries. Two internal-state components and the input/output bank use the
-same $G$ commitment. This arrangement leaves the control flow and the
-variable number of chain steps in the guest.
+entries. The compact profile places two internal-state components and
+the input/output bank in $G$. The endpoint profiles below use only the
+two banks. In either case the guest retains the control flow and the
+variable number of chain steps.
+
+\subsection{One Keccak reduction with separate statement bindings}
+The data-parallel Keccak argument in \path{subprotocols/keccak_gkr.rs}
+reduces all 24 rounds to the input and output multilinear evaluations.
+The ML-DSA adapter still uses the same permutation slots, zero regions
+and coordinates in $W$. A second adapter uses a guest table in $U$.
+A profile byte, aligned offset and public exponent $h$ identify the
+$2^h$ entries. The program key binds the module descriptor and the
+expanded table digest. The statement digest binds the descriptor again.
+The full-mode verifier checks the program image, including aligned
+padding, against the immutable ELF-derived copy held with the table.
+Committed programs retain the existing program slot.
+
+For the guest adapter, coordinates run from six bit variables through
+five lane variables to a bank bit and $h$ entry variables. Insert the
+bank bit into each terminal point and append the table offset. Three
+more claims enforce zero lanes 25 through 31 on both sides. These five
+claims reach the ordinary trace Mosaic. Each endpoint profile uses a
+separate fork from the compact protocol. The verifier checks a fixed
+wiring polynomial for each round. It never reconstructs private chain
+lengths. The protected-store and ordinary Shout bindings use profile
+bytes 7 and 6 respectively.
+
+\paragraph{Short SHAKE256 inputs.}
+Profile 8 supports full permutations, 64-byte payloads, 80-byte payloads
+and a 64-byte payload split into 48 and 16 bytes at two ordinary guest
+addresses. The split form lets the next WOTS+ step consume an immutable
+output directly. A zero-step chain retains the signature element.
+The short instructions load eight or ten words and check the remaining
+state, including both padding constants, by a ROM-selected zero write
+and a projected lookup. They take 14 or 16 rows including the pointer
+checks and return. A raw Shout call takes 30. The same lookup argument
+covers arbitrary interleavings. Four additional openings authenticate
+its projected suffixes. The \path{specs/nullstar/jolt/keccak-endpoints.md}
+amendment specifies these checks.
+
+The table capacity can be held fixed across keys. For a WOTS+ checksum
+$c\in[0,480]$, the chain lengths sum to $c+45-s_{16}(c)$ where $s_{16}$
+sums the three hexadecimal digits. Its maximum is 510. Seven layers
+and the 288 fixed calls need at most 3,858 permutations. The reservation
+may therefore use a function of the batch count alone. Public CPU and
+RAM dimensions still apply. This does not hide the trace length.
 
 \subsection{An alternative trace layout}
 For the optional \texttt{shared-v1} profile the program key, parameter identity
@@ -130,6 +173,17 @@ proof hashes for 43 paired executions at the revisions named there. It is
 regression evidence for the sampled executions. It cannot establish underlying
 soundness or equivalence on all architectures.
 
+\paragraph{Shared arithmetic kernels.}
+To apply the transpose of the linear layer, combine the three cyclic
+neighbours before undoing the rotation and lane permutation. Compute
+the five column parities once and distribute their contributions to the
+original lanes. This is the same linear map as enumerating the eleven
+sources of every rotated bit three times. For the cyclic sumcheck the
+prover packs each tile of 64 copies forward as the 13 triples per copy
+shrink to seven, four and two. It reads the whole next row before storing
+its shorter form. The last fold restores logical copy order, including
+multiplicities. These choices leave all ML-DSA verifier messages intact.
+
 \paragraph{Working sets within a proof.}
 The cyclic quadratic prover stores each of the 25 lane words once.
 Byte lookups evaluate only the constant and quadratic coefficients needed
@@ -176,7 +230,7 @@ Each number is a single sample. See \path{docs/notes/shared-trace.csv}.
 
 \paragraph{Native CPU measurements.}
 The preceding shared measurements describe the earlier implementation
-and the Slim profile. The current prover on the same M4 Max, built for
+and the Slim profile. The predecessor at 0d001750 on the same M4 Max, built for
 the host with thin LTO and one code generation unit, used flock Fast.
 A sequence of three 8,192-record proofs over disjoint signing keys took
 22.456 seconds in the prover, 94.7 ms in verification and 24.508 seconds
@@ -203,6 +257,54 @@ release builds with only flock enabled on the candidate took 8.93 and
 15.35 seconds in total for these blocks and 2.11 seconds for 30 SLH
 signatures on Slim. Those four native controls including the small
 memory guest matched their development-build proof digests.
+
+\paragraph{Endpoint measurements.}
+Three native pairs on the M4 Max used the same inputs on both sides.
+For 32,768 sequential Keccak hashes on flock Fast, the mean time spent
+proving fell from 0.705 to 0.633 seconds and total time through verification
+from 0.855 to 0.761 seconds. For 30 SLH signatures on flock Slim the
+corresponding means fell from 1.649 to 0.960 seconds and from 1.994 to
+1.202 seconds. The two SLH guests executed the same 63,375 permutations.
+The trace fell from 512 to 128 MiB. The total proof grew from 570,607 to
+574,276 bytes. On the original guest, substituting just the endpoint
+reduction took 1.689 seconds in one additional run. Reserving the larger
+key-independent table on the new guest took 1.395 seconds on the same
+records.
+
+Three separate 8,192-record ML-DSA-44 proofs on flock Fast used
+disjoint keys. The candidate took 21.246 seconds proving, 23.186 seconds
+through verification and 23.504 seconds across processes, giving 1,060
+verified records per second or 1,046 including driver overhead. Its
+predecessor gave 1,049 and 1,036 respectively in these paired runs.
+Each proof hash matched. The small difference is within the variation
+seen in earlier trials. The SLH results are well below the ML-DSA
+throughput.
+
+At the largest measured SLH prefix of 486 records, both native flock
+Fast proofs covered 1,046,913 permutations. Proving fell from 21.979
+to 12.439 seconds and total time from 28.384 to 17.031 seconds, giving
+28.54 records per second through verification. Peak resident memory
+fell from 33.12 to 20.85 GiB. A $2^{20}$-entry table can reserve for
+any chain lengths at 271 records. One such proof used 582,783 actual
+calls and took 12.565 seconds in total. This timing describes the sample
+only.
+
+Across two build-fast pairs per configuration in opposite orders,
+SLH total time fell by 29.8\% on flock Slim and 33.1\% on WHIR for
+30 records, and 10.9\% on Akita for three. For ML-DSA total time
+fell by 2.4\% on flock Slim and 0.5\% on WHIR for 1,024 records.
+It rose by 0.5\% on Akita for 128 records. Both Reth blocks preserved
+their proof digests but took 0.8--1.9\% longer on average in build-fast.
+The small memory guest took 0.2--4.9\% longer across four pairs.
+Separate native flock Slim pairs for the same two blocks took 8.368
+and 14.073 seconds on the candidate. Both were 0.9\% slower than their
+respective native controls at the same worker counts. An interleaved
+comparison of six auxiliary workers on the candidate with eight on
+the predecessor gave a 1.2\% slowdown on the smaller block and a
+0.5\% improvement on the larger one. All used 16 main workers.
+A regression-free setting remains open.
+The inputs, phase boundaries and per-process data appear in
+\path{docs/notes/keccak-endpoints.md} and the accompanying CSV.
 
 A future design can batch common
 permutation work, reduce the amount of data committed per call and share

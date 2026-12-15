@@ -5,6 +5,12 @@ proves **many ML-DSA verifications at once** (FIPS 204). It works standalone as 
 linked mode (V12): the signatures sit in trusted advice and the guest reads each verdict from untrusted advice. V9's
 opcode route (`MLDSA_VERIFY`, J12.5 hooks H1–H6) is superseded by V12.
 
+The generic [Keccak endpoint argument](jolt/keccak-endpoints.md) shares
+the reduction in `subprotocols/keccak_gkr.rs` with this lane. The ML-DSA
+adapter in `mldsa/keccak_gkr.rs` keeps the V16 slot partition, zero
+openings, labels and coordinates in W. It does not invoke a guest Keccak
+module. The two adapters can coexist in one proof.
+
 The lane has three parts:
 - **One commitment** to one bit matrix W.
 - **Two uniform (SIMD) constraint systems** over the bits of W:

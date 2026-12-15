@@ -1,5 +1,8 @@
 # Native proving with fresh signing keys
 
+For the subsequent [Keccak endpoint measurements](keccak-endpoints.md),
+see the separate review of program binding and SHAKE input checks.
+
 The implementation under review is `0d0017502c9bb43da02de86d7bc908f78687e51e` (2026-12-15).
 The comparison starts at `add98062f171834765ed1afb1d9d05270a2cf468`.
 This is experimental full-program verification through `verify_unadmitted`.

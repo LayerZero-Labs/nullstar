@@ -1,5 +1,7 @@
 # Pre-merge review of optional circuits
 
+The [endpoint review](#keccak-endpoints-and-short-shake-blocks) targets
+`ccf70b8ff992bf4ccd3aac71d06bb3d003b8cd78` (2026-12-15).
 The native prover review targets `0d0017502c9bb43da02de86d7bc908f78687e51e` (2026-12-15).
 The reserved trace experiment targets add98062f171834765ed1afb1d9d05270a2cf468 (2026-12-15).
 The predecessor review below targets dfd06b92cdaff8675edb8d6c94ac5e08f44cf0d2 on the same date.
@@ -22,6 +24,85 @@ describes computation and statement boundaries. The
 [maintenance guide](../report/MAINTAINING.md#pre-merge-review-of-optional-circuits)
 reproduces the evidence and preview builds. The published pins stay on
 the merged implementation until the publication step.
+
+## Keccak endpoints and short SHAKE blocks
+
+The [amendment](../../specs/nullstar/jolt/keccak-endpoints.md) covers bytes
+6 through 8. Legacy bytes 4 and 5 stay available. All profiles still
+require a trusted program and a pinned commitment to the correct ordered
+records. No external hash check, prover-supplied wiring or signer-set cache
+enters the protocol. The verifier follows the public dimensions. CPU size,
+public outputs and the selected table geometry are visible. Use the
+worst-case reservation to make the table exponent independent of WOTS+
+digits. This alone gives no trace-length privacy.
+
+### Review findings
+
+* Previously the low-level full-mode verifier compared table headers
+  and the aligned image shape. Its documented caller contract required
+  the matching ROM and image. A caller assembling inconsistent public
+  inputs could violate this contract without an immediate error. The
+  checked ELF builder now retains the original digest, module selection,
+  configuration, text bounds and image words alongside its private ROM.
+  The prover and verifier check these before replay, including alignment
+  padding. Full-mode storage adds at most 8,192 words plus metadata.
+  Committed programs still authenticate their program slot. This change
+  guards the interface. It supplies no evidence of a forgery against a
+  verifier that already enforced the old caller contract.
+* The short instruction could lose the padding or capacity-word checks
+  if its template simply stopped after the payload. The chosen construction
+  binds the common pointer, exact payload addresses, SHAKE domain byte,
+  final rate bit and every required zero. Two virtual lookup cells depend
+  on the separate zero claims covering lanes 25 through 31. Dropping
+  those claims would invalidate the suffix argument. The final histogram
+  evaluation opens four subcubes and the raw bank with fresh Mosaic
+  coefficients. All three new opcodes are disjoint from the 27 templates
+  in the pinned Jolt inline catalog.
+* A repeated input can share deterministic round work only if all
+  1,600 bits agree. The terminal proof still refers to every logical row.
+  Tests compare the transposed linear layer with the literal eleven-source
+  expansion, the compressed sumcheck with dense bit tables and terminal
+  claims with direct multilinear evaluations at nonzero advice offsets.
+  Attacks include stale calls, changed payload and capacity bits with
+  recomputed valid permutations, altered profiles, section truncation,
+  trailing bytes, protected writes and changes to both banks' padding.
+* The verifier replays the Keccak and ML-DSA lanes separately. Both
+  sections must be consumed and their digests joined before the shared
+  Mosaic. Mixed tests cover fixed-message ML-DSA-44 and ML-DSA-87,
+  changed trusted records and false verdicts. The RV64 guest retains
+  FORS, address and checksum logic, chain iteration, authentication
+  paths and the comparison against the root. No recursion is used.
+
+### Accounting and scope
+
+The live small-case checks in `keccak_shout::census` use the separate
+[Keccak ledger](artifacts/ledger_keccak.py). The 486-record guest
+exports trace log 34 and trusted log 25 in bits. The endpoint child
+and lookup numerators are 2,923 and 1,045 respectively. Including both
+Flock Fast PCS roles the conditional single-copy interactive union
+sum has log base two −110.068747 before grinding. All seven existing
+workload entries and all seven backend profiles reproduced unchanged
+when the eighth layout was added. The comparison reuses the prior PCS
+exports and adds a fresh endpoint layout. No new lattice estimates or
+adaptive extraction theorem are implied.
+
+The build-fast library suite passed 534 tests with 33 ignored. The
+`fs_census_jolt` suite passed 45 with the ignored tests enabled.
+The library also compiled independently with each PCS. The SHAKE
+fixture checks covered a 13-record differential test, partial input,
+false verdicts, changed commitments and mixed proofs with each ML-DSA
+parameter set. The full-mode checks rejected a changed initial word,
+ELF digest or ROM digest even when the dimensions were unchanged.
+Both ML-DSA sets also passed fresh-key, padding and forged-verdict
+tests. The matched ML-DSA, memory and Reth pairs reproduced their
+proof digests, including both PR 93 blocks. The SLH guest and public
+profile changed. For SLH the equality checks compare the records
+and permutation counts, and each proof verifies against its own key.
+
+The low-level tests and this review do not replace independent review
+of the guest, module provider, commitment extraction or concurrent forks.
+Admission remains closed. See the [measurements](../notes/keccak-endpoints.md)
+for exact timing boundaries and proof identity comparisons.
 
 ## Native prover follow-up
 

@@ -105,7 +105,7 @@ bin="$report_build/build-fast"
 python3 docs/security/artifacts/ledger_keccak.py
 python3 docs/security/artifacts/ledger_workloads.py --sites-dir "$report_build"
 (cd crates/magnetar && cargo test --locked --profile build-fast --target-dir "$report_build" --lib -- \
-  live_compact_and_input_lookup_match_ledger fixed_equality_coordinates \
+  keccak_shout::census keccak_shout::endpoint transpose_matches_literal_wiring fixed_equality_coordinates \
   the_lane_transcript_is_the_ledgers_census the_linked_lane_changes_the_main_transcript_only_at_its_fork_and_join \
   shared_trace repeated_blocks_merge scaled_children_match_gate_products replayed_intervals_match_every_layer \
   cyclic_sumcheck_matches_literal_tables grouped_filter_matches_dense_transcript subset_folds_match_scalar_prime_sums \
@@ -178,6 +178,9 @@ path.write_text(json.dumps(program))
 PYTHON
 "$layout" ml "$ml_large" > "$report_build/ml44m-32768-shared.json"
 "$layout" slh "$slh" > "$report_build/slh-shake-128s-486.json"
+python3 tools/fixture-guests/slhdsa/build.py "$slh/trusted_advice.bin" \
+  "$report_build/slh-endpoint-guest" --count 486 --shake-blocks
+"$layout" shake "$report_build/slh-endpoint-guest" > "$report_build/slh-endpoint-486.json"
 python3 docs/security/artifacts/ledger_workloads.py --sites-dir "$report_build" --layout-dir "$report_build"
 ```
 

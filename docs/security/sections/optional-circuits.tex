@@ -3,7 +3,7 @@
 \paragraph{Pre-merge review.}
 This supplement describes the candidate checked at
 the 2026-12-15 revision\par
-\noindent\texttt{0d0017502c9bb43da02de86d7bc908f78687e51e}.\par
+\noindent\texttt{ccf70b8ff992bf4ccd3aac71d06bb3d003b8cd78}.\par
 The earlier sections retain their historical scopes. The candidate adds evidence to
 Section~\ref{sec:keccak-profile} and covers the linked ML-DSA code merged after the
 Keccak pin. The acceptance path used here is \texttt{verify\_unadmitted}. Public
@@ -247,6 +247,70 @@ For the measured SLH guest $(n,h,w)=(26,20,12)$ the two losses are
 273 and 1,075. The live test replays both stages on a smaller $(17,3,8)$ fixture and
 checks the messages, grinding and run boundaries. Other sizes use the formulas.
 
+\subsection{Endpoint Keccak and the SHAKE suffix}
+The public program and instance bind the module number, table offset
+and $h$. Full-mode construction retains the checked ELF image words,
+module list, original row digest and image identity alongside the
+private table rows. Before transcript replay, both sides compare these
+to the supplied key, descriptor and aligned image block, including all
+zero padding. This closes an earlier reliance on the low-level caller to
+supply matching public inputs of the same shape. The application still
+pins the expected program, templates and statement. A caller allowed to
+choose a different program has changed the assertion.
+
+For $s=11+h$, after commitment the output claim draws $s$ coordinates.
+A false output differs on a Boolean entry, so its discrepancy polynomial
+has degree at most $s$. At each layer the cubic sumcheck costs $3s$.
+After receiving the three values, folding with $(1,\alpha,\alpha^2)$
+costs two. The linear wiring reduction costs $2\cdot11$. Its final
+value becomes the previous layer's claim. The verifier checks both ends
+by openings on $U$. This enforces the full 24-round permutation subject
+to these reductions, the input binding and commitment extraction.
+Both banks must also vanish on lanes 25, 26--27 and 28--31.
+A shared point restricted to these subcubes costs at most the sum of
+their degrees, $(7+h)+(8+h)+(9+h)$. The child loss numerator is
+\[
+ s+24(3s+2+22)+24+3h.
+\]
+The first point and padding point use nonces sized for their respective
+losses, with two bits on cubic rounds and one on quadratic draws.
+No security argument relies on an honest prover comparing the outputs
+or merging identical inputs.
+
+\paragraph{Authenticating the short inputs.}
+In the SHAKE profile, provider rows bind the eight or ten payload words
+by the normal lookup. In the split form the second operand supplies
+the last two loads. ROM fixes a further zero result that uses the same
+held pointer. For payload length $m$ in words let
+\[
+ D_m(c)=\sum_{i=m}^{31}\mathrm{eq}(z,i)
+ \bigl(U_i(f,c)+\mathrm{pad}_{m,i}(f)\bigr),
+\]
+where $f$ folds six bit variables and $z$ folds five lane variables.
+The known suffix has word $31$ at $m$, word $2^{63}$ at 16 and zeros
+elsewhere. Add $D_8,D_{10}$ to input cells 25 and 26 respectively.
+The independent padding openings force both original cells to zero.
+The selected zero result therefore checks the appropriate discrepancy.
+A false suffix gives a nonzero polynomial by restriction to a differing
+bit and lane. Together with the cycle variables the test costs at most
+$n+11$. Charge $n+12$ to the common squeeze, five more than ordinary
+Shout, and size the grinding accordingly.
+
+At the histogram point the verifier receives four more values on input
+blocks 8--9, 10--11, 12--15 and 16--31. Each claim uses the low free
+variables of $z$ and the histogram's entry coordinates. The verifier
+weights the values by equality on the fixed high lane bits, adds the
+known padding contribution and removes the two virtual terms from the
+lookup evaluation. All four values and the resulting raw table value
+are opened against the same $U$. There is no division or challenge
+exception. The number of independent trace Mosaic coefficients changes
+while their joint loss remains one. The register merge is unchanged.
+
+At $(n,h,w)=(25,20,12)$ the endpoint and lookup numerators are 2,923
+and 1,045. A live small-case test checks the draw order, message widths,
+nonces and squeeze boundaries. The larger endpoint loss must be charged
+despite the smaller trace. The same fork and extraction hypotheses apply.
+
 \subsection{Numerical scope}
 The workload script starts with the guest ledger at the measured CPU, RAM,
 program and advice geometry, updates the number of trace Mosaic rounds, and
@@ -266,7 +330,8 @@ ML-DSA-44, 16,384 & 29, 23 & $-100.79$ & $-100.79$ & $-100.79$ & $-100.79$\\
 ML-DSA-44 shared 8k & 27, 22 & $-101.78$ & $-101.78$ & $-101.78$ & $-101.78$\\
 ML-DSA-44 shared 16k & 28, 23 & $-100.79$ & $-100.79$ & $-100.79$ & $-100.79$\\
 ML-DSA-44 shared 32k & 29, 24 & $-99.80$ & $-99.80$ & $-99.80$ & $-99.80$\\
-SLH, 486 & 29, 18 & $-116.15$ & $-114.29$ & $-110.85$ & $-110.34$\\
+SLH compact, 486 & 29, 18 & $-116.15$ & $-114.29$ & $-110.85$ & $-110.34$\\
+SLH endpoint, 486 & 27, 18 & $-115.39$ & $-114.14$ & $-110.83$ & $-110.32$\\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -277,7 +342,7 @@ For this lane the seed event is charged $\lceil 2^{128}\kappa_0\rceil =
 multiple lie below $2^{28}$. The per-query inequality therefore holds
 even though the single-copy term before grinding dominates the sum. The BitZ
 term also dominates the two block sums. For SLH, flock Fast
-(the measured profile) gives $-110.08$. Other entries are projections on
+gives $-110.08$ for compact and $-110.07$ for endpoints. Other entries are projections on
 the same public geometry. No proof on those rows is implied.
 
 At 8,192 records on the shared layout, the measured flock Fast profile

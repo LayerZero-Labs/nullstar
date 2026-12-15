@@ -1,5 +1,9 @@
 # SLH-DSA-SHAKE-128s aggregation on Nullstar
 
+The [endpoint experiments](keccak-endpoints.md) extend this baseline with a
+shared Keccak reduction, short SHAKE blocks and direct WOTS result pointers.
+The original compact measurements below retain their original profile.
+
 One proof verified **486 distinct SLH-DSA signatures** on a 64 GiB Apple M4 Max. It took 81.17 s to
 prove, 18.08 ms to verify and 91.40 s end to end. That is 5.99 signatures/s in the prover and 5.32/s
 including assembly.
