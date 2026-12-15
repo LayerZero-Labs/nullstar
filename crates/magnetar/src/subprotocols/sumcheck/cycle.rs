@@ -213,17 +213,17 @@ fn words<const N: usize>(rows: &Copies, t: &Bytes, tau: &[K]) -> [K; 2] {
                     let y = t.eval::<N>(v >> (8 * N));
                     (x, x.add(y))
                 };
-                let [v0, v1, v2, v3, v4] = std::array::from_fn(pair);
+                let [lane0, lane1, lane2, lane3, lane4] = std::array::from_fn(pair);
                 let mut gate = |i: usize, (x, _): (V, V), (y, dy): (V, V), (z, dz): (V, V)| {
                     let w = &weights[(5 * row + i) * pairs + k];
                     a[0].madd(w, mul(y, z).add(x).add(z));
                     a[1].madd(w, mul(dy, dz));
                 };
-                gate(0, v0, v1, v2);
-                gate(1, v1, v2, v3);
-                gate(2, v2, v3, v4);
-                gate(3, v3, v4, v0);
-                gate(4, v4, v0, v1);
+                gate(0, lane0, lane1, lane2);
+                gate(1, lane1, lane2, lane3);
+                gate(2, lane2, lane3, lane4);
+                gate(3, lane3, lane4, lane0);
+                gate(4, lane4, lane0, lane1);
             }
         }
         a.map(Wide::get)
