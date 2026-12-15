@@ -1,0 +1,72 @@
+% Keep the archival PDF byte-reproducible with a fixed TeX distribution.
+\pdfinfoomitdate=1
+\pdftrailerid{}
+\pdfsuppressptexinfo=15
+\documentclass[11pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,microtype,amsmath,amssymb,booktabs,longtable,array,tabularx}
+\usepackage[margin=1.04in]{geometry}
+\usepackage{color}
+\usepackage[colorlinks,linkcolor=black,citecolor=black]{hyperref}
+\definecolor{sourceblue}{rgb}{0.08,0.24,0.42}
+\input{macros}
+\hypersetup{urlcolor=sourceblue}
+\hypersetup{
+  pdftitle={\reporttitle},
+  pdfauthor={LayerZero Labs}
+}
+\urlstyle{same}
+\setcounter{tocdepth}{2}
+\setlength{\emergencystretch}{2em}
+\title{\reporttitle}
+\author{LayerZero Labs}
+\date{}
+\begin{document}
+\maketitle
+\begin{center}\small Work in progress. Version \docversion. This report describes \nullstar{} at
+commit \href{https://github.com/LayerZero-Labs/nullstar/commit/\sourcepin}{\texttt{\shortpin}}
+(\pindate), including the optional Keccak guest in Section~\ref{sec:keccak-guest}. Appendix~\ref{app:revisions} records revisions to this report as the implementation evolves.\end{center}
+\begin{quote}\small
+\textbf{Report preparation.} AI systems drafted most of this report from the public source code, specifications and security analysis. Engineers at LayerZero Labs are reviewing the implementation and revising its design.
+\end{quote}
+\begin{abstract}
+\nullstar{} adapts Magnetar's binary-field polynomial interactive oracle proof (PIOP) to Jolt-compatible RV64IMAC executions. Given the guest program, its public inputs and any trusted-advice commitment, the PIOP checks a trace from program entry to a permitted halt with the stated outputs and panic flag. It reduces verification of instruction fetch and execution, state continuity, and register and memory consistency to one multilinear evaluation claim per committed slot.
+
+A common interface for authenticating these claims allows users to select a polynomial commitment scheme (PCS) from current research on post-quantum commitments while preserving the execution relation. The lattice-based backend uses Akita with the LaBinius binary-source opening. The two hash-based backends are binary WHIR and flock's implementation of binary Ligerito. We describe the changes from Jolt and the reductions and prover optimizations that support RV64IMAC. The end-to-end security discussion covers statement binding, Fiat--Shamir challenges and the opening argument for each backend.
+\end{abstract}
+\tableofcontents
+\input{sections/execution}
+\input{sections/reductions}
+\input{sections/backends}
+\input{sections/security}
+\input{sections/literature}
+\bibliographystyle{alpha}
+\bibliography{references}
+\appendix
+\input{sections/parameters}
+\input{sections/map}
+\section{Revisions}\label{app:revisions}
+% A page-breaking table whose last column takes the width tabularx would give it.
+\newlength{\revw}\newlength{\revtmp}
+\newcommand{\revsub}[1]{\settowidth{\revtmp}{\begin{tabular}{@{}l@{}}#1\end{tabular}}\addtolength{\revw}{-\revtmp}}
+\setlength{\revw}{\dimexpr\linewidth-8\tabcolsep\relax}
+\revsub{Version\\0.1}\revsub{Implementation\\\texttt{c99d4ef15216}}\revsub{Date\\2026-12-01}
+\begin{longtable}{lllp{\revw}}
+\toprule Version & Implementation & Date & Revision\\\midrule\endhead
+\bottomrule\endfoot
+0.1 & \texttt{c99d4ef15216} & 2026-12-01 & Initial report.\\
+0.2 & \texttt{772fdf6983b8} & 2026-12-03 & Describes the guest-only implementation. The raw-image prover and its schedules are removed, Jolt's tracer, runtime and algebra are unmodified dependencies, and the witness is built from a recorded tracer run, in parallel from checkpoints of a first pass. Precommitment OOD transcripts use their own session tag, which changes the out-of-domain points of WHIR and flock slim and fast precommitments. Their stored answers must be recomputed, which generally changes the precommitment bytes and the proofs that open them. The honest prover takes no M table for a run whose rows enable no M operation, whatever its operation set. The single M table commits its remainder and carry chains only on a general-row prefix. A new part of every parameter identity binds the prefix, so every guest statement digest changes. With pairing enabled, the default, the honest prover takes a pair table when there are enough pairs and the table saves committed bits. With an M table the M block runs on a transcript instance of its own between a fork and a join, at the binding cost stated in Section~\ref{sec:security}. The Router, Next and BitZ provers, the batched sumcheck schedule, the WHIR ring switch's prover, the weighted bit sums on hosts with GFNI and the prover's memory handling change without changing proofs. A test records the frontend verifier against the 29 cases of the Fiat--Shamir census for which a proof exists. Updates the lineage, coverage, census and grid counts and source map, and corrects literature details.
+The ledger JSON and TeX regenerated at this commit match the checked-in files. Fresh flock exports group the consistency glue with the next level's first fold, and in the two P-UD rows at $2^{31}$ carriers the base-two logarithms of one site's error and of the row's interactive error each change by one unit in the last place. The bounds in Appendix~\ref{app:param} are unchanged.\\
+0.3 & \texttt{286d13cc4e2c} & 2026-12-03 & With an M table, Trees M and, with a pair table, the pair table's tree run on a third transcript instance, the Trees M lane, forked from the main transcript right after DL-B and joined before Mosaic's batching challenge, while the main chain proves the register Twist, Trees B, DL-C and Shout. The proof gains the lane's length-framed string, so proofs with an M table change. Proofs without one, the parameter identities and the statement digests are unchanged. The two lanes run in series and share the one binding term stated in Section~\ref{sec:security}, which is unchanged. Trees M's first batching challenge, now the lane's first draw, starts a run of its own, and the register Twist's now shares the Trees M seed's squeeze run. Without a pair table, DL-B's last draw and the fork address are priced as separate physical addresses, at $2^{-129}$ and exactly $2^{-128}$. The report distinguishes the census runs, formed without labels, from the physical addresses, split at labels, whose per-query rates the ledger gates. The prover runs the memory-bound stages and the openings on a pool of one worker per physical core, or on its main pool when that pool cannot be created, the product-tree prover moves fewer bytes per layer and stores smaller tables, and the witness's first pass reads the recorded trace in chunks while the tracer is still producing it, all without changing proofs. Describes each lane's schedule and its variable, \texttt{MAGNETAR\_TREES\_M\_LANE} for the new lane, and updates the census, grid and address counts and the source map.
+The ledger JSON and TeX regenerated at this commit match the checked-in files, the fresh flock exports equal those regenerated for version 0.2, and the bounds in Appendix~\ref{app:param} are unchanged.\\
+0.4 & \texttt{a3f9ece2a2f0} & 2026-12-03 & CPU Spartan batches the binary and packed constraints over one row point and one cycle point. One univariate check binds four rows. The guest now exits on Jolt's explicit halt instructions. RAM Twist checks address bounds, protected-word increments and the final output. DL-A drops the two RAM access flags. Updates the transcript identity, security counts and implementation map.\\
+0.5 & \texttt{bfedf5e03705} & 2026-12-03 & Both program modes use Jolt's decoded instruction starts and initial RAM. The full-mode image digest has a new domain tag. Output admission checks the supplied length before trimming zeros. The tracer checks input and both advice strings against rounded capacities.\\
+0.6 & \texttt{1635c6e43917} & 2026-12-04 & The shift and load Routers share one sumcheck. Three rounds bind the shift kind, a coefficient drawn in the third round's squeeze run combines the two claims, and both Routers then share twelve degree-two rounds and $\ncycles$ degree-four rounds. Trees A reduce the merged RAM address, the shift amount and the load and store offsets in lockstep, in five layers of 4, 4, 2, 1 and 1 trees, and the two offset trees share one opening of their three bits. Together these remove $6\ncycles+16$ sumcheck rounds. The trap latch, its four cause bits and their successors are public zero polynomials, so the trace commits $227+\pcwidth$ instead of $232+\pcwidth$ bits per cycle, which can lower the trace slot's dimension by one. The trace Mosaic takes 11 fewer claims, eight for the public trap state and three for the shared opening of the offset bits. The specification version \texttt{magnetar/jolt/batched-stages/v1}, the session tag \texttt{magnetar/jolt/3} and the circuit manifests change every guest parameter identity, statement digest and proof. The ledger grid checks 533,431,967 squeeze runs and 533,587,013 physical addresses, the worst still at exactly $2^{-128}$. Further implementation changes keep every proof, program key, refusal and statement. On Linux a helper thread faults in the pages of the tracer's larger chunks ahead of the tracer, requesting nothing beyond 16~MiB past the tracer's last reported position, unless \texttt{MAGNETAR\_PREFAULT} turns it off. A table row's 256-bit vector of decoded controls is assembled a 64-bit word at a time, and on a worker of a thread pool the table builder checks a large table's per-row premises and lays out its digest's rows in parallel, with the same digest and the same lowest-row refusal. The prover builds the RAM at entry from merged doubleword spans instead of one map update per byte, except for a layout with a segment that reaches the address space's last doubleword. Describes these changes and updates the security counts and the source map.
+The ledger JSON and TeX regenerated at this commit match the checked-in files, the fresh flock exports equal those regenerated at the 0.5 implementation, and the margins and exponents in Appendix~\ref{app:param} are unchanged.\\
+0.7 & \texttt{db204f1d4dd3} & 2026-12-04 & The register Twist sends its four selector claims, both read selectors and the write selector at two cycle points, to bytecode Shout, which batches 15 claims without an M table and 16 with one. A selector is a function of the fetched row: a read field or the effective write address, which is register zero for a disabled write. The merge of the two write-selector claims, the product tree over the cycles and DL-C's 21 inputs from it are gone, and DL-C batches Spartan's five claims. In full-program mode the verifier evaluates the selectors from the table. In committed mode Shout requires the two write-selector values to agree, reduces the three distinct selectors with a product tree over the table rows and opens 21 register-address bits on the program slot, whose Mosaic takes 34 or 35 claims; its claim list numbers Shout's values by their place in Shout's batch, the selectors included. Key generation adds an eight-column effective write-address group to the committed program, which changes the committed program's layout and in general its commitment and key, but not the program slot's dimension. The specification version \path{magnetar/jolt/register-selectors/v1} and the circuit manifests change every guest parameter identity, statement digest and proof. With the environment sites the frontend's total loss falls by $11\ncycles+16$, and a committed program adds $9\fetchwidth+15$ for its row tree. The ledger grid checks 533,217,263 squeeze runs and 533,372,309 physical addresses, the worst still at exactly $2^{-128}$. On Apple silicon under macOS the lanes' pool by default has at least $\min(8,\lfloor N/2\rfloor)$ workers for $N$ CPUs, without changing proofs. A unit test checks the new groups against a bit-at-a-time construction. The specifications and the security report's title page and PDF are updated to match. Describes these changes and updates the security counts and the source map. The ledger JSON and TeX regenerated at this commit match the checked-in files, the fresh flock exports equal those regenerated at the 0.6 implementation, and the margins and exponents in Appendix~\ref{app:param} are unchanged.\\
+0.8 & \texttt{92e9b8e3f160} & 2026-12-07 & The project, its repository and specification directory (\path{specs/nullstar}), this report and the security report are named \nullstar{}, and the vendored Plonky3 and flock forks mark their changes \texttt{NULLSTAR FORK}. The rename changes comments, documentation, file paths and the descriptive strings of three recorded WHIR site exports, whose hashes the ledger records: no transcript label, identity, statement digest or proof changes. The security report names the arch-test and grouped-opening switches \texttt{MAGNETAR\_REQUIRE\_ACT} and \texttt{MAGNETAR\_GROUPED\_UNCERTIFIED}, as the code and specifications do. Since version 0.7 the prover differs in one default: BitZ runs at most three lookup passes per GKR layer, at levels up to three and at levels four and five, before it stores the folded table, instead of six and four. No proof byte changes. CI also benchmarks a multiplication-chain guest. The ledger JSON and TeX regenerated at this commit match the checked-in files, the fresh flock exports equal those regenerated at the 0.7 implementation, and the margins and exponents in Appendix~\ref{app:param} are unchanged.\\
+0.9 & \texttt{7ac658ea10f9} & 2026-12-09 & Supplement to the merged baseline. Adds the compact Keccak table, its two CPU input bindings, the parallel permutation lane and the common opening. CI exercises a 100,000-call chain and a full-product guest with \(2^{23}\) padded rows. The published ledger margins apply to the baseline profiles.\\
+0.10 & \texttt{bddf773bca51} & 2026-12-11 & Pins the merged Keccak guest and describes how its prover generates round data on demand. Documents the early Mosaic folds, flock's first-level Merkle tree and row regeneration, and the published WHIR measurements for the MUL and Reth guests. Fresh exports for all 102 flock trace and precommitment rows reproduce the margins in Appendix~\ref{app:param}. The compact Keccak profile still requires its own security accounting.\\
+\end{longtable}
+\end{document}

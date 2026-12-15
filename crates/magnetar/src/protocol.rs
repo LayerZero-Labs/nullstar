@@ -1,4 +1,4 @@
-//! Shared protocol plumbing for the magnetar reductions (specs/binary-jolt sections 5.0 and 8).
+//! Shared protocol plumbing for the magnetar reductions (specs/nullstar sections 5.0 and 8).
 //!
 //! Every reduction is a pair of functions with the same shape:
 //!   prove(tr: &mut impl ProverTr, witness..., inputs) -> outputs (claims)
@@ -94,9 +94,12 @@ pub enum Segment {
     PY,
     PW,
     PK,
-    /// Jolt (specs/binary-jolt/jolt/J9-program.md J9.1): the next state's high PC
+    /// Jolt (specs/nullstar/jolt/J9-program.md J9.1): the next state's high PC
     /// bits (virtual block `next.pc_hi`), owned by Next.
     NextPcHi,
+    /// Jolt (J9.4): the program's effective write-address columns, whose bits the
+    /// register-selector tree opens on the program slot.
+    WriteAddress,
 
 }
 
@@ -510,6 +513,17 @@ pub mod jt {
     /// The main transcript's label before δ_TM is sent (the join, after Shout, before Mosaic's α).
     pub const TREES_M_LANE_JOIN: &[u8] = b"magnetar/piop/trees-m-lane/join";
 
+    /// The session tag of the ML-DSA lane (specs/nullstar/mldsa.md V12.5): the linked ML-DSA batch on a transcript
+    /// instance of its own, seeded by σ_V from the main transcript at the frontend's start and joined back by its
+    /// digest δ_V before Mosaic.
+    pub const MLDSA_LANE_SESSION: [u8; 32] = jolt_transcript::protocol_tag(b"magnetar/piop/mldsa-lane");
+    /// The main transcript's label before σ_V, followed by the lane's b as one byte.
+    pub const MLDSA_LANE_FORK: &[u8] = b"magnetar/piop/mldsa-lane/fork";
+    /// The lane's label before δ_V, after the values t and o and before W's opening.
+    pub const MLDSA_LANE_DIGEST: &[u8] = b"magnetar/piop/mldsa-lane/digest";
+    /// The main transcript's label before δ_V is sent (the join, after Shout, before Mosaic's α).
+    pub const MLDSA_LANE_JOIN: &[u8] = b"magnetar/piop/mldsa-lane/join";
+
     /// The K elements of each lane's seed and digest: σ_M, δ_M, σ_TM, δ_TM.
     pub const M_LANE_ELEMENTS: usize = 4;
 
@@ -526,13 +540,13 @@ pub mod jt {
 
     /// A lane's prover transcript: its session tag, then its seed (64 bytes) as the instance, framed once, as
     /// [`prover`] frames the statement.
-    fn lane_prover(session: &[u8; 32], seed: &[u8; 64]) -> P<ProverState> {
+    pub(crate) fn lane_prover(session: &[u8; 32], seed: &[u8; 64]) -> P<ProverState> {
         crate::pow::install();
         P::new(jolt_transcript::prover_transcript::<jolt_transcript::Keccak>(session, &Unframed(seed)))
     }
 
     /// The verifier's side of [`lane_prover`], over the lane's NARG string.
-    fn lane_verifier<'a>(session: &[u8; 32], seed: &[u8; 64], narg: &'a [u8]) -> V<VerifierState<'a>> {
+    pub(crate) fn lane_verifier<'a>(session: &[u8; 32], seed: &[u8; 64], narg: &'a [u8]) -> V<VerifierState<'a>> {
         V::new(jolt_transcript::verifier_transcript::<jolt_transcript::Keccak>(session, &Unframed(seed), narg))
     }
 
@@ -554,6 +568,16 @@ pub mod jt {
     /// The verifier's side of [`trees_m_lane_prover`], over the lane's NARG string.
     pub fn trees_m_lane_verifier<'a>(seed: &[u8; 64], narg: &'a [u8]) -> V<VerifierState<'a>> {
         lane_verifier(&TREES_M_LANE_SESSION, seed, narg)
+    }
+
+    /// The ML-DSA lane's prover transcript: [`MLDSA_LANE_SESSION`], then σ_V.
+    pub fn mldsa_lane_prover(seed: &[u8; 64]) -> P<ProverState> {
+        lane_prover(&MLDSA_LANE_SESSION, seed)
+    }
+
+    /// The verifier's side of [`mldsa_lane_prover`], over the lane's NARG string.
+    pub fn mldsa_lane_verifier<'a>(seed: &[u8; 64], narg: &'a [u8]) -> V<VerifierState<'a>> {
+        lane_verifier(&MLDSA_LANE_SESSION, seed, narg)
     }
 
     pub type ProverState = jolt_transcript::ProverState<jolt_transcript::Keccak>;

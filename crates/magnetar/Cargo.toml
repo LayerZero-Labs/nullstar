@@ -3,7 +3,7 @@ name = "magnetar"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "magnetar packed frontend (experimental, non-admitted; specs/binary-jolt)"
+description = "magnetar packed frontend (experimental, non-admitted; specs/nullstar)"
 license = "MIT OR Apache-2.0"
 
 # The repository's only Cargo workspace. Execution semantics come from Jolt Git crates at the execution pin 708e6a05;
@@ -114,8 +114,15 @@ required-features = ["pcs-akita"]
 name = "fs_census_jolt"
 required-features = ["pcs-whir"]
 
+[[bin]]
+name = "module_bench"
+path = "src/bin/module_bench.rs"
+required-features = ["pcs-flock"]
+
 [dev-dependencies]
 magnetar = { path = ".", default-features = false, features = ["testkit"] }
+# Oracle of the ML-DSA lane's reference verifier (src/mldsa, specs/nullstar/mldsa.md V10.1).
+ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc"] }
 
 [profile.release]
 debug = 1

@@ -11,4 +11,5 @@ pub mod routers;
 pub mod shout;
 pub mod spartan;
 pub mod memory_address_trees;
-pub mod register_address_trees;
+
+pub mod keccak_lookup;

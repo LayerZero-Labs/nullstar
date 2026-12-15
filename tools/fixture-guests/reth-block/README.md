@@ -1,10 +1,21 @@
-# Reth mainnet block benchmark
+# Ethereum mainnet block benchmarks
 
-The guest executes Ethereum mainnet block 26,439,257 with the Reth v2.11.0 block executor. It recovers the transaction senders, authenticates reads against the parent state root, and runs the pre-block calls, seven transactions, and 16 withdrawals. It checks the post-state and receipts roots and returns the block hash and both roots as 96 bytes. The guest supports the Osaka fork and the state operations this block exercises. Account deletions, account wipes, and historical BLOCKHASH reads older than the parent are unsupported.
+The RV64 guest uses the Reth v2.11.0 block executor. It authenticates reads against the parent state root, recovers senders, executes pre-block calls, transactions and withdrawals, then checks state and receipts. The PR harness checks the returned 96 bytes against the pinned block hash, state root and receipts root. It runs offline from a [shared ELF and one input per block](../../../tests/fixtures/reth-mainnet/). The guest, preparation tool and first input come from [PR #77](https://github.com/LayerZero-Labs/nullstar/pull/77).
 
-The [fixture](../../../tests/fixtures/reth-mainnet-26439257) contains the RV64 ELF, memory configuration, public input, and pinned block identity. The input encodes the child block, parent header, trie nodes and accessed bytecode. Its guest instruction count is 25,963,175. Its CPU trace has 32,932,781 active rows and 621,651 padding rows.
+## Workload selection
 
-The PR benchmark compares the target and PR corpus binaries on the same checked-in bytes. At log 25 it runs three proofs per revision for each of Binary WHIR and Ligerito. See the trace benchmark summary for prove time, verify time, proof size and peak RSS. The job log contains the component timers. Each proof uses Magnetar's research verifier.
+These are whole Osaka blocks with contract execution. We chose them by replaying the guest and counting active CPU operations. Transaction counts and gas alone are poor proxies for M work. The two 2^27 cases give a comparison at the same padded length.
+
+| Block | Transactions | Gas used | Padded rows | Active rows | MUL family | DIV / REM | Branches |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 26,439,257 | 7 | 289,030 | 2^25 | 32,932,781 | 2,976,758 | 101 | 1,112,016 |
+| 26,447,715 | 7 | 923,506 | 2^26 | 57,574,646 | 3,001,333 | 908 | 2,806,603 |
+| 26,442,479 | 4 | 1,304,556 | 2^27 | 69,267,498 | 1,770,541 | 908 | 4,207,314 |
+| 26,633,558 | 16 | 776,177 | 2^27 | 74,180,233 | 6,798,809 | 235 | 2,473,042 |
+
+Every case exercises loads, stores, branches, paired and single multiplications, and division or remainder. The report counts both halves of a paired product in the MUL column. Expand the phase timings for the M router, multiplication checks and PCS. Phase timers can overlap and should not be added to get total time.
+
+This is a targeted sample. It does not establish coverage of every PIOP component or the distribution of mainnet traffic. The guest does not support account deletions, account wipes or historical BLOCKHASH reads older than the parent. Magnetar constructs traces from the witnesses at run time and uses its research verifier.
 
 ## Rebuild the guest
 
@@ -27,12 +38,24 @@ python3 -m pip install rlp 'eth-hash[pycryptodome]'
 python3 prepare.py 26439257 target/debug/reth-block-guest target/block --rpc "$ETH_RPC_URL"
 ```
 
+The generated `fixture/input.bin` contains a length prefix and the RLP witness (child block, parent header, trie nodes and accessed bytecode). The tool also writes raw RPC data to `block.json` and the 96 expected bytes to `expected.bin` in the output directory. For a new case, run the driver below with the generated fixture directory in place of the numbered directory. Record its `steps` and `active_rows` as `guest_steps` and `cycles_to_halt`, respectively. Pin the block identity, transaction count, gas and SHA-256 hashes alongside the input using the existing numbered directories as examples. Add the padded log and block number to `RETH` in [benchmark_cases.py](../../../.github/scripts/benchmark_cases.py).
+
+## Run a proof
+
+From the repository root, select `whir`, `flock` or `akita`.
+
+```sh
+(cd crates/magnetar && cargo build --locked --profile build-fast --bin module_bench)
+MAGNETAR_TIMING=1 MAGNETAR_PCS=whir crates/magnetar/target/build-fast/module_bench \
+  tests/fixtures/reth-mainnet tests/fixtures/reth-mainnet/26439257 --reth
+```
+
 ## Run the CI comparison
 
-From the repository root, pass the two Linux corpus binaries and their revisions. For Ligerito, use the backend selector `flock`.
+Build the same driver against both revisions. The comparison checks the outputs, trace shape, selected backend and proof determinism for each revision.
 
 ```sh
 python3 tools/ci/trace_benchmark.py --base "$BASE_SHA" --head "$HEAD_SHA" \
-  --base-bin "$BASE_CORPUS" --head-bin "$HEAD_CORPUS" --log 25 --kind reth \
+  --base-bin "$BASE_MODULE_BENCH" --head-bin "$HEAD_MODULE_BENCH" --log 25 --kind reth-26439257 \
   --backend whir --output benchmark.json
 ```

@@ -5,7 +5,12 @@
 //! The stages exchange claims through the [`Pool`] (production order, tagged by stage). [`stages!`] fixes the order
 //! once, for the prover and the verifier. The pool must hold no virtual or address claim after Shout.
 //!
-//! **The lanes** (J13.1, J13.2). With an M table (ℓ ≠ `NO_TABLE`, [`has_m_lane`]) two parts of the frontend run on
+//! A compact Keccak table also has a proof lane. After the commitment, the CPU frontend and the
+//! Keccak argument run concurrently by default, using the M lane worker pool for Keccak. Before
+//! Mosaic, the prover sends the lane digest
+//! and adds its three committed claims. The verifier replays the lane from the same seed.
+//!
+//! **The M lanes** (J13.1, J13.2). With an M table (ℓ ≠ `NO_TABLE`, [`has_m_lane`]) two parts of the frontend run on
 //! transcript instances of their own, in series ([`Lane`]):
 //! - **the M lane**: the frontend's first step, the fork, labels the main transcript and squeezes σ_M; the lane
 //!   transcript starts from σ_M (`jt::m_lane_prover`), runs the M block unchanged, labels itself and squeezes its digest
@@ -34,8 +39,8 @@
 
 use super::params::ProofParams;
 use super::stage::{
-    definition_layers, memory_address_trees, mosaic, multiplication, next, ram, register, register_address_trees, routers,
-    shout, spartan,
+    definition_layers, memory_address_trees, mosaic, multiplication, next, ram, register, routers,
+    shout, spartan, keccak_lookup,
 };
 use super::types::{tag, Pool, PublicJ, TreesMInput, WitnessJ};
 use super::{ProverJ, VerifierJ};
@@ -44,19 +49,29 @@ use crate::protocol::{jt, Error, Labeled, ProverTr, Result, K};
 use crate::runtime::{measure, workers};
 use crate::subprotocols::mtable::NO_TABLE;
 
+fn has_input_shout(public: &PublicJ) -> bool {
+    public.modules.first().is_some_and(|t| t.module == super::modules::Module::KeccakShout)
+}
+
 /// The stages before Mosaic, in transcript order: `$stage!(name, prover, verifier [, release witness.columns])`, the M
 /// lane's three steps `$lane!(fork)`, `$lane!(mblock)` (the M block's serial place) and `$lane!(join)`, and the Trees M
 /// lane's two, `$lane!(trees_m_fork)` (the trees' serial place) and `$lane!(trees_m_join)`. The prover measures each
 /// stage under `frontend.<name>` and then releases the named witness columns, which no later stage reads (neither lane
 /// reads any of them).
 macro_rules! stages {
-    ($stage:ident, $lane:ident) => {
+    ($stage:ident, $lane:ident, $input_shout:expr) => {
         $lane!(fork);
+        $lane!(mldsa_fork);
         $stage!("spartan", spartan::prove, spartan::verify);
         $stage!("next", next::prove, next::verify);
         $stage!("routers_shift_load", routers::prove_shift_load, routers::verify_shift_load);
         $lane!(mblock);
-        $stage!("routers_store", routers::prove_store, routers::verify_store, release cpu.trace.release_routers);
+        if $input_shout {
+            $stage!("routers_store", routers::prove_store, routers::verify_store);
+            $stage!("keccak_lookup", keccak_lookup::prove, keccak_lookup::verify, release cpu.trace.release_routers);
+        } else {
+            $stage!("routers_store", routers::prove_store, routers::verify_store, release cpu.trace.release_routers);
+        }
         $stage!("ram", ram::prove, ram::verify);
         $stage!("trees_a", memory_address_trees::prove, memory_address_trees::verify);
         $stage!("dl_a", definition_layers::prove_memory, definition_layers::verify_memory);
@@ -64,7 +79,6 @@ macro_rules! stages {
         $stage!("dl_b", definition_layers::prove_operands, definition_layers::verify_operands);
         $lane!(trees_m_fork);
         $stage!("register", register::prove, register::verify, release cpu.trace.release_registers);
-        $stage!("trees_b", register_address_trees::prove, register_address_trees::verify);
         $stage!(
             "dl_c",
             definition_layers::prove_registers_and_control,
@@ -73,6 +87,7 @@ macro_rules! stages {
         // Mosaic and the openings read G and the slots' carriers, not the CPU planes.
         $stage!("shout", shout::prove, shout::verify, release cpu.release);
         $lane!(trees_m_join);
+        $lane!(mldsa_join);
     };
 }
 
@@ -85,8 +100,8 @@ macro_rules! stages {
 /// A concurrent lane runs on the lanes' pool; inline, the M block runs on the prover's pool and Trees M on the per-core
 /// pool (`crate::runtime::workers` says why). A step moved off the calling thread keeps that thread's settings
 /// ([`Caller`]).
-const ON_CORES: [&str; 8] =
-    ["next", "routers_shift_load", "routers_store", "ram", "trees_a", "dl_b", "trees_b", "shout"];
+const ON_CORES: [&str; 7] =
+    ["next", "routers_shift_load", "routers_store", "ram", "trees_a", "dl_b", "shout"];
 
 /// Whether a proof of `params` has an M lane: iff ℓ ≠ `NO_TABLE`, i.e. iff it has an M table and the M block runs.
 pub fn has_m_lane(params: &ProofParams) -> bool {
@@ -204,12 +219,15 @@ impl Schedules {
 pub struct LaneNargs {
     pub m: Option<Vec<u8>>,
     pub trees_m: Option<Vec<u8>>,
+    pub keccak: Option<Vec<u8>>,
+    /// The ML-DSA lane's (specs/nullstar/mldsa.md V12), exactly when the public input has it.
+    pub mldsa: Option<Vec<u8>>,
 }
 
 impl LaneNargs {
     /// The sections the verifier reads.
     pub fn sections(&self) -> LaneSections<'_> {
-        LaneSections { m: self.m.as_deref(), trees_m: self.trees_m.as_deref() }
+        LaneSections { m: self.m.as_deref(), trees_m: self.trees_m.as_deref(), keccak: self.keccak.as_deref(), mldsa: self.mldsa.as_deref() }
     }
 }
 
@@ -218,6 +236,8 @@ impl LaneNargs {
 pub struct LaneSections<'a> {
     pub m: Option<&'a [u8]>,
     pub trees_m: Option<&'a [u8]>,
+    pub keccak: Option<&'a [u8]>,
+    pub mldsa: Option<&'a [u8]>,
 }
 
 /// A result per lane (the census's recordings): none for a lane the proof does not have.
@@ -240,12 +260,14 @@ pub struct FrontendProof {
     pub claims: Vec<BitClaim>,
     pub m_lane: Option<Vec<u8>>,
     pub trees_m_lane: Option<Vec<u8>>,
+    pub keccak_lane: Option<Vec<u8>>,
+    pub mldsa_lane: Option<Vec<u8>>,
 }
 
 impl FrontendProof {
     /// The lane sections the verifier reads.
     pub fn lane_sections(&self) -> LaneSections<'_> {
-        LaneSections { m: self.m_lane.as_deref(), trees_m: self.trees_m_lane.as_deref() }
+        LaneSections { m: self.m_lane.as_deref(), trees_m: self.trees_m_lane.as_deref(), keccak: self.keccak_lane.as_deref(), mldsa: self.mldsa_lane.as_deref() }
     }
 }
 
@@ -255,14 +277,24 @@ pub fn prove<P: ProverJ>(tr: &mut P, pub_: &PublicJ, wit: &WitnessJ) -> Result<F
     let m = measure::scope("frontend.mosaic", tr.narg_len());
     let claims = mosaic::prove(tr, pub_, wit, pool)?;
     m.end(tr.narg_len());
-    Ok(FrontendProof { claims, m_lane: lanes.m, trees_m_lane: lanes.trees_m })
+    Ok(FrontendProof { claims, m_lane: lanes.m, trees_m_lane: lanes.trees_m, keccak_lane: lanes.keccak, mldsa_lane: lanes.mldsa })
 }
 
 /// [`prove`] up to Mosaic: every stage before it, the pool Mosaic takes, and the lanes' NARG strings. The end-to-end
 /// prover ([`super::e2e`]) runs Mosaic itself, alongside the PCS backends' preparations
 /// (`crate::pcs::Pcs::prepare_open`).
 pub fn prove_before_mosaic<P: ProverJ>(tr: &mut P, pub_: &PublicJ, wit: &WitnessJ) -> Result<(Pool, LaneNargs)> {
-    prove_scheduled(tr, pub_, wit, Schedules::prover(pub_.params), workers::m_lane, None)
+    prove_before_mosaic_with_g(tr, pub_, wit, &wit.slots.words)
+}
+
+pub(crate) fn prove_before_mosaic_with_g<P: ProverJ>(tr: &mut P, pub_: &PublicJ, wit: &WitnessJ, _g: &[u128]) -> Result<(Pool, LaneNargs)> {
+    let cpu = |tr: &mut P| prove_scheduled(tr, pub_, wit, Schedules::prover(pub_.params), workers::m_lane, None);
+    #[cfg(feature = "pcs-flock")]
+    if let Some(table) = super::keccak_shout::descriptor(pub_) {
+        super::modules::validate(pub_)?;
+        return super::keccak_shout::lane::prove(tr, pub_, table, _g, cpu);
+    }
+    cpu(tr)
 }
 
 /// A lane's pool under `schedule`: in the concurrent schedule `pool`'s (asked for only then), unless it has none or
@@ -336,6 +368,8 @@ pub(crate) fn prove_scheduled<'p, P: ProverJ>(
         let mut inline: Option<LaneProof> = None;
         let mut trees_running = None;
         let mut trees_inline: Option<LaneProof> = None;
+        let mut mldsa_running = None;
+        let mut mldsa_inline: Option<crate::mldsa::lane::LaneProof> = None;
         macro_rules! prove_stage {
             ($name:literal, $prove:path, $verify:path $(, release $($column:ident).+)?) => {{
                 if until == Some($name) {
@@ -422,11 +456,43 @@ pub(crate) fn prove_scheduled<'p, P: ProverJ>(
                         }
                     }
                     if let Some(input) = parked {
-                        // Inline, the trees run at their serial place on the per-core pool, as Trees A and B do.
+                        // Inline, the trees run at their serial place on the per-core pool, as Trees A does.
                         let main = Some(&mut pool);
                         let run = || caller.run("trees_m", || prove_trees_m_lane(&sigma, pub_, wit, &input, main));
                         trees_inline = Some(workers::install_on_cores(run)?);
                     }
+                }
+            };
+            (mldsa_fork) => {
+                if let Some(lp) = mldsa_lane(pub_)? {
+                    let lw = wit.mldsa.ok_or(Error::Witness("the ML-DSA lane without its witness"))?;
+                    let sigma = mldsa_fork(tr, lp.lane, |t| t.challenges(jt::M_LANE_ELEMENTS));
+                    // The lane needs nothing of the main chain after σ_V: it runs beside the whole frontend.
+                    let run = move || caller.run("mldsa_lane", || lp.prove(lw, &sigma));
+                    // MAGNETAR_MLDSA_LANE=inline runs the lane on the calling thread (measurement: its phases then do
+                    // not overlap the frontend's); the bytes are the same either way.
+                    let inline = std::env::var("MAGNETAR_MLDSA_LANE").as_deref() == Ok("inline");
+                    match if inline { Err(()) } else { spawn_lane(scope, run).map_err(|_| ()) } {
+                        Ok(handle) => mldsa_running = Some(handle),
+                        Err(_) => mldsa_inline = Some(lp.prove(lw, &sigma)?),
+                    }
+                }
+            };
+            (mldsa_join) => {
+                if pub_.mldsa.is_some() {
+                    if until == Some("mldsa_join") {
+                        return Ok((pool, LaneNargs::default()));
+                    }
+                    let m = measure::scope("frontend.mldsa_join", tr.narg_len());
+                    tr.label(jt::MLDSA_LANE_JOIN);
+                    let out = match mldsa_running.take() {
+                        Some(handle) => handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))?,
+                        None => mldsa_inline.take().expect("the ML-DSA lane ran at its fork"),
+                    };
+                    tr.send(&out.digest);
+                    pool.push(tag::MLDSA, mldsa_claims(pub_, &out.claims)?);
+                    nargs.mldsa = Some(out.narg);
+                    m.end(tr.narg_len());
                 }
             };
             (trees_m_join) => {
@@ -449,7 +515,7 @@ pub(crate) fn prove_scheduled<'p, P: ProverJ>(
                 }
             };
         }
-        stages!(prove_stage, prove_lane);
+        stages!(prove_stage, prove_lane, has_input_shout(pub_));
         Ok((pool, nargs))
     })
 }
@@ -475,11 +541,23 @@ pub(crate) fn verify_lane_sections<'p, V: VerifierJ>(
     if lanes.trees_m.is_some() != has_trees_m_lane(pub_.params) {
         return Err(Error::Decode("a Trees M lane section exactly with an M table"));
     }
+    if lanes.mldsa.is_some() != pub_.mldsa.is_some() {
+        return Err(Error::Decode("an ML-DSA lane section exactly with the ML-DSA lane"));
+    }
     let open = |which: Lane, seed: &[u8; 64]| match which {
         Lane::M => jt::m_lane_verifier(seed, lanes.m.unwrap_or_default()),
         Lane::TreesM => jt::trees_m_lane_verifier(seed, lanes.trees_m.unwrap_or_default()),
     };
-    let (claims, _) = verify_scheduled(tr, pub_, open, |_, lane| lane.finish(), schedules, lane_pool)?;
+    let has_keccak = !pub_.modules.is_empty();
+    if lanes.keccak.is_some() != has_keccak {
+        return Err(Error::Decode("a Keccak lane section exactly with a compact Keccak table"));
+    }
+    #[cfg(feature = "pcs-flock")]
+    if has_keccak {
+        let (claims, _) = verify_scheduled_inner::<true, _, _, _>(tr, pub_, open, |_, lane| lane.finish(), schedules, lane_pool, lanes.keccak, lanes.mldsa)?;
+        return Ok(claims);
+    }
+    let (claims, _) = verify_scheduled(tr, pub_, open, |_, lane| lane.finish(), schedules, lane_pool, lanes.mldsa)?;
     Ok(claims)
 }
 
@@ -493,13 +571,14 @@ pub(crate) fn verify_with<V, L, R>(
     pub_: &PublicJ,
     open: impl FnMut(Lane, &[u8; 64]) -> L,
     close: impl Fn(Lane, L) -> Result<R> + Send + Sync,
+    mldsa_section: Option<&[u8]>,
 ) -> Result<(Vec<BitClaim>, LaneResults<R>)>
 where
     V: VerifierJ,
     L: VerifierJ + Send,
     R: Send,
 {
-    verify_scheduled(tr, pub_, open, close, Schedules::verifier(pub_.params), workers::m_lane)
+    verify_scheduled(tr, pub_, open, close, Schedules::verifier(pub_.params), workers::m_lane, mldsa_section)
 }
 
 /// The M lane's verifier: the M block, the digest label and δ_M, then `close`.
@@ -537,16 +616,44 @@ fn verify_trees_m_lane<L: VerifierJ, R>(
 pub(crate) fn verify_scheduled<'p, V, L, R>(
     tr: &mut V,
     pub_: &PublicJ,
-    mut open: impl FnMut(Lane, &[u8; 64]) -> L,
+    open: impl FnMut(Lane, &[u8; 64]) -> L,
     close: impl Fn(Lane, L) -> Result<R> + Send + Sync,
     schedules: Schedules,
     lane_pool: impl Fn() -> Option<&'p rayon::ThreadPool>,
+    mldsa_section: Option<&[u8]>,
 ) -> Result<(Vec<BitClaim>, LaneResults<R>)>
 where
     V: VerifierJ,
     L: VerifierJ + Send,
     R: Send,
 {
+    if !pub_.modules.is_empty() {
+        return Err(Error::Decode("missing Keccak lane"));
+    }
+    verify_scheduled_inner::<false, _, _, _>(tr, pub_, open, close, schedules, lane_pool, None, mldsa_section)
+}
+
+fn verify_scheduled_inner<'p, const KECCAK: bool, V, L, R>(
+    tr: &mut V,
+    pub_: &PublicJ,
+    mut open: impl FnMut(Lane, &[u8; 64]) -> L,
+    close: impl Fn(Lane, L) -> Result<R> + Send + Sync,
+    schedules: Schedules,
+    lane_pool: impl Fn() -> Option<&'p rayon::ThreadPool>,
+    keccak: Option<&[u8]>,
+    mldsa_section: Option<&[u8]>,
+) -> Result<(Vec<BitClaim>, LaneResults<R>)>
+where
+    V: VerifierJ,
+    L: VerifierJ + Send,
+    R: Send,
+{
+    #[cfg(feature = "pcs-flock")]
+    let keccak = if KECCAK {
+        super::keccak_shout::lane::fork_verifier(tr, pub_, keccak)?
+    } else { None };
+    #[cfg(not(feature = "pcs-flock"))]
+    if keccak.is_some() { return Err(Error::Decode("unexpected Keccak lane")); }
     let lane = has_m_lane(pub_.params);
     let close = &close;
     // Each fork hands its lane's transcript (and the Trees M fork Trees M's input) to the lane's thread here, and takes
@@ -556,7 +663,9 @@ where
     std::thread::scope(|scope| {
         let mut running = None;
         let mut trees_running = None;
+        let mut mldsa_running = None;
         let outcome = (|| -> Result<(Vec<BitClaim>, LaneResults<R>)> {
+            let mut mldsa_inline: Option<Result<(crate::mldsa::lane::Claims, Vec<K>)>> = None;
             let mut pool = Pool::default();
             let mut results = LaneResults::default();
             let mut parked: Option<L> = None;
@@ -652,6 +761,35 @@ where
                         }
                     }
                 };
+                (mldsa_fork) => {
+                    if let Some(lp) = mldsa_lane(pub_)? {
+                        let section = mldsa_section.ok_or(Error::Decode("an ML-DSA lane section exactly with the ML-DSA lane"))?;
+                        let sigma = mldsa_fork(tr, lp.lane, |t| t.challenges(jt::M_LANE_ELEMENTS));
+                        // A panic is caught on the lane's thread and rejects at the join.
+                        let run = move || {
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| lp.verify(&sigma, section)))
+                                .unwrap_or(Err(Error::Reject(MLDSA_LANE_PANICKED)))
+                        };
+                        match spawn_lane(scope, run) {
+                            Ok(handle) => mldsa_running = Some(handle),
+                            Err(_) => mldsa_inline = Some(lp.verify(&sigma, section)),
+                        }
+                    }
+                };
+                (mldsa_join) => {
+                    if pub_.mldsa.is_some() {
+                        tr.label(jt::MLDSA_LANE_JOIN);
+                        let sent = tr.recv(jt::M_LANE_ELEMENTS)?;
+                        let (claims, digest) = match mldsa_running.take() {
+                            Some(handle) => handle.join().unwrap_or(Err(Error::Reject(MLDSA_LANE_PANICKED)))?,
+                            None => mldsa_inline.take().expect("the ML-DSA lane was verified at its fork")?,
+                        };
+                        if sent != digest {
+                            return Err(Error::Reject("the ML-DSA lane's digest"));
+                        }
+                        pool.push(tag::MLDSA, mldsa_claims(pub_, &claims)?);
+                    }
+                };
                 (trees_m_join) => {
                     if lane {
                         tr.label(jt::TREES_M_LANE_JOIN);
@@ -671,7 +809,9 @@ where
                     }
                 };
             }
-            stages!(verify_stage, verify_lane);
+            stages!(verify_stage, verify_lane, KECCAK && has_input_shout(pub_));
+            #[cfg(feature = "pcs-flock")]
+            if KECCAK { super::keccak_shout::lane::join_verifier(tr, &mut pool, keccak)?; }
             Ok((mosaic::verify(tr, pub_, pool)?, results))
         })();
         // A concurrent lane the main chain left unjoined because it rejected first: that lane's panic, if it had one
@@ -688,10 +828,79 @@ where
                     return Err(Error::Reject(reason));
                 }
             }
+            // The ML-DSA lane's handle has another result type, so it is swept on its own, by the same rule.
+            let panicked = match mldsa_running.take().map(|h| h.join()) {
+                Some(Err(_)) => true,
+                Some(Ok(Err(Error::Reject(why)))) => why == MLDSA_LANE_PANICKED,
+                _ => false,
+            };
+            if panicked {
+                return Err(Error::Reject(MLDSA_LANE_PANICKED));
+            }
         }
         outcome
     })
 }
+
+/// The ML-DSA lane's claims as the main pool's (specs/nullstar/mldsa.md V12.2-12.5): t on T's slot over its n_T
+/// logical variables, the verdict claim on G's component U over U's 6 + d_U − 3 (zero above the lane's coordinates),
+/// and the six claims on G's component W over n_W. Refuses a public input without both advice regions or W.
+fn mldsa_claims(pub_: &PublicJ, c: &crate::mldsa::lane::Claims) -> Result<super::types::Claims> {
+    use super::types::{Claims, SlotClaim, SlotClaims, SlotPoly};
+    use crate::protocol::{Claim, Poly};
+    use crate::zkvm::columns::Component;
+    pub_.advice.trusted.as_ref().ok_or(Error::Reject("the ML-DSA lane without trusted advice"))?;
+    let u = pub_.advice.untrusted.as_ref().ok_or(Error::Reject("the ML-DSA lane without untrusted advice"))?;
+    let n_t = pub_.slots.n_t.ok_or(Error::Reject("the ML-DSA lane without trusted advice's slot"))? as usize;
+    let n_u = 6 + (u.d_u as usize).saturating_sub(3);
+    let trusted = SlotClaim { poly: SlotPoly::TrustedAdvice, point: c.trusted.lifted(n_t)?, value: c.trusted.value };
+    let verdicts = Claim { poly: Poly::Committed(Component::U), point: c.untrusted.lifted(n_u)?, value: c.untrusted.value };
+    let g = &pub_.slots.g;
+    if !g.placed.iter().any(|p| p.0 == Component::W) {
+        return Err(Error::Reject("the ML-DSA lane without G's component W"));
+    }
+    let n_w = Component::W.log_width() + g.row_vars(Component::W);
+    let lane = pub_.params.mldsa.ok_or(Error::Reject("the ML-DSA lane outside the parameter set"))?;
+    if n_w != lane.set.n_w(lane.b as usize) {
+        return Err(Error::Reject("G's component W is not 2^(CALL_LOG + b) bits"));
+    }
+    // The U claim first, then W's six (the pool's order, so Mosaic's α coefficients' order). Every W point is a point
+    // of all of W: a shorter one, zero-padded, would claim only the first calls.
+    let mut claims = vec![verdicts];
+    for w in &c.w {
+        if w.point.len() != n_w {
+            return Err(Error::Reject("an ML-DSA claim on W at a point of another arity"));
+        }
+        claims.push(Claim { poly: Poly::Committed(Component::W), point: w.point.clone(), value: w.value });
+    }
+    Ok(Claims { claims, slots: SlotClaims { program: Vec::new(), trusted: vec![trusted] }, ..Claims::default() })
+}
+
+/// The ML-DSA lane of the public input, which must be the parameter set's: the set and b in `ProofParams::mldsa` (bound
+/// by the parameter-set identity) are the lane's, and the lane is present exactly when the parameters have it.
+fn mldsa_lane<'a>(pub_: &PublicJ<'a>) -> Result<Option<&'a crate::mldsa::lane::LanePublic>> {
+    // The program's lane too: `check_proof` refuses a mismatch before the transcript (row V12), but the PIOP-level
+    // entries (`verify`, `verify_with`) skip the J14 checks, and a lane-less proof must never pass for a program that
+    // declares the lane.
+    if pub_.key.mldsa_lane() != pub_.params.mldsa {
+        return Err(Error::Reject("the ML-DSA lane is not the program's"));
+    }
+    match (pub_.params.mldsa, pub_.mldsa) {
+        (None, None) => Ok(None),
+        (Some(lane), Some(lp)) if lane == lp.lane => Ok(Some(lp)),
+        _ => Err(Error::Reject("the ML-DSA lane is not the parameter set's")),
+    }
+}
+
+/// The main transcript's fork of the ML-DSA lane: its label, the set's id and b, then σ_V.
+fn mldsa_fork<T: Labeled + ?Sized>(tr: &mut T, lane: crate::mldsa::lane::Lane, challenges: impl FnOnce(&mut T) -> Vec<K>) -> [u8; 64] {
+    tr.label(jt::MLDSA_LANE_FORK);
+    tr.label(&lane.digest_bytes());
+    jt::m_lane_bytes(&challenges(tr))
+}
+
+/// The verifier's rejection when its ML-DSA lane panicked.
+pub(crate) const MLDSA_LANE_PANICKED: &str = "the ML-DSA lane's verifier panicked";
 
 /// The verifier's rejection when its concurrent M lane panicked.
 pub(crate) const LANE_PANICKED: &str = "the M lane's verifier panicked";
@@ -837,7 +1046,7 @@ mod tests {
         macro_rules! lane {
             ($step:ident) => {};
         }
-        stages!(stage, lane);
+        stages!(stage, lane, true);
         assert!(ON_CORES.iter().all(|s| names.contains(s)), "{ON_CORES:?} not all in {names:?}");
     }
 
@@ -980,7 +1189,7 @@ mod tests {
             Lane::TreesM => jt::trees_m_lane_verifier(seed, sections.trees_m.unwrap()),
         };
         let close = |lane: Lane, l: jt::V<jt::VerifierState<'_>>| l.finish().map(|()| lane);
-        let (claims, closed) = verify_with(&mut v, &parts.public(), open, close).unwrap();
+        let (claims, closed) = verify_with(&mut v, &parts.public(), open, close, None).unwrap();
         v.finish().unwrap();
         assert!(claims == proof.claims && closed == LaneResults { m: Some(Lane::M), trees_m: Some(Lane::TreesM) });
     }
@@ -1118,13 +1327,13 @@ mod tests {
             opened = true;
             jt::m_lane_verifier(seed, &[])
         };
-        let (claims, closed) = verify_with(&mut v, &parts.public(), open, |_, _| Ok(())).unwrap();
+        let (claims, closed) = verify_with(&mut v, &parts.public(), open, |_, _| Ok(()), None).unwrap();
         assert!(claims == proof.claims && closed == LaneResults::default() && !opened, "no lane opened or closed");
         for schedules in ALL_SCHEDULES {
             assert!(verify_as(&parts, &d, &proof.main, LaneSections::default(), schedules, lanes).expect("the proof verifies") == proof.claims);
             for (sections, error) in [
-                (LaneSections { m: Some(&[]), trees_m: None }, "an M lane section exactly with an M table"),
-                (LaneSections { m: None, trees_m: Some(&[]) }, "a Trees M lane section exactly with an M table"),
+                (LaneSections { m: Some(&[]), trees_m: None, keccak: None, mldsa: None }, "an M lane section exactly with an M table"),
+                (LaneSections { m: None, trees_m: Some(&[]), keccak: None, mldsa: None }, "a Trees M lane section exactly with an M table"),
             ] {
                 assert_eq!(verify_as(&parts, &d, &proof.main, sections, schedules, lanes).err(), Some(Error::Decode(error)));
             }
@@ -1178,7 +1387,7 @@ mod tests {
             ("a forged layer message of the last tree in the Trees M lane NARG", proof.main.clone(), with(Some(m.clone()), Some(forged_layer)), Some(Error::Reject(tree_layer))),
         ];
         for (case, main, (m, trees_m), want) in cases {
-            let sections = LaneSections { m: m.as_deref(), trees_m: trees_m.as_deref() };
+            let sections = LaneSections { m: m.as_deref(), trees_m: trees_m.as_deref(), keccak: None, mldsa: None };
             let errors: Vec<Option<Error>> = ALL_SCHEDULES.iter().map(|&s| verify_as(parts, &d, &main, sections, s, lanes).err()).collect();
             assert!(errors[0].is_some(), "{what}: {case}: accepted");
             assert!(errors.iter().all(|e| *e == errors[0]), "{what}: {case}: the verifier schedules disagree: {errors:?}");
@@ -1296,7 +1505,7 @@ mod tests {
                 Lane::TreesM => jt::trees_m_lane_verifier(seed, sections.trees_m.unwrap()),
             };
             let (claims, closed) =
-                verify_scheduled(&mut v, &parts.public(), open, |_, l| l.finish().map(|()| 7), schedules, || Some(lanes())).expect("the verifier accepts");
+                verify_scheduled(&mut v, &parts.public(), open, |_, l| l.finish().map(|()| 7), schedules, || Some(lanes()), None).expect("the verifier accepts");
             assert!(!spawn_seam::take(), "{which}: the verifier's fork did not try to spawn");
             v.finish().expect("the verifier reads the whole NARG");
             assert!(claims == reference.claims && closed == LaneResults { m: Some(7), trees_m: Some(7) }, "{which}: the verifier");
@@ -1333,7 +1542,7 @@ mod tests {
                 }
                 l.finish()
             };
-            let out = verify_scheduled(&mut v, &parts.public(), open, close, Schedules::both(Concurrent), || Some(lanes()));
+            let out = verify_scheduled(&mut v, &parts.public(), open, close, Schedules::both(Concurrent), || Some(lanes()), None);
             assert_eq!(out.err(), Some(Error::Reject(reason)), "{panicking:?}, main NARG of {} bytes", main.len());
         }
     }

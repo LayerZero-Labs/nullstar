@@ -19,7 +19,7 @@ use crate::subprotocols::tree::WeightedAddrClaim;
 use crate::zkvm::statement::JoltStatement;
 use crate::zkvm::witness::Planes;
 
-/// A column group of the code table, as a component of the program slot's polynomial Prog (J9.3, J9.4).
+/// A column group of the code table. The program slot contains the physical groups in `program_slot::GROUPS`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ProgGroup {
     Rom0,
@@ -28,6 +28,12 @@ pub enum ProgGroup {
     QKind,
     QLd,
     QSt,
+    /// Seven effective write-address bits in the preprocessed program.
+    WriteAddress,
+    /// Register-selector views. Shout authenticates these through the program address bits.
+    Read1Selector,
+    Read2Selector,
+    WriteSelector,
 }
 
 /// A component of a precommitted slot's polynomial (J10.4).
@@ -91,15 +97,15 @@ pub mod tag {
     pub const DL_B: &str = "dl_b";
     /// The register Twist (stage 14).
     pub const REGISTER: &str = "register";
-    /// Trees B (stage 15).
-    pub const TREES_B: &str = "trees_b";
     /// DL-C (stage 16).
     pub const DL_C: &str = "dl_c";
     /// Shout and the Shout tree (stage 17).
     pub const SHOUT: &str = "shout";
+    /// The ML-DSA lane's join (specs/nullstar/mldsa.md V12): its claim on U and its slot claim on T.
+    pub const MLDSA: &str = "mldsa";
     /// Every tag in production order.
     pub const ORDER: [&str; 13] =
-        [SPARTAN, NEXT, ROUTERS, MBLOCK, STORE, RAM, TREES_A, DL_A, DL_B, REGISTER, TREES_B, DL_C, SHOUT];
+        [SPARTAN, NEXT, ROUTERS, MBLOCK, STORE, RAM, TREES_A, DL_A, DL_B, REGISTER, DL_C, SHOUT, MLDSA];
 }
 
 /// The claim pool between the Jolt stages (README 5.0's pool rule; J13.3 as fixed in review: every list
@@ -240,6 +246,8 @@ impl Pool {
 /// Public inputs of the Jolt frontend verifier, one part per owner. Every field is computed by the verifier from its
 /// program key, its parameter set and the statement, never from the proof (J4).
 pub struct PublicJ<'a> {
+    /// Verifier-selected read-only module tables, placed inside G.U.
+    pub modules: &'a [super::modules::Table],
     /// The Jolt CPU circuit for (L, w_pc), the M circuit for P, their maps and manifests.
     pub circuits: &'a CircuitsJ,
     /// The program key, the parameter set and the statement.
@@ -256,6 +264,9 @@ pub struct PublicJ<'a> {
     pub program: &'a ProgramPublic,
     /// The slots, the Jolt G layout and each slot's committed size.
     pub slots: &'a SlotLayout,
+    /// Linked ML-DSA mode (specs/nullstar/mldsa.md V12): the lane (set and b), exactly when the statement and the parameter set
+    /// have it. The circuit is always the set's canonical one (`circuit::canonical` of its instance).
+    pub mldsa: Option<&'a crate::mldsa::lane::LanePublic>,
 }
 
 /// The M table's witness (J4.0: the M block is the RV64IMAC protocol's).
@@ -281,6 +292,8 @@ pub struct WitnessJ<'a> {
     pub program: &'a ProgramWitness,
     /// G's packed bits and the precommitted slots' bits, as committed.
     pub slots: &'a SlotWitness,
+    /// The ML-DSA lane's witness, exactly when the public input has the lane.
+    pub mldsa: Option<&'a crate::mldsa::lane::LaneWitness>,
 }
 
 #[cfg(test)]

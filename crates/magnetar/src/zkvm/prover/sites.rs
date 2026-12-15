@@ -1,4 +1,4 @@
-//! The Fiat–Shamir census of the implemented Jolt verifier (specs/binary-jolt/jolt/J13-fs.md J13.3
+//! The Fiat–Shamir census of the implemented Jolt verifier (specs/nullstar/jolt/J13-fs.md J13.3
 //! "Census (implementation)", J13.4): the ledger's census data as typed cases, a recorder of the implemented
 //! verifier's transcript, the draw-by-draw comparison, and the per-squeeze-run check.
 //!
@@ -196,7 +196,7 @@ impl Case {
         self.sites.iter().any(|s| s.transcript == Transcript::TreesMLane)
     }
 
-    /// The contiguous sites of the stages whose name starts with `stage` (e.g. "5.6 register Twist", "Trees B").
+    /// The contiguous sites of the stages whose name starts with `stage` (e.g. "5.6 register Twist", "Trees A").
     /// Panics when there is none or they are not contiguous.
     pub fn segment(&self, stage: &str) -> &[Site] {
         let at: Vec<usize> = (0..self.sites.len()).filter(|&i| self.sites[i].stage.starts_with(stage)).collect();

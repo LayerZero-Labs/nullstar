@@ -1,4 +1,4 @@
-//! The program slot of committed mode (specs/binary-jolt/jolt/J9-program.md J9.3): Prog, the
+//! The program slot of committed mode (specs/nullstar/jolt/J9-program.md J9.3): Prog, the
 //! table's column groups and the image component Img′ placed by rv64m.md M12, its logical n_P; and the image term of M0
 //! (J9.5) for both modes.
 //!
@@ -113,12 +113,12 @@ impl ProgramWitness {
 }
 
 /// The table's column groups in J9.3's order (the tie order of the placement), with their log column counts c_X.
-pub const GROUPS: [(ProgGroup, u32); 6] =
-    [(ProgGroup::Rom0, 7), (ProgGroup::Rom1, 6), (ProgGroup::Rom3, 4), (ProgGroup::QKind, 3), (ProgGroup::QLd, 3), (ProgGroup::QSt, 2)];
+pub const GROUPS: [(ProgGroup, u32); 7] =
+    [(ProgGroup::Rom0, 7), (ProgGroup::Rom1, 6), (ProgGroup::Rom3, 4), (ProgGroup::QKind, 3), (ProgGroup::QLd, 3), (ProgGroup::QSt, 2), (ProgGroup::WriteAddress, 3)];
 
 /// The log column count c_X of a column group.
 pub fn group_vars(g: ProgGroup) -> u32 {
-    GROUPS.iter().find(|x| x.0 == g).expect("a column group").1
+    crate::zkvm::prover::table::wvec::group_columns(g).trailing_zeros()
 }
 
 /// A component of Prog: 2^log_size bits at `base`.
