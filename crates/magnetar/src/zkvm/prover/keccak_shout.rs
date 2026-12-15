@@ -3,6 +3,8 @@
 //! of two 32-word banks. Intermediate rounds live only in the trace commitment.
 pub(super) mod lane;
 pub(crate) mod lookup;
+#[cfg(test)]
+mod census;
 use super::{
     inputs::ProverInputs,
     modules::{Module, Table},

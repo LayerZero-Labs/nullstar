@@ -943,52 +943,68 @@ mod tests {
     }
 
     /// The lane's footprint on the main transcript (V12.5, the census's method J13.3): the main verifier recorded on
-    /// fibonacci with one linked record, against the same proof without the lane, differs by exactly: σ_V, one draw of
+    /// Compare one linked record with the identical guest without a lane. The fork adds one draw of
     /// 4 elements first, with no grinding and loss 0 (no bad event); Mosaic's α, with δ_V's 4 words received before it
-    /// and seven more coefficients (the claim on U and the six on G's component W); and the trusted-advice slot's α,
+    /// and 11 or 17 more coefficients (U and 10 or 16 on W); and the trusted-advice slot's α,
     /// one more coefficient (the claim on T). Both α draw independent coefficients, loss 1 for any count (the
-    /// ledger's), so the main census's losses are unchanged; every other draw is equal in elements, grinding,
+    /// ledger's). Each additional G dimension adds one Mosaic round. Other draws agree in elements, grinding,
     /// freshness, challenge set and words received. The lane's own draws are `mldsa::link`'s census.
     #[test]
     fn the_linked_lane_changes_the_main_transcript_only_at_its_fork_and_join() {
         use crate::mldsa::lane::{LanePublic, LaneWitness, Set};
-        use crate::mldsa::v44::link;
         use crate::zkvm::prover::sites::{Draw, Field};
         use crate::zkvm::prover::testkit::census::record;
         type B = crate::pcs::hash::DefaultHash;
-        let (elf, config, fixture) = corpus_guest("fibonacci");
-        let (pk, mu, sig) = crate::mldsa::v44::tests::signed(0x5eed);
-        let trusted = link::trusted_advice(&[crate::mldsa::v44::batch::Call::new(pk, mu, sig, false)]);
-        let lane_w = LaneWitness::from_advice(Set::Mldsa44, &trusted, 0).unwrap();
-        let fixture = Fixture { trusted_advice: trusted.clone(), untrusted_advice: lane_w.verdict_words(), ..fixture };
-        let dir = scratch::<B>("mldsa-census");
-        let env = KeyEnv { scratch: &dir };
-        let build = || {
-            let (mut parts, _) = parts_from_elf::<B>(&elf, config, &fixture, STANDARD_PROVIDERS).unwrap();
-            let (_, encoding, carriers) = commit_trusted::<B>(&config, &trusted, &env);
-            add_trusted_advice::<B>(&mut parts, &trusted, &encoding, carriers);
-            parts
-        };
-        let plain = build();
-        let n_g = plain.slots.g.n_g;
-        let without = record(&plain).expect("the proof without the lane");
-        let mut parts = build();
-        attach_lane::<B>(&mut parts, LanePublic::new(Set::Mldsa44, 0), lane_w);
-        // W (2^21 bits) fits G's padding here: n_G, hence Mosaic's round count, is unchanged. A W that grows G adds
-        // n_G rounds of Mosaic's existing site, which the main census prices per n_G.
-        assert_eq!(parts.slots.g.n_g, n_g, "W within G's padding");
-        let with = record(&parts).expect("the proof with the lane");
-        let (with, without) = (with.main, without.main);
-        assert_eq!(with.len(), without.len() + 1, "one more draw on main: σ_V");
-        assert_eq!(with[0], Draw { elements: 4, field: Field::K, grind_bits: 0, fresh: false, received: 0 }, "σ_V first, after labels only");
-        let differ: Vec<usize> = (0..without.len()).filter(|&k| with[k + 1] != without[k]).collect();
-        // Mosaic's α (one independent coefficient per claim, loss 1 for any count: the ledger's) has eleven more
-        // elements, the claims on U and the ten on W (the ExpandA filter's four included), with δ_V's 4 words before
-        // it; the trusted-advice slot's α one more, the claim on T.
-        assert_eq!(differ.len(), 2, "two draws after σ_V differ: Mosaic's α and the trusted-advice slot's α");
-        let (a, t) = (differ[0], differ[1]);
-        assert_eq!(with[a + 1], Draw { elements: without[a].elements + 11, received: without[a].received + 4, ..without[a] }, "Mosaic's α");
-        assert_eq!(with[t + 1], Draw { elements: without[t].elements + 1, ..without[t] }, "the trusted-advice slot's α");
+        for set in Set::ALL {
+            // Keep the ELF's compiled memory map. The larger records need a guest
+            // with an 8192-byte T allocation. This test compares transcript shapes.
+            let (elf, config, fixture) = if set == Set::Mldsa44 {
+                corpus_guest("fibonacci")
+            } else {
+                let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../tests/fixtures/mldsa87-linked-guests/mldsa87-linked-m512-1");
+                crate::zkvm::prover::inputs::load_guest(&dir, None).unwrap()
+            };
+            // Preserve the positive control. A zero record is a negative case in each other variant.
+            let trusted = if set == Set::Mldsa44 {
+                let (pk, mu, sig) = crate::mldsa::v44::tests::signed(0x5eed);
+                crate::mldsa::v44::link::trusted_advice(&[crate::mldsa::v44::batch::Call::new(pk, mu, sig, false)])
+            } else {
+                vec![0u8; set.record_bytes()]
+            };
+            let lane_w = LaneWitness::from_advice(set, &trusted, 0).unwrap();
+            let fixture = Fixture { trusted_advice: trusted.clone(), untrusted_advice: lane_w.verdict_words(), ..fixture };
+            let dir = scratch::<B>("mldsa-census");
+            let env = KeyEnv { scratch: &dir };
+            let build = || {
+                let (mut parts, _) = parts_from_elf::<B>(&elf, config, &fixture, STANDARD_PROVIDERS).unwrap();
+                let (_, encoding, carriers) = commit_trusted::<B>(&config, &trusted, &env);
+                add_trusted_advice::<B>(&mut parts, &trusted, &encoding, carriers);
+                parts
+            };
+            let plain = build();
+            let n_g = plain.slots.g.n_g;
+            let without = record(&plain).expect("the proof without the lane");
+            let mut parts = build();
+            attach_lane::<B>(&mut parts, LanePublic::new(set, 0), lane_w);
+            let extra = parts.slots.g.n_g.checked_sub(n_g).unwrap();
+            let with = record(&parts).expect("the proof with the lane");
+            let (mut with, without) = (with.main, without.main);
+            assert_eq!(with.len(), without.len() + 1 + extra);
+            let alpha = without.iter().zip(&with[1..]).position(|(x, y)| x != y).unwrap();
+            // Skip only the extra degree-two rounds after G's original rounds.
+            for _ in 0..extra {
+                let d = with.remove(alpha + 2 + n_g);
+                assert_eq!(d, Draw { elements: 1, field: Field::K, grind_bits: 1, fresh: true, received: 2 });
+            }
+            assert_eq!(with[0], Draw { elements: 4, field: Field::K, grind_bits: 0, fresh: false, received: 0 }, "σ_V first, after labels only");
+            let differ: Vec<usize> = (0..without.len()).filter(|&k| with[k + 1] != without[k]).collect();
+            let added = if set.id() == 44 { 11 } else { 17 };
+            assert_eq!(differ.len(), 2, "two draws after σ_V differ: Mosaic's α and the trusted-advice slot's α");
+            let (a, t) = (differ[0], differ[1]);
+            assert_eq!(with[a + 1], Draw { elements: without[a].elements + added, received: without[a].received + 4, ..without[a] }, "Mosaic's α");
+            assert_eq!(with[t + 1], Draw { elements: without[t].elements + 1, ..without[t] }, "the trusted-advice slot's α");
+        }
     }
 
     /// Verify time with and without the lane on the same guest, repeated (warm): `PROFILE_REPS=60 cargo test --release

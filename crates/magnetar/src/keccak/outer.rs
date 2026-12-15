@@ -401,6 +401,25 @@ mod tests {
     use crate::protocol::{jt, TestRng};
 
     #[test]
+    fn fixed_equality_coordinates_inject_all_binary_residuals() {
+        let mut pivots = [0u128; 128];
+        let weights = eq_table(&equality_point(Vec::new()));
+        assert_eq!(weights.len(), 128);
+        for weight in weights {
+            let mut v = weight.to_raw();
+            while v != 0 {
+                let i = v.trailing_zeros() as usize;
+                if pivots[i] == 0 {
+                    pivots[i] = v;
+                    break;
+                }
+                v ^= pivots[i];
+            }
+            assert_ne!(v, 0, "dependent fixed equality weights");
+        }
+    }
+
+    #[test]
     fn tiled_axis_matches_zero_padded_dense_messages() {
         let mut rng = TestRng(7201);
         for len in [599usize, 4096, 4179, 8191] {

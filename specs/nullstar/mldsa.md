@@ -39,8 +39,8 @@ Nothing outside this lane changes. An image or batch without ML-DSA runs no V st
 μ = SHAKE256(SHAKE256(pk, 64) ‖ M′, 64)). The caller computes μ. In the zkVM that is guest code with the Keccak
 inline, proved like every other guest instruction.
 
-**Semantics are total, with one negligible exception.**
-- Every byte string gives a bit.
+**Verdict semantics and bounded sampling.**
+- The circuit specifies a verdict bit. The linked prover can fail to construct a witness on stream exhaustion.
 - Every comparison bit (hok, zok, acc, pos, eq, out) is constrained in both directions. A prover can no more force 0 on
   a valid signature than 1 on an invalid one.
 - The h columns are gated by hok, so a malformed hint stays satisfiable.
@@ -48,8 +48,11 @@ inline, proved like every other guest instruction.
   - an ExpandA entry with fewer than 256 accepted samples in 5 blocks: 2^-132.4 per entry, 2^-128.4 per pk for a
     random ρ. Such ρ exist, and finding one costs about 2^132 SHAKE128 evaluations;
   - SampleInBall needing a third block: 2^-575 per c̃.
-- On that event, the flags expA_ok and ball_ok are ANDed into out, so out = 0. This departs from FIPS 204 only on
-  these events, and only towards rejection.
+- On exhaustion the circuit's conjunction includes a false flag, so any satisfying assignment must have out = 0.
+  This implication does not prove a witness exists. The native reference returns `None` and the linked witness
+  builder returns an error. The application must fail closed, with no claim of a proved negative verdict. These
+  caps limit completeness relative to FIPS 204. The random-stream estimates above do not guarantee totality for
+  chosen inputs.
 
 **Standalone statement.** N′ calls (pk_j, μ_j, σ_j, out_j), padded to N = 2^b by duplicating call 0.
 - The verifier fixes N′ and ignores columns ≥ N′.
@@ -240,7 +243,7 @@ above (`f2`'s call layout). It has these parts:
 - **The Keccak GKR** (`keccak_gkr`). Only each permutation's input and output state are committed, in 128 slots per
   call. The 24 rounds are proved by a data-parallel GKR: per round, a degree-3 sumcheck for χ over (position, slot,
   call), then a degree-2 sumcheck for the θρπ wiring.
-- **The prime lane**, the statement claim, and one batched opening of the five claims.
+- **The prime lane**, the statement claim, and one batched opening of nine claims including four from the filter.
 
 All calls are valid ML-DSA-44 signatures. Proof sizes include the PCS opening. First, the earlier layout (2^23 bits per
 call) with the dense zerocheck prover (every table lifted to K after round 0, full eq table):
@@ -359,33 +362,33 @@ V12 replaces V9's H2 (a call Router over 476 load and store rows per call). The 
 through the CPU at all. They sit in trusted advice, which the verifier already holds a commitment to, and the lane
 proves an identity between W's statement region and that commitment. The guest reads each verdict with one load.
 
-**V12.1 Record layout.** Trusted advice T holds 2^b records of 4096 bytes (2^15 bits; 8192 for ML-DSA-87) from
-offset 0, and after them whatever the guest reads (the messages, V15). Record j is pk ‖ σ ‖ μ ‖ tr at the `STMT_*`
+**V12.1 Record layout.** Let s = STMT_LOG, 15 for default ML-DSA-44 and 16 for the other three variants. Trusted advice T holds 2^b records of 2^s bits from
+offset 0, and after them whatever the guest reads (the messages, V15). Record j is pk ‖ σ ‖ μ ‖ tr followed by M in V17, at the `STMT_*`
 byte offsets of `f2.rs`, tr = SHAKE256(pk, 64) (V15); from byte `STMT_OUT` to the end the record is
-0 (the circuit's statement region is zero there). T's bit 64w + o is bit o of the 8-byte little-endian word w, so bit y of record j is T's bit 2^15·j + y, the same
+0 (the circuit's statement region is zero there). T's bit 64w + o is bit o of the 8-byte little-endian word w, so bit y of record j is T's bit 2^s·j + y, the same
 index as W's statement bit y of call j. Record slots that the provider leaves zero are verified as all-zero calls,
 which the circuit accepts with out = 0 (V3 totality). The circuit forces bits 1..7 of byte `STMT_OUT` and every byte
 after it to zero, so through the identity a record with a nonzero tail has no satisfying W. b is declared by the
 program key and is a proof parameter, with 2^b records fitting in s_T (V12.5).
 
-**V12.2 The identity.** On the lane's transcript the verifier draws ρ = (ρ_y, ρ_c) ∈ K^(15+b). The prover sends
+**V12.2 The identity.** On the lane's transcript the verifier draws ρ = (ρ_y, ρ_c) ∈ K^(s+b). The prover sends
 t = T̃(ρ_y, ρ_c, 0, …, 0) and o = W̃_stmt(y_out, ρ_c), with y_out = 8·`STMT_OUT`. Both sides set
 
     v_W = t + eq(ρ_y, y_out) · o
 
 and W is opened at (ρ, v_W) and at ((y_out, ρ_c), o).
-v_W and o are claims on W (they join the lane's other claims on G's component W, V12.5); t is a slot claim on T, at a point with ρ_y as its first 15
+v_W and o are claims on W (they join the lane's other claims on G's component W, V12.5); t is a slot claim on T, at a point with ρ_y as its first s
 coordinates (ν then the word index), ρ_c next and zeros above, which goes to T's slot Mosaic in the main proof. As
 polynomials, the check says W_stmt(y, c) = T(y, c) + [y = y_out]·W_stmt(y_out, c) for every y, c < 2^b. At y = y_out it
-forces T's byte `STMT_OUT` bit 0 to be 0, and elsewhere W = T. Soundness error (15 + b)/|K|.
+forces T's byte `STMT_OUT` bit 0 to be 0, and elsewhere W = T. The multilinear identity has error at most (s + b)/|K|.
 
 **V12.3 Verdicts.** Untrusted advice U carries one 8-byte word per record, word j = out_j ∈ {0, 1}, from offset 0. The
 verifier draws ρ_ν ∈ K^6 and emits the claim Ũ(ρ_ν, ρ_c, 0, …, 0) = eq(ρ_ν, 0)·o on G's component U. This forces the
 whole word, not only its low bit, so a guest may read the word as a boolean. It needs U's declared length D ≥ 8·2^b.
 The host computes the verdicts natively and supplies them as untrusted advice before the guest runs.
 
-**V12.4 No router and no coverage.** The lane verifies every record slot below 2^b, and the guest can read only those
-verdicts, so there is nothing to route and nothing to cover. A guest that verifies one signature pays one LD. The
+**V12.4 No router and no coverage.** The lane constrains exactly the first 2^b verdict words. Other U words have no
+signature meaning. A relying party must pin a guest that checks every required index and the public outcome. A guest that verifies one signature pays one LD. The
 `MLDSA_VERIFY` opcode of V2 becomes optional syntax (a template that loads word j of U).
 
 **V12.5 Parameters, W and the transcript.**
@@ -407,23 +410,24 @@ verdicts, so there is nothing to route and nothing to cover. A guest that verifi
   build (`circuit::canonical` of the set's instance), never the caller's: neither the identity nor the transcript names the circuit, so a
   verifier handed another circuit (an empty one satisfies every W) would accept any verdict. The standalone
   `batch::verify` takes no circuit for the same reason.
-- **W is G's component W.** It holds 2^(21+b) bits, with W(o ‖ j) = bit o of 64-bit word j (U's form), placed
+- **W is G's component W.** It holds 2^(CALL_LOG+b) bits, with W(o ‖ j) = bit o of 64-bit word j (U's form), placed
   among G's components by size. W is committed with the trace before the main transcript forks the lane. The lane's
   sub-protocols therefore bind the constant label `W_IN_MAIN` where the standalone batch binds W's commitment bytes,
   because σ_V already depends on W's commitment.
 - **The lane's transcript.** The lane forks from the main chain at the frontend's start, after the commitment
-  exchange (G with W, and C_T's absorption): label `magnetar/piop/mldsa-lane/fork`, the bytes (set id, b), then σ_V. On its own
+  exchange (G with W, and C_T's absorption): label `magnetar/piop/mldsa-lane/fork`, the bytes (set id, b) with the V17 length suffix when present, then σ_V. On its own
   instance it runs:
-  1. the F2 lane, the Keccak GKR and the prime lane;
-  2. grinding for loss 21 + 2b;
+  1. the F2 lane, Keccak GKR, ExpandA filter and prime lane;
+  2. grinding for loss s + 6 + 2b;
   3. ρ and ρ_ν;
   4. the prover's t and o;
   5. the digest label and δ_V, the lane's last draw, after which the verifier requires the end of the lane's string.
 - **The join.** It comes after Shout and the Trees M join, before Mosaic. It labels the main chain, sends δ_V, and
   pushes under the pool tag `mldsa`:
   - the claim on U;
-  - the six claims on W (F2, prime, Keccak out, Keccak in, then v_W at ρ and o at (y_out, ρ_c)), as claims on
-    G's component W, each at a point of exactly 21 + b coordinates;
+  - 10 claims on W for set 44 or 16 for set 87. In order these are F2, prime, the first Keccak out and in,
+    the four filter claims, any additional Keccak and zero-region claims (V16), then v_W at ρ and o at
+    (y_out, ρ_c). Each point has CALL_LOG + b coordinates.
   - the slot claim on T.
 
   The order is the pool's, so it fixes the order of Mosaic's α coefficients.
@@ -431,7 +435,7 @@ verdicts, so there is nothing to route and nothing to cover. A guest that verifi
   Mosaic reduces W's claims with G's, so W costs no opening of its own.
 - **Concurrency.** The lane needs nothing of the main chain after σ_V, so the prover runs it beside the whole
   frontend.
-- **The proof frame.** It gains the lane's section after the M lanes' (u64 LE length, then the string), exactly
+- **The proof frame.** It gains the lane's section after any M, Trees M and compact Keccak sections (u64 LE length, then the string), exactly
   when the public input has the lane.
 - **The statement.** The instance digest already binds C_T, the program key (with the set) and the parameter set
   (with set and b), so the lane needs no statement digest of its own.
@@ -446,8 +450,8 @@ coefficients. That is the same argument as for the lane's claims on G. The lane'
 - **The proof** gains:
   - the lane section (the F2 lane, the Keccak GKR, the prime lane and the link: about 44 KB at b = 0 and 57 KB at
     b = 5);
-  - seven coefficients of Mosaic's α and one of T's slot α;
-  - G's growth by 2^(21+b) bits, at most one more Mosaic round per doubling of G.
+  - 11 or 17 coefficients of Mosaic's α and one of T's slot α;
+  - a W component of 2^(CALL_LOG+b) bits. Each doubling of the padded G adds one Mosaic round.
 - **The verifier**
   - no longer reads the signatures: it needs C_T's encoding, as for any trusted-advice proof;
   - spends about 17 ms on the lane (F2 8 ms, prime 7 ms, Keccak 1.4 ms, warm, 16 threads).

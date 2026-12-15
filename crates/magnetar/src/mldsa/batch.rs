@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The end-to-end batch proof (specs/nullstar/mldsa.md V5, V7): one commitment to W, the F2 lane, the Keccak GKR,
-//! the prime lane, the statement binding, and one batched opening of W for all five claims.
+//! the prime lane, the statement binding, and one batched opening of W for all 9 or 15 claims.
 //!
-//! **W.** 2^b calls × 2^21 bits ([`super::f2`]'s call layout), flat index x + 2^21·c. Calls beyond the statement's N′
+//! **W.** 2^b calls × 2^CALL_LOG bits ([`super::f2`]'s call layout), flat index x + 2^CALL_LOG·c. Calls beyond the statement's N′
 //! repeat call 0, in the statement as well (both sides pad the same way).
 //!
-//! **Transcript** (one jolt-transcript, prover and verifier): the statement digest (initial state) → W's commitment
-//! (`pcs::commit`) → the F2 lane → the Keccak GKR (`keccak_gkr`: out = Keccak-f(in) on every slot) → the prime lane → ρ (the statement point, after grinding for loss 15 + b) → W's
-//! batched opening at the F2 claim, the prime claim (BitZ's point with the region's CALL_LOG − 19 = 2 zero coordinates
-//! inserted) and the statement claim (ρ_y, region selector bits, ρ_c), whose value the verifier computes from the
-//! public statement. The opening is last: the backend checks the end of the proof.
+//! The transcript binds the statement and W commitment, then runs F2, Keccak GKR, the ExpandA filter
+//! and the prime lane. It samples ρ after grinding for loss STMT_LOG + b. The final opening includes the
+//! shared claims of [`verify_lanes`] and the statement claim at ρ, computed from public records. The backend
+//! checks the end of the proof.
 //!
-//! **What an accepted proof means.** On the extracted W, every call's statement region is the statement's bytes,
-//! the F2 circuit and the prime relations hold, so each call's out byte is FIPS 204's verdict on (pk, μ, σ)
-//! (V1, with the fixed-stream exception).
+//! The intended relation is the bounded-stream verification of V1 with V15's tr check. The fixed-length
+//! variant also checks μ from the message (V17). In the default variant μ is supplied by the caller.
 
 use super::f2::{Circuit, CALL_LOG, STMT_BASE, STMT_BYTES, STMT_LOG, STMT_MU, STMT_OUT, STMT_PK, STMT_SIG, STMT_TR, STMT_MSG};
 use super::params::*;
@@ -134,7 +132,7 @@ fn g_rho(b: usize) -> u32 {
 pub use crate::mldsa::lane::Report;
 
 /// W's commitment and the claims every mode opens it at: the F2 lane's, the prime lane's (full-W point) and the
-/// Keccak GKR's output and input claims, in that order.
+/// first Keccak GKR's output and input, followed by the filter and any remaining Keccak claims.
 pub(crate) struct Core<B: Pcs> {
     pub committer: WCommitter<B>,
     pub data: pcs::WProverData<B>,
@@ -171,7 +169,7 @@ pub(crate) fn prove_core<B: Pcs>(
 }
 
 /// The part of [`prove_core`] after W's commitment `com` (bound by its bytes, or by the label of a W committed
-/// elsewhere): the F2 lane, the Keccak GKR and the prime lane. Returns W's four claims, as [`verify_lanes`].
+/// elsewhere): the F2 lane, the Keccak GKR and the prime lane. Returns the shared W claims, as [`verify_lanes`].
 pub(crate) fn prove_lanes(
     tr: &mut crate::pcs::ProverChannel,
     com: &[u8],
@@ -229,7 +227,7 @@ pub(crate) fn verify_core<B: Pcs>(tr: &mut crate::pcs::VerifierChannel<'_>, b: u
 }
 
 /// The part of [`verify_core`] after W's commitment `com`, on any transcript: the F2 lane, the Keccak GKR and the
-/// prime lane. Returns W's four claims (points, values): F2, prime, Keccak out, Keccak in.
+/// prime lane. Returns 8 or 14 W claims including the filter and every Keccak region.
 pub(crate) fn verify_lanes<V>(tr: &mut V, com: &[u8], b: usize, circ: &Circuit) -> Result<(Vec<Vec<K>>, Vec<K>)>
 where
     V: crate::protocol::VerifierTr + crate::protocol::Labeled,
