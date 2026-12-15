@@ -107,7 +107,9 @@ python3 docs/security/artifacts/ledger_workloads.py --sites-dir "$report_build"
 (cd crates/magnetar && cargo test --locked --profile build-fast --target-dir "$report_build" --lib -- \
   live_compact_and_input_lookup_match_ledger fixed_equality_coordinates \
   the_lane_transcript_is_the_ledgers_census the_linked_lane_changes_the_main_transcript_only_at_its_fork_and_join \
-  shared_trace repeated_blocks_merge scaled_children_match_gate_products replayed_intervals_match_every_layer)
+  shared_trace repeated_blocks_merge scaled_children_match_gate_products replayed_intervals_match_every_layer \
+  cyclic_sumcheck_matches_literal_tables grouped_filter_matches_dense_transcript subset_folds_match_scalar_prime_sums \
+  trailing_states_match_literal_replay deferred_pages_match_literal_address_messages)
 ```
 
 Run the generic guest census as well. The large cases are ignored by
@@ -147,6 +149,20 @@ program["mldsa_lane"]["trace_layout"] = "shared-v1"
 path.write_text(json.dumps(program))
 PYTHON
 "$layout" ml "$report_build/shared-guest" > "$report_build/ml44m-16384-shared.json"
+ml_medium="$report_build/ml-medium"
+python3 - "$ml_medium" <<'PYTHON'
+import json, pathlib, sys
+sys.path.insert(0, "tools/fixture-guests/mldsa-linked")
+import fresh
+out = pathlib.Path(sys.argv[1])
+records = fresh.generate(out, 44, 8192)
+fresh.build(out, 44, 8192, records)
+path = out / "program.json"
+program = json.loads(path.read_text())
+program["mldsa_lane"]["trace_layout"] = "shared-v1"
+path.write_text(json.dumps(program))
+PYTHON
+"$layout" ml "$ml_medium" > "$report_build/ml44m-8192-shared.json"
 ml_large="$report_build/ml-large"
 python3 - "$ml_large" <<'PYTHON'
 import json, pathlib, sys

@@ -1,4 +1,4 @@
-"""Conditional, single-copy interactive sums at six measured guest layouts.
+"""Conditional, single-copy interactive sums at seven measured guest layouts.
 
 Run after the maintenance chain, with --sites-dir pointing at freshly exported
 akita.json, whir.json and flock-{slim,fast,ud}.json files. No use of the older separated flock runs.
@@ -30,6 +30,8 @@ CASES = {
                                shared_v1=[21, 18, 6]),
     "ml44m-16384-shared": dict(n=17, L=26, w=8, v=4, u=17, n_g=35, n_pre=30, b=14,
                                shared_v1=[21, 18, 6]),
+    "ml44m-8192-shared": dict(n=17, L=25, w=8, v=4, u=16, n_g=34, n_pre=29, b=13,
+                              shared_v1=[21, 18, 6]),
     "ml44m-16384": dict(n=17, L=26, w=8, v=4, u=17, n_g=36, n_pre=30, b=14),
     "slh-shake-128s-486": dict(n=26, L=28, w=12, v=9, u=29, n_g=36, n_pre=25, h=20),
 }

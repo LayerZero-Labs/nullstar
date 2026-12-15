@@ -3,7 +3,7 @@
 \paragraph{Review draft.}
 This supplement covers the experimental branch at
 the 2026-12-15 revision\par
-\noindent\texttt{add98062f171834765ed1afb1d9d05270a2cf468}.\par
+\noindent\texttt{0d0017502c9bb43da02de86d7bc908f78687e51e}.\par
 The comparison starts at the version 0.10 implementation. The intervening changes
 include the linked ML-DSA proof, the guest and benchmark tools and the prover
 kernels described below. The Reth control uses the separate fixtures from pull
@@ -130,6 +130,28 @@ proof hashes for 43 paired executions at the revisions named there. It is
 regression evidence for the sampled executions. It cannot establish underlying
 soundness or equivalence on all architectures.
 
+\paragraph{Working sets within a proof.}
+The cyclic quadratic prover stores each of the 25 lane words once.
+Byte lookups evaluate only the constant and quadratic coefficients needed
+for interpolation. A residual equality factor can multiply one input
+of a product and the linear term before the lookup, by distributivity.
+After six bit coordinates the first lane fold needs only thirteen triples.
+The prover restores identical copies before any copy coordinate is bound.
+It recycles storage across the 24 rounds of one instance.
+The ExpandA filter groups exactly equal acceptance and rank masks for
+three low rounds. The guest RAM prover defers initial words on untouched
+pages for ten local rounds. Both rebuild the folded values before any
+cross-group product. The security supplement gives the polynomial identities.
+
+The only ML-DSA data cached across proofs are public transform constants.
+A dot product has at most $2\cdot256$ summands below $2^{46}$. Its sum is
+below $2^{55}$, so signed 64-bit arithmetic also accommodates the constant
+and output adjustments. Inputs are range checked, and divisibility and
+quotient width are checked as before. The prime reshape uses byte subset
+sums of the actual challenge weights. All message, public-key and matrix
+hashes remain in the proof. The program-selected relation, layout and
+backend fix the verifier independently of these optimizations.
+
 \subsection{Costs and the next design}
 With the original layout the largest measured ML-DSA-44 proof used 16,384 fresh keys on flock Slim.
 It took 51.55 seconds to prove and 56.86 seconds including setup, assembly
@@ -152,10 +174,37 @@ respectively. The two profiles have different transcripts. The timing
 includes the full in-proof hash obligations of the message variant.
 Each number is a single sample. See \path{docs/notes/shared-trace.csv}.
 
-At 8,192 records an end-to-end target of 1,000 per second allows 8.192 seconds.
-With shared placement the permutation proof still took 9.154 seconds.
-Commitment, opening and prime work together took 6.847 seconds. Removing
-just one cost cannot close that gap. A future design can batch common
+\paragraph{Native CPU measurements.}
+The preceding shared measurements describe the earlier implementation
+and the Slim profile. The current prover on the same M4 Max, built for
+the host with thin LTO and one code generation unit, used flock Fast.
+A sequence of three 8,192-record proofs over disjoint signing keys took
+22.456 seconds in the prover, 94.7 ms in verification and 24.508 seconds
+through verification with setup and assembly. This gives 1,003 verified
+records per second across the sequence. Individual rates ranged from
+975 to 1,043. The three processes used 24.821 seconds from launch to
+exit, giving 990 per second. They produced 1,252,186 to 1,252,189 bytes
+each. Repeating the sequence on a clean build with identical executable
+text yielded 960 per second through verification, and a subsequent run
+yielded 914. Across four sequences including the initial measurement
+at 1,004, the rate was 969 through verification and 952 for whole processes.
+No rate is a worst-case bound. The build settings, PCS profile and prover
+all differ from the earlier 381 per second measurement. The matched
+comparisons and exact timing boundaries are in
+\path{docs/notes/native-prover.md}.
+
+With build settings held fixed, all 20 paired controls had matching
+proof digests. ML-DSA total times improved by factors of 1.07 to 1.17
+across three backends and sizes. SLH means were within 1\% in either
+direction. The two Reth blocks incurred 1.2 to 2.2\% longer mean times
+on flock Slim and WHIR, including runs with reversed order.
+These small samples leave the block regression open. Separate native
+release builds with only flock enabled on the candidate took 8.93 and
+15.35 seconds in total for these blocks and 2.11 seconds for 30 SLH
+signatures on Slim. Those four native controls including the small
+memory guest matched their development-build proof digests.
+
+A future design can batch common
 permutation work, reduce the amount of data committed per call and share
 binary-to-prime conversions. Any such change needs an explicit record of
 the public shape, exact equality of shared bits and disposal of every claim.

@@ -2,11 +2,11 @@
 
 ## Fresh public keys and 512-byte messages
 
-Use [fresh.py](fresh.py) to benchmark the V17 lane with independent keys and exact live
+Use [fresh.py](fresh.py) to benchmark the V17 lane or its shared V18 layout with independent keys and exact live
 counts, including non-power-of-two batches. Run from the repository root with Python 3.10+,
 Cargo and the Rust RV64 target in `rust-toolchain.toml`.
 
-The driver uses Flock Slim by default. Set `MAGNETAR_PCS=whir`, `flock` or `akita` for
+The driver uses Flock Slim by default. Set `MAGNETAR_PCS=whir`, `flock`, `flock-fast` or `akita` for
 a specific backend. When comparing binaries, use the same backend for both runs. The
 batch harness checks the backend, records, live count, slot count and proof digest. For
 Akita, `BINARY_SOURCE_CATALOG_CACHE` can point at a working copy of the pinned catalogs
@@ -22,7 +22,7 @@ python3 "$tool/check_fresh.py" "$bin"
 python3 "$tool/fresh.py" "$bin" --counts 4 5 --partition-control
 ```
 
-For the larger runs, allow tens of GiB of RAM. Each JSON line is one verified Flock Slim
+For the larger runs, allow tens of GiB of RAM. Each JSON line is one verified
 proof in a new process. `--first` selects a zero-based test key index. Counts in one command
 consume consecutive, disjoint ranges, limited by the generator to 32,768 records in total
 including skipped indices. Repeating a command replays the same corpus for comparisons.
@@ -91,6 +91,35 @@ This mode generates **no proof**. It times five passes over live records, rebuil
 stored tr and μ and counts permutations. It skips signature verification, statement hashing,
 public table evaluations and proof checking in the timed section. The record digest covers
 only live bytes here. The proof benchmark hashes the full padded input.
+
+## Measuring the native prover
+
+Build for the CPU that will prove the batch. This isolates the native release
+build in its own directory. It uses thin LTO and one codegen unit. The default
+enables Flock only. Add `--all-backends` to retain Akita and WHIR.
+
+```sh
+tool=tools/fixture-guests/mldsa-linked
+export RAYON_NUM_THREADS=16 MAGNETAR_M_LANE_THREADS=8
+bin=$(python3 "$tool/native.py" benchmark-runs/ml-native)
+MAGNETAR_PCS=flock-fast python3 "$tool/fresh.py" "$bin" \
+  --shared-trace --first 8192 --counts 8192 8192 8192 > benchmark-runs/ml-native/runs.jsonl
+```
+
+The optional `--pgo` flag on `native.py` needs the matching Rust toolchain's
+`llvm-tools-preview` component. It trains on a verified Flock Fast proof for
+keys 0 through 1,023. Keep those keys out of the timed runs. Never move a
+native build to a CPU missing the instructions of the build machine.
+
+`verified_per_second` uses the driver timer through verification. It includes
+assembly, commitment and key setup. `process_per_second` also includes startup,
+the driver's post-verification corpus and digest checks, and teardown. For a
+sequence, divide the total number of live records by the sum of the matching
+times. Fixture generation, guest compilation and signing are outside both
+timers. `prove_per_second` isolates `e2e::prove`. The Fast and Slim Flock
+profiles have distinct proof identities. Compare proof digests only within
+one profile on identical records. Public admission remains disabled.
+See the [fresh-key measurements](../../../docs/notes/native-prover.md).
 
 ## SDK guests
 

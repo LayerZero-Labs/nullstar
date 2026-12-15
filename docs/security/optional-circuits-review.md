@@ -1,5 +1,6 @@
 # Pre-merge review of optional circuits
 
+The native prover review targets `0d0017502c9bb43da02de86d7bc908f78687e51e` (2026-12-15).
 The reserved trace experiment targets add98062f171834765ed1afb1d9d05270a2cf468 (2026-12-15).
 The predecessor review below targets dfd06b92cdaff8675edb8d6c94ac5e08f44cf0d2 on the same date.
 The comparison begins at the 0.10 implementation pin
@@ -22,6 +23,46 @@ describes computation and statement boundaries. The
 reproduces the evidence and preview builds. The published pins stay on
 the merged implementation until the publication step.
 
+## Native prover follow-up
+
+The [measurements](../notes/native-prover.md) use the already defined Flock
+Fast profile with V18. The public statement, fixed input length, sampler
+limits, opening obligations, grinding rules and admission status stay in
+force. There is no signer-set cache or split hashing. An application still
+has to authenticate the input commitment and require the correct success
+and count outputs. The benchmark checks unique seeds outside the relation.
+
+The seven-layout inventory adds the 8,192-record geometry exported by the
+guest example. All six earlier entries and the seven backend inventories
+were identical after regenerating the ledger. For the new Fast row the
+trace and trusted advice logs are 27 and 22. The conditional single-copy
+interactive sum has log base two of −101.774378 before grinding. The
+seed loss 78,209,807 requires 27 bits. The checker refused changes to
+the selector, trace dimension and trace carrier count. The source checks
+now cover both the transform cache initializer and the challenge count.
+
+The security supplement derives the conditions under which repeated
+states, filter blocks and untouched pages can be combined. Differential
+tests compare full messages to literal evaluations, exercise copy ordering,
+tamper with padding and reject false claims. The proof contains every
+original verifier check. These tests do not prove the underlying fork
+and extraction assumptions or replace independent review.
+
+At this pin 533 library tests passed, with 33 ignored. All 45
+`fs_census_jolt` tests passed with the ignored cases enabled. Each
+backend compiled as the only enabled PCS. Both ML-DSA parameter sets
+passed the padded fresh-key and forged-verdict checks. The default
+test suite also exercises replay and a one-bit mutation at the last
+repeated slot for all four variants.
+
+All 20 [matched pairs](../notes/native-controls.csv) covering ML-DSA,
+SLH, the ordinary memory guest and Reth produced identical SHA-256
+proof digests within each pair. Four further Flock Slim controls
+reproduced their digests under native release settings. Switching
+between Flock Fast and Slim deliberately changes the PCS identity.
+The [profile comparison](../notes/native-profiles.csv) checks the two
+identities separately.
+
 ## Shared trace follow-up
 
 [V18](../../specs/nullstar/mldsa.md#v18-shared-trace-layout-experimental)
@@ -32,7 +73,7 @@ permutation and verdict checks is unchanged. The security supplement
 gives the projection from an extracted assignment and the argument for
 permuting the opening points. The Boolean reshape includes all shared bits.
 
-The inventory now covers six layouts and seven profiles, including shared
+The earlier inventory covered six layouts and seven profiles, including shared
 16,384 and 32,768 record shapes. The latter uses 29 trace carrier variables
 and 24 trusted carrier variables. The fresh-stream seed loss integer is
 307,598,771 with 29 bits of grinding. At 16,384 those values are

@@ -3,7 +3,7 @@
 \paragraph{Pre-merge review.}
 This supplement describes the candidate checked at
 the 2026-12-15 revision\par
-\noindent\texttt{add98062f171834765ed1afb1d9d05270a2cf468}.\par
+\noindent\texttt{0d0017502c9bb43da02de86d7bc908f78687e51e}.\par
 The earlier sections retain their historical scopes. The candidate adds evidence to
 Section~\ref{sec:keccak-profile} and covers the linked ML-DSA code merged after the
 Keccak pin. The acceptance path used here is \texttt{verify\_unadmitted}. Public
@@ -110,6 +110,38 @@ identity and fork label. The verifier reconstructs the placement before using
 the trace. The map adds no auxiliary evaluation, witness-selected offset or
 challenge. The loss calculation uses the actual Mosaic dimension and PCS rows.
 It retains all previous extraction, fork and application hypotheses.
+
+\subsection{Prover shortcuts and their boundaries}
+These changes concern honest generation only. They introduce no new
+claim, challenge, nonce choice or verifier-selected witness subset.
+For a cyclic layer let $b_i$ denote a word in a five-cycle. The three
+columns are $b_{i+1}, b_{i+2}, b_i+b_{i+2}$. For each of the first
+eleven coordinates the residual copy weight multiplies the entire
+line polynomial. Equal source states have equal deterministic successors.
+After checking equality of all 25 input words, we may keep one
+representative and add the corresponding weights. We restore all copies
+in their original positions before binding a copy variable. At a singular
+interpolation point the prover uses the complete reference path.
+The global endpoint and every wiring check still refer to the full table.
+
+In the ExpandA filter, each block of eight samples lies within an entry.
+Its weight is constant on those three low coordinates. Equal acceptance
+and rank masks make the other factors identical as polynomials, so we
+can add the weighted sample vectors before evaluating the first three
+messages. Equality compares all nine bytes. An all-zero acceptance mask
+vanishes throughout these rounds. Before a block can meet a different
+block, all factors are re-evaluated at the actual three challenges from
+the original witness, including the padding bits. The verifier checks the
+original filter claim, openings and rank conditions.
+
+In guest RAM, an aligned page containing no trace address has identically
+zero read indicator throughout its ten local address rounds. Every term
+of this address sumcheck contains that indicator. This accounts for
+both siblings, the mask terms and the leading coefficients. We insert the
+delayed initial values folded at precisely those ten challenges before
+the first cross-page round. A page-index collision can retain extra pages
+only. Reusing this shortcut in a sumcheck with an independent value term
+would require a separate argument.
 
 \subsection{Concurrent forks}
 Lemma~\ref{lem:fork-join} describes two serial lanes. In the candidate, compact
@@ -231,6 +263,7 @@ Guest & Carriers & Frontend & Akita & WHIR R & flock Slim\\
 Reth 26439257 & 26, 21 & $-102.75$ & $-102.75$ & $-102.75$ & $-102.75$\\
 Reth 26447715 & 27, 21 & $-102.75$ & $-102.75$ & $-102.75$ & $-102.75$\\
 ML-DSA-44, 16,384 & 29, 23 & $-100.79$ & $-100.79$ & $-100.79$ & $-100.79$\\
+ML-DSA-44 shared 8k & 27, 22 & $-101.78$ & $-101.78$ & $-101.78$ & $-101.78$\\
 ML-DSA-44 shared 16k & 28, 23 & $-100.79$ & $-100.79$ & $-100.79$ & $-100.79$\\
 ML-DSA-44 shared 32k & 29, 24 & $-99.80$ & $-99.80$ & $-99.80$ & $-99.80$\\
 SLH, 486 & 29, 18 & $-116.15$ & $-114.29$ & $-110.85$ & $-110.34$\\
@@ -247,7 +280,12 @@ term also dominates the two block sums. For SLH, flock Fast
 (the measured profile) gives $-110.08$. Other entries are projections on
 the same public geometry. No proof on those rows is implied.
 
-The shared rows use 16,384 and 32,768 records. At the larger size
+At 8,192 records on the shared layout, the measured flock Fast profile
+gives $-101.774378$ including the two PCS roles. Here the two field
+numerators are 4780 and 155. The seed loss integer $78{,}209{,}807$
+and its $9/8$ multiple both fit in 27 bits.
+The prover uses the same verification equations for every key.
+At 32,768 records
 $\log_2\kappa_0\simeq-99.803526$ and the field loss sums are 5163
 over the binary extension and 165 over the prime field. The seed
 event is charged $307{,}598{,}771$ with a 29-bit nonce. Its $9/8$

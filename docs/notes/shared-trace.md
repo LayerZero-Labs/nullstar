@@ -1,5 +1,8 @@
 # Sharing reserved trace space across binary circuits
 
+See [native proving](native-prover.md) for the subsequent prover changes,
+matched controls and timing on the shared layout.
+
 ## What the implementation takes from other provers
 
 The comparison criterion is verified time on the same guest, keys, messages,

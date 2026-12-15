@@ -30,6 +30,9 @@ research comparison only. It would require extra public inputs and linear verifi
 [Measurements](mldsa-fresh-keys.csv) · [Run the benchmark](../../tools/fixture-guests/mldsa-linked/README.md) ·
 [Prior art and license record](mldsa-related-work.md) · [Current relation](../../specs/nullstar/mldsa.md)
 
+Later [native measurements](native-prover.md) use V18 and include separate
+proof, through-verification and process timers.
+
 ## What was actually proved
 
 The [driver](../../crates/magnetar/src/bin/mldsa_fresh_bench.rs) runs the linked V17 lane,
