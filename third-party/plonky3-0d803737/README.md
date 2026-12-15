@@ -16,6 +16,8 @@
 - **Prover-only changes:** `local-prover.diff`, kept apart from `local.diff` because they change no transcript, proof or
   verifier computation, so the backend's protocol identity (which binds `local.diff`) does not move. Each is marked
   `NULLSTAR FORK` in the source:
+  - `p3-binary-dft` uses explicit loops for the Poly64 NEON butterflies to keep independent
+    pairs in registers across compiler builds. The inverse runs the same arithmetic in reverse order.
   - `p3-merkle-tree`: `MerkleTree::{take_leaves, put_leaves}` (added for the WHIR prover), so the WHIR prover can
     release the committed codeword between the commitment and the opening and put back a bit-identical re-encoding
     (`WhirKey::residency`).
