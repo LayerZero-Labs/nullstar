@@ -101,12 +101,12 @@ and permutation counts, and each proof verifies against its own key.
 
 The low-level tests and this review do not replace independent review
 of the guest, module provider, commitment extraction or concurrent forks.
-Admission remains closed. See the [measurements](../notes/keccak-endpoints.md)
+Admission remains closed. See the [measurements](../notes/prover-optimizations.md)
 for exact timing boundaries and proof identity comparisons.
 
 ## Native prover follow-up
 
-The [measurements](../notes/native-prover.md) use the already defined Flock
+The [measurements](../notes/signature-aggregation.md) use the already defined Flock
 Fast profile with V18. The public statement, fixed input length, sampler
 limits, opening obligations, grinding rules and admission status stay in
 force. There is no signer-set cache or split hashing. An application still
@@ -136,19 +136,19 @@ passed the padded fresh-key and forged-verdict checks. The default
 test suite also exercises replay and a one-bit mutation at the last
 repeated slot for all four variants.
 
-All 20 [matched pairs](../notes/native-controls.csv) covering ML-DSA,
+All 20 [matched pairs](../notes/measurements/native-controls.csv) covering ML-DSA,
 SLH, the ordinary memory guest and Reth produced identical SHA-256
 proof digests within each pair. Four further Flock Slim controls
 reproduced their digests under native release settings. Switching
 between Flock Fast and Slim deliberately changes the PCS identity.
-The [profile comparison](../notes/native-profiles.csv) checks the two
+The [profile comparison](../notes/measurements/native-profiles.csv) checks the two
 identities separately.
 
 ## Shared trace follow-up
 
 [V18](../../specs/nullstar/mldsa.md#v18-shared-trace-layout-experimental)
 selects the placement through the pinned program key and proof parameters.
-The [new measurements](../notes/shared-trace.md) have a separate proof
+The [new measurements](../notes/signature-aggregation.md#shared-trace-layout) have a separate proof
 identity. The direct link between the trusted input, Boolean, prime,
 permutation and verdict checks is unchanged. The security supplement
 gives the projection from an extracted assignment and the argument for
@@ -186,9 +186,9 @@ the experimental verifier. Admission stays closed.
 | Are the previous guest ledgers reproducible? | The standard grid covers 330,801 configurations, 533,217,263 squeeze runs and 533,372,309 physical addresses. The worst modeled rate is 2⁻¹²⁸. | The public grid predates the optional signature and Keccak compositions. |
 | Do the new Keccak site formulas describe the verifier? | The [live test](../../crates/magnetar/src/zkvm/prover/keccak_shout/census.rs) checks a table of eight entries, the input lookup and their boundary messages. Binary elimination verifies rank 128 for the fixed equality weights. The formula checks 3,200 lookup shapes and 25 compact sizes. | The grid checks arithmetic. One recorded fixture cannot certify every layout, every program key or the correctness of the underlying reduction. |
 | Does ML-DSA use the modeled transcript? | All [four live lane tests](../../crates/magnetar/src/mldsa/link/tests.rs) at b = 0, 1, 2 and the four-way main transcript comparison passed. The [ledger](mldsa-ledger.md) checks 82 linked shapes and reproduces all 20 stored cases. | Larger b values use the source-anchored model. Some exceed backend limits. |
-| What was measured? | The [layout example](../../crates/magnetar/examples/guest_layout.rs) assembled the two Reth workloads, the 16,384-record set 44 fixed-message guest and the 486-record SLH guest. The largest ML-DSA corpus reproduced the recorded SHA-256. | Slot sizes are public input to a projection. Proving these sizes with every backend was outside this review. |
+| What was measured? | The [layout example](../../crates/magnetar/examples/security/guest_layout.rs) assembled the two Reth workloads, the 16,384-record set 44 fixed-message guest and the 486-record SLH guest. The largest ML-DSA corpus reproduced the recorded SHA-256. | Slot sizes are public input to a projection. Proving these sizes with every backend was outside this review. |
 | Do live PCS schedules match? | The [workload checker](artifacts/ledger_workloads.py) compares 15 Akita rows, 162 WHIR rows and recomputes 102 flock rows. All 28 workload/profile projections reproduced the [inventory](artifacts/ledger-workloads.json). | Akita uses the catalog and existing SIS evidence. WHIR uses the saved reference schedules. Flock uses fresh combined runs. These checks assume each backend's extraction conditions. |
-| Did the optimized prover change the examples? | All 43 [paired comparisons](../notes/optional-circuits.csv) have identical proof lengths and SHA-256 digests. The branch passed 510 default library tests, with 33 ignored by default, and seven additional selected tests. | The pairs compare the revisions named in the CSV. Identical honest proofs cannot rule out a dishonest proof. |
+| Did the optimized prover change the examples? | All 43 [paired comparisons](../notes/measurements/optional-circuits.csv) have identical proof lengths and SHA-256 digests. The branch passed 510 default library tests, with 33 ignored by default, and seven additional selected tests. | The pairs compare the revisions named in the CSV. Identical honest proofs cannot rule out a dishonest proof. |
 
 The separate generic [Jolt census](../../crates/magnetar/tests/fs_census_jolt.rs)
 passed all 45 checks, including the eight normally ignored cases at 2²²
@@ -254,10 +254,10 @@ end-to-end theorem here and the exponent is not a measured attack cost.
 ## Successor design
 
 Keep the current verifier available for comparative tests. The throughput
-budget in [the measurements](../notes/optional-circuits.md#what-the-timing-rules-out)
+budget in [the measurements](../notes/signature-aggregation.md#throughput-budget)
 motivates the structural work even if every review item above closes.
 
-Start with the [committed-record design](../notes/mldsa-fresh-keys.md#design-a--preserve-committed-records).
+Start with the [committed-record design](../notes/signature-aggregation.md#committed-records).
 An optional module should declare its public dimensions, column locations,
 session labels, input/output relation and complete list of claims in a
 versioned program description. The verifier derives these from the program

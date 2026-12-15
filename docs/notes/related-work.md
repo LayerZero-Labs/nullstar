@@ -1,6 +1,6 @@
 # What transfers to Nullstar from other provers
 
-Design review for [fresh-key ML-DSA aggregation](mldsa-fresh-keys.md), December 2026.
+Design review for [fresh-key ML-DSA aggregation](signature-aggregation.md#committed-records), December 2026.
 I compared the statements, data layouts and work assigned to each party. I did not run the
 other provers. Their timings below come from the cited authors. The comparisons use RISC Zero
 for “RISC”. The SLH and Ethereum benchmarks remain independent workloads.
@@ -8,7 +8,7 @@ for “RISC”. The SLH and Ethereum benchmarks remain independent workloads.
 ## The most relevant ML-DSA result
 
 Zhang and Zhang, [Aggregating ML-DSA Signatures Without Recursion](https://eprint.iacr.org/2026/2936)
-([paper](https://opencryptology.org/2026/2936.pdf), §§3, 7, Tables 6–8), use independent keys and
+([paper](https://opencryptology.org/2026/2936.pdf), ``3, 7, Tables 6–8), use independent keys and
 empty contexts. At 32,768 signatures on 16 Zen 5 cores with SMT and AVX2, they report the following
 medians. Their verifier timing explicitly separates uncached keys from cached ones.
 
@@ -87,22 +87,22 @@ would need its own encoding, randomness order and soundness accounting.
 [Hotwire](https://eprint.iacr.org/2026/3226) replaces tuple fingerprints between unordered tables
 with one-hot pointers. Our [linked ML-DSA lane](../../crates/magnetar/src/mldsa/link.rs) already
 knows the exact record index of every verdict. Keep the direct evaluation link. Hotwire is more
-relevant if a future [SLH](slh-dsa-128s.md) circuit compacts variable-length WOTS+ chains into
+relevant if a future [SLH](signature-aggregation.md#slh-dsa-shake-128s) circuit compacts variable-length WOTS+ chains into
 an unordered pool. Compare it with a deterministic prefix layout that proves chain lengths,
-continuity and endpoint coverage. For [Reth](prover-workloads.md#ethereum-block-proving), measure
+continuity and endpoint coverage. For [Reth](prover-optimizations.md#backend-and-ethereum-controls), measure
 the existing router and join stalls on block fixtures independently. No signature aggregation
 runs inside the block guest.
 
 ## Implemented follow-up
 
-The [shared trace experiment](shared-trace.md) uses a permutation of the
+The [shared trace experiment](signature-aggregation.md#shared-trace-layout) uses a permutation of the
 opening coordinates to pack a fixed free block of each invocation together.
 This handles a restricted stacking case from the Jagged design space on the
 existing PCS seam. The same experiment measures exact equality reuse on
 packed words and scale absorption in byte lookups.
 
 For a future variable-length operation table, the mirror test in
-[Hotwire, §4](https://eprint.iacr.org/2026/3226) checks a chunk polynomial
+[Hotwire, `4](https://eprint.iacr.org/2026/3226) checks a chunk polynomial
 at r and its coordinate-wise complement. In characteristic two a one-hot
 chunk gives product ∏ᵢ rᵢ(1+rᵢ). To use this in Nullstar, bind both point
 evaluations to the same committed chunk and account for the random identity
@@ -110,14 +110,37 @@ test, row gate, live-set coverage, uniqueness of writes and ordering. A
 successful one-hot check alone cannot authenticate a read or its previous
 write. This branch keeps the ordered memory proof and all input loads.
 
+## Keccak endpoints and sig-agg
+
+The comparison used [sig-agg at 942f356](https://github.com/LayerZero-Labs/sig-agg/tree/942f356db64a1db1a85504f5efaec057e1697f7f),
+especially the [wired GKR implementation](https://github.com/LayerZero-Labs/sig-agg/blob/942f356db64a1db1a85504f5efaec057e1697f7f/src/slh/gkr_wired.rs).
+The useful ideas were to open only the endpoints, fold live copies
+together and route a previous digest directly to its consumer. This
+implementation factors Nullstar's own ML-DSA Keccak reduction into a
+shared module. It keeps the original low-degree rounds and authenticates
+the variable wiring in the CPU and lookup proof. The message digest is
+computed inside the proved execution. Timings with different message
+lengths, verifier-side hashes or chain hints are not comparable.
+
+The SLH implementation follows the
+[FIPS 205](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf)
+pure SHAKE-128s profile with 512-byte messages and empty context.
+
+No sig-agg code or assets were copied. At that revision the
+[manifest](https://github.com/LayerZero-Labs/sig-agg/blob/942f356db64a1db1a85504f5efaec057e1697f7f/Cargo.toml)
+lists MIT OR Apache-2.0 under `workspace.package`. The root package
+does not inherit that field or declare a license, and the tree has
+no root license file. This review made no assumption of reuse rights
+for the root package.
+
 ## Source and license record
 
-The new harness, measurements, design and tile calculation are original work in this repository.
+The harness, measurements and tile calculation are original work in this repository.
 No third-party implementation, test vectors, figures or snippets were copied or adapted from the
 reviewed projects or papers. No dependencies were added. The tile calculation uses Nullstar’s
 existing [transpose](../../crates/magnetar/src/zkvm/witness.rs) and
 [weighted bit sums](../../crates/magnetar/src/field/bit_sums.rs). The input generator already
-uses RustCrypto. Existing dependencies and their notices are unchanged.
+uses RustCrypto. The vendored WHIR change is recorded below.
 
 | Reviewed source revision | License evidence at that revision |
 |---|---|
@@ -130,3 +153,18 @@ For future imports, check the exact file and any upstream credits at a pinned re
 Record the source, selected license, copyright and modifications, carry required license and
 NOTICE text, and check compatibility before landing a port. The links above document the
 reviewed revisions only.
+
+[Binius64](https://github.com/binius-zk/binius64/blob/main/ARCHITECTURE.md) and
+[Flock](https://eprint.iacr.org/2026/1329) informed the comparison of packed
+binary computation and repeated linear operations. The
+[Binius64 README](https://github.com/binius-zk/binius64/blob/main/README.md#license)
+declares Apache-2.0 OR MIT. This was a design reference.
+
+The WHIR optimization modifies the
+existing vendored [Plonky3 code](../../third-party/plonky3-0d803737/binary-dft/src/butterfly/poly64/neon.rs)
+at upstream commit `0d803737b681774186cd283b1fd2d8e493655c82`. It is dual
+licensed under [MIT](../../third-party/plonky3-0d803737/LICENSE-MIT) or
+[Apache-2.0](../../third-party/plonky3-0d803737/LICENSE-APACHE).
+See the [modification notice](../../third-party/plonky3-0d803737/MODIFICATIONS.md)
+and [prover patch](../../third-party/plonky3-0d803737/local-prover.diff).
+The protocol-bound `local.diff` is unchanged.

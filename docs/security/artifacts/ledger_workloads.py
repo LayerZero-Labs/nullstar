@@ -258,4 +258,8 @@ if __name__ == "__main__":
     if args.write:
         RESULT.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
     assert data == json.loads(RESULT.read_text()), "stale workload inventory"
-    print("Reproduced", len(data["cases"]), "guest layouts and", len(data["profiles"]), "profiles")
+    print("Reproduced", len(data["cases"]), "modeled cases and", len(data["profiles"]), "profiles.")
+    if args.layout_dir:
+        print("Matched", len(data["cases"]), "exported guest layouts.")
+    else:
+        print("Guest layouts unchecked. Supply --layout-dir to check exported layouts.")

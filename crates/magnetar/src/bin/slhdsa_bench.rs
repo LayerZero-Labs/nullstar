@@ -3,7 +3,7 @@
 use magnetar::{
     pcs::{self, Pcs, WithBackend},
     runtime::measure,
-    zkvm::prover::{assemble, e2e, inputs::load_guest, keccak_shout, templates},
+    zkvm::prover::{assemble, e2e, inputs::load_guest, keccak_shout, modules::Module},
 };
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -14,50 +14,58 @@ static ALLOCATOR: magnetar::runtime::pool::RoomAllocator = magnetar::runtime::po
 
 const RECORD_BYTES: usize = 32 + 512 + 7856;
 // 5 H_msg, 14 FORS paths, 3 FORS compression blocks and 7 hypertree layers.
-// The WOTS+ chains add up to 15 calls per digit, including the checksum.
 const FIXED_CALLS: usize = 5 + 14 * 13 + 3 + 7 * (5 + 9);
-const MAX_CALLS: usize = FIXED_CALLS + 7 * 35 * 15;
+// As in slhdsa/build.py, each layer takes c + 45 - digit_sum_base16(c)
+// WOTS+ steps. At the largest checksum c = 480 this reaches 510.
+const MAX_CALLS: usize = FIXED_CALLS + 7 * 510;
 
 struct Bench {
     dir: PathBuf,
     trace_only: bool,
-    checked: bool,
-    gkr: bool,
-    shake: bool,
+    module: Module,
     fast: bool,
     test_binding: bool,
 }
 
-fn main() -> pcs::Result<()> {
-    let mut args = std::env::args_os().skip(1);
+fn parse(mut args: impl Iterator<Item = std::ffi::OsString>) -> pcs::Result<Bench> {
     let usage =
         "usage: slhdsa_bench GUEST [--trace-only] [--checked-stores] [--gkr|--shake] [--flock-fast] [--test-binding]";
-    let mut bench = Bench {
-        dir: args.next().ok_or(usage)?.into(),
-        trace_only: false,
-        checked: false,
-        gkr: false,
-        shake: false,
-        fast: false,
-        test_binding: false,
-    };
+    let (mut checked, mut gkr, mut shake) = (false, false, false);
+    let dir = args.next().ok_or(usage)?.into();
+    let (mut trace_only, mut fast, mut test_binding) = (false, false, false);
     for flag in args {
         match flag.to_str() {
-            Some("--trace-only") => bench.trace_only = true,
-            Some("--shake") => bench.shake = true,
-            Some("--gkr") => bench.gkr = true,
-            Some("--checked-stores") => bench.checked = true,
-            Some("--flock-fast") => bench.fast = true,
-            Some("--test-binding") => bench.test_binding = true,
+            Some("--trace-only") => trace_only = true,
+            Some("--shake") => shake = true,
+            Some("--gkr") => gkr = true,
+            Some("--checked-stores") => checked = true,
+            Some("--flock-fast") => fast = true,
+            Some("--test-binding") => test_binding = true,
             _ => return Err(format!("unknown flag {flag:?}").into()),
         }
     }
-    if bench.shake && (bench.checked || bench.gkr) {
-        return Err("--shake selects its own endpoint Shout profile".into());
-    }
-    if bench.test_binding && bench.trace_only {
+    let module = match (shake, gkr, checked) {
+        (true, false, false) => Module::KeccakGkrShake,
+        (true, _, _) => return Err("--shake selects its own endpoint Shout profile".into()),
+        (false, false, false) => Module::KeccakShout,
+        (false, false, true) => Module::KeccakCheckedStore,
+        (false, true, false) => Module::KeccakGkrShout,
+        (false, true, true) => Module::KeccakGkrCheckedStore,
+    };
+    if test_binding && trace_only {
         return Err("--test-binding needs a proof".into());
     }
+    Ok(Bench {
+        dir,
+        trace_only,
+        module,
+        fast,
+        test_binding,
+    })
+}
+
+fn main() -> pcs::Result<()> {
+    let bench = parse(std::env::args_os().skip(1))?;
     if bench.fast {
         bench.run::<pcs::flock::FlockFast>()
     } else {
@@ -127,32 +135,16 @@ impl WithBackend for Bench {
         };
         let metadata = std::fs::read(self.dir.join("program.json"))?;
         let start = Instant::now();
-        let capacity = (config.max_untrusted_advice_size as usize - offset) / 512;
-        let (provider, calls) = if self.shake || self.gkr {
-            keccak_shout::prepare_reserved(&elf, &config, &mut fixture, offset, 1 << 30, capacity)?
-        } else {
-            keccak_shout::prepare(&elf, &config, &mut fixture, offset, 1 << 30)?
-        };
+        let (provider, calls) = keccak_shout::prepare_profile(
+            self.module,
+            &elf,
+            &config,
+            &mut fixture,
+            offset,
+            1 << 30,
+        )?;
         let discovery_s = start.elapsed().as_secs_f64();
-        let provider = if self.checked {
-            provider.checked_stores()
-        } else {
-            provider
-        };
-        let provider = if self.shake {
-            provider.shake_blocks()
-        } else if self.gkr {
-            provider.endpoint_gkr()
-        } else {
-            provider
-        };
-        let providers: &[&dyn templates::TemplateProvider] = &[
-            &provider,
-            &templates::virt::Virtual,
-            &templates::system::System,
-            &templates::traps::Traps,
-            &templates::atomic::Atomics,
-        ];
+        let providers = &provider.providers();
         let commitment =
             assemble::TrustedCommitment::<B>::new(&config, &fixture.trusted_advice, &env)?;
         let program = assemble::Preprocessed::<B>::full_from_json(&elf, &metadata, providers)?;
@@ -184,13 +176,21 @@ impl WithBackend for Bench {
         {
             return Err("invalid verdict or permutation count".into());
         }
+        let [table] = parts.public().modules else {
+            return Err("expected one Keccak table".into());
+        };
+        let profile = match table.module {
+            Module::KeccakGkrShake => "shake-v1",
+            Module::KeccakGkrShout | Module::KeccakGkrCheckedStore => "endpoint-v1",
+            Module::KeccakShout | Module::KeccakCheckedStore => "compact-v1",
+        };
         let mut report = json!({
             "backend": if self.fast { "flock-fast" } else { B::ID.name() },
-            "keccak_profile": if self.shake { "shake-v1" } else if self.gkr { "endpoint-v1" } else { "compact-v1" },
-            "binding": if self.checked { "checked-stores" } else { "shout" },
+            "keccak_profile": profile,
+            "binding": if table.module.shout() { "shout" } else { "checked-stores" },
             "m_table_log": facts.l, "count": count, "message_bytes": 512,
             "records_sha256": corpus, "elf_sha256": sha256(&elf),
-            "calls": calls, "padded_calls": if self.shake || self.gkr { capacity } else { calls.next_power_of_two() },
+            "calls": calls, "padded_calls": 1usize << table.log_entries,
             "active_rows": facts.halt_cycle + 1, "padded_rows": 1usize << facts.n,
             "ram_words": 1usize << facts.l_ram, "trace_bytes": parts.slots_w.words.len() * 16,
             "discovery_s": discovery_s,
@@ -262,5 +262,30 @@ impl WithBackend for Bench {
         }
         println!("{report}");
         Ok(())
+    }
+}
+
+#[test]
+fn keccak_profile_is_unambiguous() {
+    let profile = |flags: &str| {
+        parse(
+            std::iter::once("guest")
+                .chain(flags.split_whitespace())
+                .map(Into::into),
+        )
+        .map(|b| b.module)
+    };
+    for (flags, module) in [
+        ("", Module::KeccakShout),
+        ("--checked-stores", Module::KeccakCheckedStore),
+        ("--gkr", Module::KeccakGkrShout),
+        ("--gkr --checked-stores", Module::KeccakGkrCheckedStore),
+        ("--checked-stores --gkr", Module::KeccakGkrCheckedStore),
+        ("--shake", Module::KeccakGkrShake),
+    ] {
+        assert_eq!(profile(flags).unwrap(), module);
+    }
+    for flags in ["--shake --checked-stores", "--gkr --shake", "--shake --gkr"] {
+        assert!(profile(flags).is_err());
     }
 }

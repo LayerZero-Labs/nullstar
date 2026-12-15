@@ -5,7 +5,6 @@ use crate::zkvm::prover::{
     assemble,
     sites::{self, Recorder},
     stage::spartan,
-    templates,
     types::Pool,
 };
 
@@ -49,19 +48,13 @@ fn live(shake: bool) {
     let dir = tempfile::tempdir().unwrap();
     let (elf, config, mut fixture) =
         super::tests::duplicate_with_suffix(dir.path(), if shake { 8 } else { 0 });
-    let (provider, _) = prepare(&elf, &config, &mut fixture, 0, 10000).unwrap();
-    let provider = if shake {
-        provider.shake_blocks()
+    let module = if shake {
+        Module::KeccakGkrShake
     } else {
-        provider
+        Module::KeccakShout
     };
-    let providers: &[&dyn TemplateProvider] = &[
-        &provider,
-        &templates::virt::Virtual,
-        &templates::system::System,
-        &templates::traps::Traps,
-        &templates::atomic::Atomics,
-    ];
+    let (provider, _) = prepare_profile(module, &elf, &config, &mut fixture, 0, 10000).unwrap();
+    let providers = &provider.providers();
     let (guest, _) =
         assemble::parts_from_elf::<FlockFast>(&elf, config, &fixture, providers).unwrap();
     let public = guest.public();

@@ -127,10 +127,12 @@ required-features = ["pcs-flock"]
 
 [[example]]
 name = "guest_layout"
+path = "examples/security/guest_layout.rs"
 required-features = ["pcs-flock"]
 
 [[example]]
 name = "whir_sites"
+path = "examples/security/whir_sites.rs"
 required-features = ["pcs-whir"]
 
 [[bin]]

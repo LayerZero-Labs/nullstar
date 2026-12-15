@@ -89,7 +89,10 @@ review target only.
 ### Check the optional circuit ledgers
 
 After the standard evidence chain, use the same fresh flock exports as above.
-The two examples below require the default features. The Akita export can
+The [layout exporter](../../crates/magnetar/examples/security/guest_layout.rs)
+uses `pcs-flock` and the [WHIR schedule exporter](../../crates/magnetar/examples/security/whir_sites.rs)
+uses `pcs-whir`. Build with the default features for the combined checks.
+The Akita export can
 reuse the verified catalog cache. If the base catalog cache is already
 available, populate a temporary copy with the large and block catalogs from
 the artifacts directory as well. The exporter checks the pins. Run these
@@ -125,12 +128,14 @@ grid. The second uses the recorded guest dimensions, checks ML-DSA's four
 linked variants and compares the current PCS schedules with the evidence.
 The 15 Akita trace exports use the pinned rows. WHIR checks three roles at
 18 sizes for three profiles. Flock checks trace and precommitted roles at
-17 sizes for three profiles. The script also checks fresh layouts with
-`--layout-dir`. For this check, set `reth` to the directory containing
+17 sizes for three profiles. The first run uses the recorded guest dimensions.
+Supply `--layout-dir` to compare the model with all eight guest exports.
+This comparison is required when updating the inventory with `--write`.
+For this check, set `reth` to the directory containing
 `program.elf`, `program.json` and the block fixtures from PR 93, and
 `ml` and `slh` to the V17 and SHAKE-128s fixture directories. Use the
 16,384-record fresh batch at index zero and the same 486-record SLH prefix
-as the [measurement](../notes/optional-circuits.md). A new random SLH batch
+as the [measurement](../notes/signature-aggregation.md#capacity). A new random SLH batch
 can need a different table size. Check its permutation count before comparing.
 
 ```sh

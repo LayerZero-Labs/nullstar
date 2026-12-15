@@ -2,34 +2,27 @@ use super::*;
 use crate::pcs::flock::FlockFast;
 use crate::subprotocols::twist::WordFold;
 use crate::zkvm::prover::{
-    assemble, ram, stage, templates,
+    assemble, ram, stage,
     types::{tag, Claims, Pool},
 };
 
 #[test]
 fn mismatched_prefill_fails_the_checked_store_and_the_ram_verifier() {
-    check_prefill(false);
+    check_prefill(Module::KeccakCheckedStore);
 }
 
 #[test]
 fn endpoint_gkr_requires_protected_input_stores() {
-    check_prefill(true);
+    check_prefill(Module::KeccakGkrCheckedStore);
 }
 
-fn check_prefill(gkr: bool) {
+fn check_prefill(module: Module) {
     let dir = tempfile::tempdir().unwrap();
     let (elf, config, mut fixture) = super::tests::duplicate_fixture(dir.path());
-    let (provider, calls) = prepare(&elf, &config, &mut fixture, 0, 10000).unwrap();
+    let (provider, calls) = prepare_profile(module, &elf, &config, &mut fixture, 0, 10000).unwrap();
     assert_eq!(calls, 6);
-    let provider = provider.checked_stores();
-    let provider = if gkr { provider.endpoint_gkr() } else { provider };
-    let providers: &[&dyn TemplateProvider] = &[
-        &provider,
-        &templates::virt::Virtual,
-        &templates::system::System,
-        &templates::traps::Traps,
-        &templates::atomic::Atomics,
-    ];
+    assert_eq!(provider.0.module, module);
+    let providers = &provider.providers();
     let make = |f: &Fixture| assemble::parts_from_elf::<FlockFast>(&elf, config, f, providers);
     let (mut parts, _) = make(&fixture).unwrap();
     // Check the address and value of all 25 stores for every invocation, including rd == rs1.

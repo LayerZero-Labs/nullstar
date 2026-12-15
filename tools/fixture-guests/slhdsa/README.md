@@ -1,6 +1,6 @@
 # Proving SLH-DSA-SHAKE-128s batches
 
-[Measurements and design review](../../../docs/notes/slh-dsa-128s.md)
+[Measurements and design review](../../../docs/notes/signature-aggregation.md#slh-dsa-shake-128s)
 
 Each run proves one guest execution over distinct public keys, signatures and 512-byte messages. It uses
 the [FIPS 205](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf) pure SHAKE variant with an empty

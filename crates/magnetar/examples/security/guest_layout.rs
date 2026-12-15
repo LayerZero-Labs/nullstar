@@ -5,7 +5,9 @@ use magnetar::{
     zkvm::prover::{
         assemble,
         inputs::{guest_parts_trusted, load_guest},
-        keccak_shout, templates,
+        keccak_shout,
+        modules::Module,
+        templates,
     },
 };
 use std::path::Path;
@@ -39,21 +41,14 @@ fn main() -> pcs::Result<()> {
         "ml" => guest_parts_trusted::<FlockFast>(dir, None, &env)?.0,
         "slh" | "shake" => {
             let (elf, config, mut fixture) = load_guest(dir, None)?;
-            let provider = if args[0] == "shake" {
-                let capacity = config.max_untrusted_advice_size as usize / 512;
-                keccak_shout::prepare_reserved(&elf, &config, &mut fixture, 0, 1 << 30, capacity)?
-                    .0
-                    .shake_blocks()
+            let module = if args[0] == "shake" {
+                Module::KeccakGkrShake
             } else {
-                keccak_shout::prepare(&elf, &config, &mut fixture, 0, 1 << 30)?.0
+                Module::KeccakShout
             };
-            let providers: &[&dyn templates::TemplateProvider] = &[
-                &provider,
-                &templates::virt::Virtual,
-                &templates::system::System,
-                &templates::traps::Traps,
-                &templates::atomic::Atomics,
-            ];
+            let (provider, _) =
+                keccak_shout::prepare_profile(module, &elf, &config, &mut fixture, 0, 1 << 30)?;
+            let providers = &provider.providers();
             let commitment = assemble::TrustedCommitment::<FlockFast>::new(
                 &config,
                 &fixture.trusted_advice,
@@ -74,16 +69,27 @@ fn main() -> pcs::Result<()> {
         &parts.statement,
     )
     .map_err(|e| format!("output window: {e:?}"))?;
-    let slots: Vec<_> = parts.slots.pcs.slots().iter()
-        .map(|s| serde_json::json!({"role": format!("{:?}", s.role), "log_carriers": s.log_carriers}))
+    let slots: Vec<_> = parts
+        .slots
+        .pcs
+        .slots()
+        .iter()
+        .map(|slot| {
+            serde_json::json!({
+                "role": format!("{:?}", slot.role),
+                "log_carriers": slot.log_carriers,
+            })
+        })
         .collect();
+    let table = parts.public().modules.first();
     let mut result = serde_json::json!({
-            "n":p.n, "L":p.l_ram, "v":output.v, "l":p.l, "lp":p.lp, "l_g":p.l_g, "w":parts.key.w_f,
-            "ops":parts.key.ops, "u":parts.statement.d_u, "n_g":parts.slots.g.n_g, "n_t":parts.slots.n_t,
-            "n_p":parts.slots.n_p, "slots":slots, "r1":p.bitz.r1, "b":p.mldsa.map(|l| l.b),
-            "h":parts.public().modules.first().map(|t| t.log_entries),
+        "n": p.n, "L": p.l_ram, "v": output.v, "l": p.l, "lp": p.lp, "l_g": p.l_g,
+        "w": parts.key.w_f, "ops": parts.key.ops, "u": parts.statement.d_u,
+        "n_g": parts.slots.g.n_g, "n_t": parts.slots.n_t, "n_p": parts.slots.n_p,
+        "slots": slots, "r1": p.bitz.r1, "b": p.mldsa.map(|lane| lane.b),
+        "h": table.map(|t| t.log_entries),
     });
-    if args[0] == "shake" {
+    if table.is_some_and(|t| t.module == Module::KeccakGkrShake) {
         result["shake"] = serde_json::json!(true);
     }
     if let Some(coordinates) = parts.slots.g.shared_coordinates() {

@@ -32,7 +32,7 @@ python3 "$tool/fresh.py" "$bin" --counts 128 1280 --partition-control > fresh44.
 python3 "$tool/fresh.py" "$bin" --set 87 --first 1408 --counts 128 > fresh87.jsonl
 ```
 
-The [shared trace profile](../../../docs/notes/shared-trace.md) requires at
+The [shared trace profile](../../../docs/notes/signature-aggregation.md#shared-trace-layout) requires at
 least 128 padded slots for set 44 and 512 for set 87 on this guest. It uses
 the same hashes and ordered input, with a different program identity. The
 first command below compares the original and shared layouts of this build.
@@ -78,7 +78,7 @@ python3 "$tool/fresh.py" "$bin" --baseline "$baseline" --first 3584 \
 
 ### Public computation only
 
-To estimate the verifier work of the [alternative public statement](../../../docs/notes/mldsa-fresh-keys.md),
+To estimate the verifier work of the [alternative public statement](../../../docs/notes/signature-aggregation.md#committed-records),
 run the following commands with the same environment.
 
 ```sh
@@ -119,7 +119,7 @@ times. Fixture generation, guest compilation and signing are outside both
 timers. `prove_per_second` isolates `e2e::prove`. The Fast and Slim Flock
 profiles have distinct proof identities. Compare proof digests only within
 one profile on identical records. Public admission remains disabled.
-See the [fresh-key measurements](../../../docs/notes/native-prover.md).
+See the [fresh-key measurements](../../../docs/notes/signature-aggregation.md).
 
 ## SDK guests
 

@@ -11,7 +11,7 @@ use super::{
     inputs::ProverInputs,
     modules::{Module, Table},
     table::wvec::{kflag, kmode, RowJ},
-    templates::{inlines::*, Provided, Site, TemplateProvider},
+    templates::{self, inlines::*, Provided, Site, TemplateProvider},
     types::PublicJ,
 };
 use crate::{
@@ -147,32 +147,29 @@ pub(crate) fn validate(p: &PublicJ) -> Result<()> {
 
 pub struct Provider(Table, u64);
 impl Provider {
-    /// Select ordinary value-preserving stores for the same guest instruction.
+    /// Select checked stores for a raw Keccak permutation from [`prepare`].
+    ///
+    /// # Panics
+    /// SHAKE requires Shout to authenticate the suffix of each short input.
+    #[track_caller]
     pub fn checked_stores(mut self) -> Self {
-        self.0.module = if self.0.module.gkr() {
-            Module::KeccakGkrCheckedStore
-        } else {
-            Module::KeccakCheckedStore
+        self.0.module = match self.0.module {
+            Module::KeccakShout | Module::KeccakCheckedStore => Module::KeccakCheckedStore,
+            Module::KeccakGkrShout | Module::KeccakGkrCheckedStore => Module::KeccakGkrCheckedStore,
+            Module::KeccakGkrShake => panic!("SHAKE requires Shout"),
         };
         self
     }
 
-    /// Reduce all 24 rounds to the two committed banks. Both input
-    /// binding modes remain available and are pinned in the program key.
-    pub fn endpoint_gkr(mut self) -> Self {
-        self.0.module = if self.0.module.shout() {
-            Module::KeccakGkrShout
-        } else {
-            Module::KeccakGkrCheckedStore
-        };
-        self
-    }
-
-    /// Enable the fixed-length SHAKE256 calls and their suffix checks
-    /// alongside ordinary Keccak-f calls in one endpoint table.
-    pub fn shake_blocks(mut self) -> Self {
-        self.0.module = Module::KeccakGkrShake;
-        self
+    /// This provider also handles ordinary inline instructions.
+    pub fn providers(&self) -> [&dyn TemplateProvider; 5] {
+        [
+            self,
+            &templates::virt::Virtual,
+            &templates::system::System,
+            &templates::traps::Traps,
+            &templates::atomic::Atomics,
+        ]
     }
 
     /// Rebuild the program profile from public parameters alone.
@@ -331,38 +328,36 @@ pub fn prepare(
     byte_offset: usize,
     max_steps: u64,
 ) -> std::result::Result<(Provider, usize), String> {
-    discover(elf, config, fixture, byte_offset, max_steps, None)
+    prepare_profile(
+        Module::KeccakShout,
+        elf,
+        config,
+        fixture,
+        byte_offset,
+        max_steps,
+    )
 }
 
-/// Fix the table size before execution. This supports a common program
-/// profile across batches with different numbers of actual permutations.
-pub fn prepare_reserved(
+/// Compact tables follow the observed call count. Endpoint profiles use the
+/// entire public reservation after any preceding advice (e.g. ML verdicts).
+pub fn prepare_profile(
+    module: Module,
     elf: &[u8],
     config: &MemConfig,
     fixture: &mut Fixture,
     byte_offset: usize,
     max_steps: u64,
-    capacity: usize,
 ) -> std::result::Result<(Provider, usize), String> {
-    if !capacity.is_power_of_two()
-        || capacity
-            .checked_mul(BYTES)
-            .and_then(|size| byte_offset.checked_add(size))
-            .is_none_or(|end| end as u64 > config.max_untrusted_advice_size)
-    {
-        return Err("invalid fixed Keccak capacity".into());
-    }
-    discover(elf, config, fixture, byte_offset, max_steps, Some(capacity))
-}
-
-fn discover(
-    elf: &[u8],
-    config: &MemConfig,
-    fixture: &mut Fixture,
-    byte_offset: usize,
-    max_steps: u64,
-    reservation: Option<usize>,
-) -> std::result::Result<(Provider, usize), String> {
+    let reservation = if module.gkr() {
+        let bytes = usize::try_from(config.max_untrusted_advice_size)
+            .ok()
+            .and_then(|size| size.checked_sub(byte_offset))
+            .filter(|&n| n >= BYTES && n.is_power_of_two())
+            .ok_or("invalid fixed Keccak capacity")?;
+        Some(bytes / BYTES)
+    } else {
+        None
+    };
     if byte_offset < fixture.untrusted_advice.len()
         || byte_offset as u64 > config.max_untrusted_advice_size
     {
@@ -377,9 +372,12 @@ fn discover(
         }
         let pc = vm.pc();
         let w = vm.cpu().get_mut_mmu().load_word_raw(pc);
-        if !instruction(w) {
+        let Some(words) = input_words(w) else {
             vm.step().map_err(|e| e.to_string())?;
             continue;
+        };
+        if words != 25 && module != Module::KeccakGkrShake {
+            return Err("SHAKE256 blocks require the SHAKE endpoint profile".into());
         }
         if reservation == Some(calls) {
             return Err("fixed Keccak capacity exceeded".into());
@@ -410,7 +408,7 @@ fn discover(
     let capacity = reservation.unwrap_or_else(|| calls.max(1).next_power_of_two());
     let size = capacity * BYTES;
     let t = Table {
-        module: Module::KeccakShout,
+        module,
         byte_offset,
         log_entries: capacity.ilog2() as u8,
     };
@@ -662,10 +660,20 @@ mod tests {
     fn fixed_capacity_rejects_overflow_and_pads_with_valid_permutations() {
         let dir = tempfile::tempdir().unwrap();
         let (elf, config, mut fixture) = duplicate_with_suffix(dir.path(), 6);
-        for n in [0, 4, 7, 32, usize::MAX] {
-            assert!(prepare_reserved(&elf, &config, &mut fixture, 0, 10000, n).is_err());
+        let shake = Module::KeccakGkrShake;
+        for bytes in [0, 4 * BYTES, 7 * BYTES, 8 * BYTES + 1, usize::MAX] {
+            let bad = MemConfig {
+                max_untrusted_advice_size: bytes as u64,
+                ..config
+            };
+            assert!(prepare_profile(shake, &elf, &bad, &mut fixture, 0, 10000).is_err());
         }
-        let (provider, calls) = prepare_reserved(&elf, &config, &mut fixture, 0, 10000, 8).unwrap();
+        for mode in [Module::KeccakGkrShout, Module::KeccakGkrCheckedStore] {
+            assert!(prepare_profile(mode, &elf, &config, &mut fixture, 0, 10000).is_err());
+        }
+        let (provider, calls) =
+            prepare_profile(shake, &elf, &config, &mut fixture, 0, 10000).unwrap();
+        assert_eq!(provider.0.module, shake);
         assert_eq!(calls, 6);
         assert_eq!(provider.0.log_entries, 3);
         assert_eq!(
@@ -676,36 +684,31 @@ mod tests {
 
     #[test]
     fn duplicate_and_stale_snapshot_in_a_full_guest_proof() {
-        check_duplicate(false, 0);
+        check_duplicate(Module::KeccakShout, 0);
     }
 
     #[test]
     fn endpoint_gkr_binds_the_original_guest_loads() {
-        check_duplicate(true, 0);
+        check_duplicate(Module::KeccakGkrShout, 0);
     }
 
     #[test]
     fn shake_rejects_valid_permutations_with_forged_suffixes() {
         // Six prefix words denotes the split 6+2 form in this fixture.
-        check_duplicate(true, 6);
-        check_duplicate(true, 8);
-        check_duplicate(true, 10);
+        check_duplicate(Module::KeccakGkrShake, 6);
+        check_duplicate(Module::KeccakGkrShake, 8);
+        check_duplicate(Module::KeccakGkrShake, 10);
     }
 
-    fn check_duplicate(gkr: bool, words: usize) {
+    fn check_duplicate(module: Module, words: usize) {
         let dir = tempfile::tempdir().unwrap();
         let (elf, config, mut fixture) = duplicate_with_suffix(dir.path(), words);
         let split = words == 6;
         let words = if split { 8 } else { words };
-        let (provider, calls) = prepare(&elf, &config, &mut fixture, 0, 10000).unwrap();
+        let (provider, calls) =
+            prepare_profile(module, &elf, &config, &mut fixture, 0, 10000).unwrap();
         assert_eq!(calls, 6);
-        let provider = if words > 0 {
-            provider.shake_blocks()
-        } else if gkr {
-            provider.endpoint_gkr()
-        } else {
-            provider
-        };
+        assert_eq!(provider.0.module, module);
         let table = provider.0;
         assert_eq!(table.log_entries, 3);
         if words == 0 {
@@ -717,13 +720,7 @@ mod tests {
             assert_eq!(fixture.untrusted_advice[8 * words], 0x1f);
             assert_eq!(fixture.untrusted_advice[135], 128);
         }
-        let providers: &[&dyn TemplateProvider] = &[
-            &provider,
-            &templates::virt::Virtual,
-            &templates::system::System,
-            &templates::traps::Traps,
-            &templates::atomic::Atomics,
-        ];
+        let providers = &provider.providers();
         let make = || {
             assemble::parts_from_elf::<FlockFast>(&elf, config, &fixture, providers)
                 .unwrap()
@@ -805,7 +802,7 @@ mod tests {
         assert!(verify(&trailing).is_err());
         let mut other = guest.public();
         let swapped = [Table {
-            module: if gkr {
+            module: if module.gkr() {
                 Module::KeccakShout
             } else {
                 Module::KeccakGkrShout

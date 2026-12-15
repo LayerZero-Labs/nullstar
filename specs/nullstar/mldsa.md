@@ -787,7 +787,7 @@ suffix at their new bases. W includes the physical bits at k*, even in the rando
 F2 opening. No relation reads k* as an active wire. The honest witness fills it
 from G. The ordinary claims still constrain these bits independently. Apply the
 actual trace dimension to Mosaic and PCS parameter selection. There is no added
-challenge or evaluation. See the [projection argument](../../docs/notes/shared-trace.md).
+challenge or evaluation. See the [projection argument](../../docs/notes/signature-aggregation.md#shared-trace-layout).
 
 ## Open questions
 

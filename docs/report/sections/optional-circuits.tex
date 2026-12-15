@@ -168,7 +168,7 @@ WHIR parameters are unchanged.
 The equivalence argument requires an unchanged accepting relation, including
 shared arithmetic, transcript encodings and application checks. A prover-only
 optimization can generate only byte strings an arbitrary prover could already
-send. The comparison in \path{docs/notes/optional-circuits.csv} found identical
+send. The comparison in \path{docs/notes/measurements/optional-circuits.csv} found identical
 proof hashes for 43 paired executions at the revisions named there. It is
 regression evidence for the sampled executions. It cannot establish underlying
 soundness or equivalence on all architectures.
@@ -226,7 +226,7 @@ The measured peak was 33.41 GiB. At 8,192 records, proving took
 A rerun of the reference on those inputs took 24.74 and 27.68 seconds,
 respectively. The two profiles have different transcripts. The timing
 includes the full in-proof hash obligations of the message variant.
-Each number is a single sample. See \path{docs/notes/shared-trace.csv}.
+Each number is a single sample. See \path{docs/notes/measurements/shared-trace.csv}.
 
 \paragraph{Native CPU measurements.}
 The preceding shared measurements describe the earlier implementation
@@ -245,7 +245,7 @@ at 1,004, the rate was 969 through verification and 952 for whole processes.
 No rate is a worst-case bound. The build settings, PCS profile and prover
 all differ from the earlier 381 per second measurement. The matched
 comparisons and exact timing boundaries are in
-\path{docs/notes/native-prover.md}.
+\path{docs/notes/signature-aggregation.md}.
 
 With build settings held fixed, all 20 paired controls had matching
 proof digests. ML-DSA total times improved by factors of 1.07 to 1.17
@@ -304,7 +304,7 @@ the predecessor gave a 1.2\% slowdown on the smaller block and a
 0.5\% improvement on the larger one. All used 16 main workers.
 A regression-free setting remains open.
 The inputs, phase boundaries and per-process data appear in
-\path{docs/notes/keccak-endpoints.md} and the accompanying CSV.
+\path{docs/notes/prover-optimizations.md} and \path{docs/notes/measurements/keccak-endpoints.csv}.
 
 A future design can batch common
 permutation work, reduce the amount of data committed per call and share

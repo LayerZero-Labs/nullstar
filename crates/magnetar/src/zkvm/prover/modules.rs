@@ -16,7 +16,7 @@ pub enum Module {
 }
 
 impl Module {
-    pub(crate) fn shout(self) -> bool {
+    pub fn shout(self) -> bool {
         matches!(
             self,
             Self::KeccakShout | Self::KeccakGkrShout | Self::KeccakGkrShake

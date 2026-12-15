@@ -100,5 +100,5 @@ rsync -a <build-dir>/out/mldsa-linked-<N>/ tests/fixtures/mldsa-linked-guests/ml
 The [benchmark guide](slhdsa/README.md) covers generating OpenSSL fixtures, checking the RV64 verifier,
 sweeping Keccak table sizes and including linked ML-DSA-44 or ML-DSA-87 in the same proof.
 
-For independent ML-DSA and Ethereum profiling, [compare worker counts and backends](../../docs/notes/prover-workloads.md)
+For independent ML-DSA and Ethereum profiling, [compare worker counts and backends](../../docs/notes/prover-optimizations.md#reproduction)
 using PR 93's benchmark driver.

@@ -1,7 +1,7 @@
 //! Prove and verify a guest Keccak-256 chain with compact or endpoint permutation tables.
 use magnetar::{
     pcs::{self, flock::FlockFast, Pcs},
-    zkvm::prover::{assemble, e2e, inputs::load_guest, keccak_shout, templates},
+    zkvm::prover::{assemble, e2e, inputs::load_guest, keccak_shout, modules::Module},
 };
 use sha3::{Digest, Keccak256, Sha3_256};
 use std::{path::Path, time::Instant};
@@ -24,24 +24,16 @@ fn main() -> pcs::Result<()> {
     }
     let (elf, config, mut fixture) = load_guest(Path::new(directory), None)?;
     let start = Instant::now();
-    let (provider, calls) = keccak_shout::prepare(&elf, &config, &mut fixture, 0, 1 << 30)?;
-    let provider = match mode.as_str() {
-        "--checked-stores" => provider.checked_stores(),
-        "--shout" => provider,
+    let module = match (mode.as_str(), gkr) {
+        ("--shout", false) => Module::KeccakShout,
+        ("--checked-stores", false) => Module::KeccakCheckedStore,
+        ("--shout", true) => Module::KeccakGkrShout,
+        ("--checked-stores", true) => Module::KeccakGkrCheckedStore,
         _ => return Err("unknown Keccak input binding".into()),
     };
-    let provider = if gkr {
-        provider.endpoint_gkr()
-    } else {
-        provider
-    };
-    let providers: &[&dyn templates::TemplateProvider] = &[
-        &provider,
-        &templates::virt::Virtual,
-        &templates::system::System,
-        &templates::traps::Traps,
-        &templates::atomic::Atomics,
-    ];
+    let (provider, calls) =
+        keccak_shout::prepare_profile(module, &elf, &config, &mut fixture, 0, 1 << 30)?;
+    let providers = &provider.providers();
     let (mut parts, facts) =
         assemble::parts_from_elf::<FlockFast>(&elf, config, &fixture, providers)?;
     drop(fixture);

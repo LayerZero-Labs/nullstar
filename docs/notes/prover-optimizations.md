@@ -1,232 +1,187 @@
-# Shared prover work and signature aggregation
+# Prover optimizations and measurements
 
-For the subsequent shared kernels, updated fresh-key throughput and reruns of
-both Reth controls, see [Optional circuits on a common trace](optional-circuits.md).
+[Signature aggregation](signature-aggregation.md) covers fresh keys, capacity and timing limits.
+[Related work](related-work.md) records design sources and licenses.
+For the protocol and remaining assumptions see the [technical supplement](../report/sections/optional-circuits.tex)
+and [security review](../security/optional-circuits-review.md). Full-program proofs use
+`verify_unadmitted`. Public admission remains closed.
 
-Ethereum block execution, SLH-DSA-SHAKE-128s verification and linked ML-DSA verification
-are three independent statements. Ordinary RV64 guests serve as controls. None of the
-changes below select a program, ELF, signer, block height or PCS backend. The existing
-ML-DSA lane is the first caller of a new packed sumcheck kernel. Only the lane has the
-fixed Boolean wiring needed by its witness replay.
+## Shared prover work
 
-The strongest result is the 1,280-signature ML-DSA-44 batch. Mean end-to-end time
-fell from 28.25 to 12.72 seconds. The full 486-record SLH proof was essentially flat.
-The address-product phase improved on both Ethereum blocks but full proving took
-1–5% longer in the per-block and per-backend means. Review the tree change at `dce68a3c`
-separately from the packed kernel and witness replay at `45fa2c1d`. The measurements
-support the ML-DSA changes. Treat the tree patch as experimental pending more
-full-proof runs on a dedicated machine.
+Ordinary RV64 execution, Ethereum blocks and signature verification use the same prover.
+The program key and public parameters determine the optional circuits and their layout.
+The verifier reconstructs the obligations independently of the prover's schedule.
 
-## What changes in the prover
+* [Binary sumcheck](../../crates/magnetar/src/subprotocols/sumcheck) operates on packed
+  words for early rounds and folds repeated states using their combined equality weights.
+  The cyclic kernel retains one 25-word state and at most 13 folded triples.
+* [Address trees](../../crates/magnetar/src/subprotocols/tree) accumulate group weights
+  in parallel. Lookup tables precompute products within a byte and retain cross-byte terms
+  when factors span bytes. The [RAM prover](../../crates/magnetar/src/subprotocols/twist/guest_ram.rs)
+  defers untouched 1,024-word pages and restores their folded values before pages interact.
+* [Keccak GKR](../../crates/magnetar/src/subprotocols/keccak_gkr.rs) checks 24 rounds
+  and returns input and output claims. The ML-DSA adapter binds both to W and covers
+  unused slots. The [guest adapter](../../specs/nullstar/jolt/keccak-endpoints.md) binds
+  both to committed advice, checks padding and links loads through Shout or protected
+  stores. Short SHAKE calls also require Shout suffix checks.
 
-* **Address trees.** [Histogram construction](../../crates/magnetar/src/subprotocols/tree/hist.rs)
-  assigns disjoint ranges of address groups to workers. A one-cycle group needs just a
-  weight lookup. Long groups split again by cycle. The previous implementation built
-  temporary lists and merged them serially. As before, the weight of the omitted group
-  follows from the equality weights summing to one, including implicit address zero.
-  Every output entry is written before use.
-* **Address products.** In [the gate-index rounds](../../crates/magnetar/src/subprotocols/tree/values.rs)
-  each remaining term occupies an aligned power-of-two range of bits. When it fits
-  inside a byte, precompute both product evaluations per byte value. When it spans
-  bytes, add the contributions to each operand before multiplying. Multiplying each
-  byte separately in that case would lose the cross terms. The weighted sum uses two
-  unreduced carryless accumulators per parallel chunk. The small-table fallback avoids
-  setup below 4,096 histogram entries. The specialized x86 ZMM implementation stays
-  separate. These changes affect portable paths shared by the backends.
-* **Binary sumcheck.** In [the packed kernel](../../crates/magnetar/src/subprotocols/sumcheck/packed.rs),
-  a 64-bit word holds six low Boolean coordinates. In rounds 0 through 2 a byte holds
-  whole pairs after binding the prefix. Byte tables fold the prefix and sum the remaining
-  low coordinates against their equality weights. Higher coordinates use the existing
-  split equality sum. For the polynomial A·B + C, the constant is its value at zero,
-  the quadratic coefficient is (A₀ + A₁)(B₀ + B₁), and the linear coefficient is the
-  sum of those two terms and its value at one. This works in characteristic two with
-  arbitrary A, B and C, including a nonzero initial claim. The algorithm keeps both
-  linear terms and makes no assumption about a valid witness. The F2 row check and
-  ML-DSA's Keccak GKR layer checks use it starting at 2¹⁷ entries.
-* **Witness generation.** [The ML-DSA builder](../../crates/magnetar/src/mldsa/circuit.rs)
-  records its assignments once per parameter set and message mode. The
-  [replay program](../../crates/magnetar/src/mldsa/circuit/replay.rs) stores wire
-  indices, forms and constants. It retains no public keys, matrices, messages,
-  signatures, challenges or witness bits. Each call has fresh private storage. The
-  replay checks every Keccak input against the reference trace, evaluates every
-  permutation and fills unused covered slots with Keccak-f(0). A cold process pays
-  initialization and retains the plan for the life of that instance. A one-record
-  proof may gain little or regress.
+Within a fixed profile the prover can reorder independent work while preserving
+the checks and transcript. Selecting a different module, trace layout or PCS
+profile changes the proof identity. Compare proof hashes only within a profile.
 
-## Statement and review boundary
+## Measurement boundaries
 
-The verifier still constructs the canonical rows. No byte encoding, transcript label,
-grinding target, challenge order, commitment, opening or guest output changes. The new
-operations compute existing witness bits and round coefficients. No auxiliary lookup
-table or witness program enters the verifier. The tests compare them with the previous
-calculation and check both successful and rejecting cases. Matching proofs are regression
-evidence for those instances. They do not constitute a soundness proof or security review
-of the existing protocol. All benchmarks use `verify_unadmitted`.
+The [endpoint measurements](measurements/keccak-endpoints.csv) compare two stages of
+the branch, `0d0017502c9bb43da02de86d7bc908f78687e51e` and
+`ccf70b8ff992bf4ccd3aac71d06bb3d003b8cd78`. Both ran on a 64 GiB M4 Max.
+These comparisons isolate the last optimization step. They cannot establish the
+cumulative change from `main`.
 
-The relying verifier must pin the guest, parameters, ordered-record commitment, live
-count and expected output. The [ML-DSA V17 benchmark](mldsa-fresh-keys.md) checks individual
-verdicts against the live prefix and still proves ExpandA, public-key hashing, message
-hashing, SampleInBall and the final challenge hash. The [SLH benchmark](slh-dsa-128s.md)
-uses the compact Keccak table with its existing input and output binding. Hashes remain
-inside both proofs. The [paper comparison](mldsa-related-work.md) explains why timings
-with a linear public-input verifier do not predict performance for this statement.
-No external implementation code was copied for these optimizations.
+Except for worker experiments, the drivers run in fresh processes with
+16 Rayon workers and 8 lane workers. Native rows use a CPU-specific release build with Flock only.
+The three-backend controls use the default features and build-fast.
+The Keccak guest support currently needs the `pcs-flock` build feature,
+including when the selected PCS is WHIR or Akita. Generic library
+builds still work with each backend alone.
 
-## Paired measurements
+**Prove** covers the prover call. **Total** extends through proof
+verification and includes witness construction, commitment setup and
+key setup. The SLH timer starts just before discovery. It excludes file
+loading, corpus checks, signing and the optional negative tests. The ML
+timer includes guest loading. Process wall time also covers driver
+checks and startup. Rates divide the sum of live counts by the sum of
+times. The compact and endpoint Keccak control uses the same new binary
+with different flags. Its internal timer excludes the host reference
+hash and fixture loading. For Reth and the small memory guest, process
+wall time includes the Python comparison tool. ML-DSA and SLH use
+identical records in the same order on each side of a pair.
+For ML-DSA the timed 8,192-record batches use disjoint key ranges
+starting at 8,192, 16,384 and 24,576. No signer-specific precomputation
+is reused across proofs.
 
-The [sample data](prover-optimizations.csv) compare the baseline at `35de4bd1` with the
-candidate at `45fa2c1d`. Both include the earlier tiled Keccak fold.
-Each entry below gives mean seconds, baseline → candidate. Each pair uses separate fresh
-processes, the same input bytes and the same backend. The second pass reverses execution
-order. Flock and WHIR use 128 live ML records starting at key index 4,992 on pass one
-and 5,120 on pass two. The large runs start at 3,712 and 5,248 with 1,280 live records in
-2,048 slots. Akita uses four independent keys starting at zero. The established SLH corpus
-uses the same ordered prefix on each run. Both schemes use 512-byte messages.
+## Native measurements
 
-The host is a shared 64 GiB M4 Max. The paired runs started after our builds finished,
-with 16 Rayon workers and eight lane workers. Proving excludes assembly and setup.
-End to end includes assembly, setup, proving and verification. Neither includes generating
-the test keys, signing, guest compilation or processing benchmark logs. The block benchmark
-also excludes its diagnostic instruction census. Time spans can overlap, and CPU counters
-include concurrent work in the same process. The CSV leaves unavailable counters blank.
-The number of measurements is small and load varied considerably. Treat the figures as
-observations on these inputs, with no inference about sustained latency or throughput.
+Means below cover three pairs in baseline-first, candidate-first,
+baseline-first order. Each cell runs from baseline to candidate.
+Rates include setup, assembly, proving and verification. The last
+column also includes whole-process overhead.
 
-| Workload | PCS | Pairs | Prove s | End to end s |
+| Workload | Flock profile | Prove (s) | Total (s) | Verified/s | Records or hashes/s over process lifetime |
+|---|---|---:|---:|---:|---:|
+| 32,768 chained hashes | Fast | 0.705 → 0.633 | 0.855 → 0.761 | 38,317 → 43,075 | 16,842 → 41,801 |
+| 30 SLH-DSA-SHAKE-128s | Slim | 1.649 → 0.960 | 1.994 → 1.202 | 15.05 → 24.95 | 14.94 → 24.64 |
+| 8,192 ML-DSA-44 | Fast | 7.150 → 7.082 | 7.807 → 7.729 | 1,049 → 1,060 | 1,036 → 1,046 |
+
+On the raw chain both profiles produced identical input checksums and
+the same final digest. The trace fell from 256 to 128 MiB. The proof
+grew from 604,247 to 607,933 bytes. The first compact process took
+4.099 seconds despite a total of 0.871 seconds inside the driver. The
+other two compact processes took under 0.88 seconds each. The outlier
+is included. Use the **1.12×** ratio through verification for the
+comparison. The much larger process ratio reflects startup variation.
+
+The [signature results](signature-aggregation.md) give capacity, input and variance
+details. A faster build and a different PCS profile account for part of the
+absolute rate. The table below holds those choices fixed within each pair.
+
+## Backend and Ethereum controls
+
+The controls use two pairs in opposite orders except the memory guest,
+which has four alternating pairs. Changes are computed on unrounded
+means. Positive changes indicate a slowdown. Slim is Flock Slim.
+Only the rows marked native use the host-specific release build here.
+The remaining rows use build-fast. These sample sizes do not support
+a claim of stable gains at the percent level.
+
+| Workload | Backend | Prove (s) | Total (s) | Change in total time |
 |---|---|---:|---:|---:|
-| ML-DSA-44 × 128 | Flock Slim | 2 | 1.497 → 1.207 | 2.408 → 1.436 |
-| ML-DSA-44 × 128 | WHIR | 2 | 1.962 → 1.703 | 2.993 → 1.908 |
-| ML-DSA-44 × 1,280 | Flock Slim | 2 | 15.713 → 11.699 | 28.246 → 12.717 |
-| ML-DSA-44 × 4 | Akita | 2 | 1.919 → 1.855 | 3.580 → 3.335 |
-| SLH-DSA × 30 | Flock Slim | 2 | 3.536 → 3.137 | 4.084 → 3.590 |
-| SLH-DSA × 30 | WHIR | 2 | 5.000 → 5.332 | 5.443 → 5.787 |
-| SLH-DSA × 486 | Flock Fast | 1 | 34.910 → 34.697 | 42.057 → 42.282 |
-| SLH-DSA × 1 | Akita | 2 | 2.034 → 1.952 | 3.511 → 3.363 |
-| Block 26,439,257 | Flock Slim | 2 | 14.628 → 14.810 | 17.169 → 17.626 |
-| Block 26,439,257 | WHIR | 2 | 14.892 → 15.105 | 17.571 → 17.733 |
-| Block 26,447,715 | Flock Slim | 1 | 19.078 → 19.646 | 22.656 → 23.327 |
-| Block 26,447,715 | WHIR | 1 | 21.143 → 22.270 | 24.714 → 25.861 |
-| memory-ops | Flock Slim | 2 | 0.083 → 0.088 | 0.108 → 0.112 |
-| memory-ops | WHIR | 2 | 0.110 → 0.111 | 0.142 → 0.143 |
-| memory-ops | Akita | 2 | 1.337 → 1.381 | 2.077 → 2.120 |
-| muldiv | Flock Slim | 2 | 0.125 → 0.118 | 0.177 → 0.147 |
-| muldiv | WHIR | 2 | 0.187 → 0.189 | 0.219 → 0.223 |
-| muldiv | Akita | 2 | 1.658 → 1.784 | 2.328 → 2.557 |
-| collatz-range | Flock Slim | 1 | 0.377 → 0.364 | 0.448 → 0.436 |
-| collatz-range | WHIR | 1 | 0.411 → 0.420 | 0.488 → 0.498 |
-| secp256k1-ecdsa-verify | Flock Slim | 1 | 0.324 → 0.318 | 0.382 → 0.375 |
-| secp256k1-ecdsa-verify | WHIR | 1 | 0.743 → 0.727 | 0.809 → 0.794 |
+| 30 SLH | Slim | 2.430 → 1.708 | 2.865 → 2.012 | -29.8% |
+| 30 SLH | WHIR | 2.688 → 1.770 | 3.129 → 2.093 | -33.1% |
+| 3 SLH | Akita | 1.791 → 1.509 | 2.925 → 2.606 | -10.9% |
+| 1,024 ML-DSA | Slim | 2.588 → 2.516 | 2.798 → 2.730 | -2.4% |
+| 1,024 ML-DSA | WHIR | 2.565 → 2.563 | 2.818 → 2.803 | -0.5% |
+| 128 ML-DSA | Akita | 2.091 → 2.127 | 3.325 → 3.342 | +0.5% |
+| Memory | Slim | 0.082 → 0.081 | 0.107 → 0.112 | +4.9% |
+| Memory | WHIR | 0.104 → 0.104 | 0.136 → 0.136 | +0.2% |
+| Memory | Akita | 1.118 → 1.139 | 1.708 → 1.734 | +1.5% |
+| Reth 26,439,257 | Slim | 10.934 → 11.200 | 13.349 → 13.603 | +1.9% |
+| Reth 26,439,257 | WHIR | 11.251 → 11.357 | 13.657 → 13.767 | +0.8% |
+| Reth 26,439,257 | Slim native | 6.297 → 6.379 | 8.290 → 8.368 | +0.9% |
+| Reth 26,447,715 | Slim | 18.394 → 18.703 | 21.918 → 22.209 | +1.3% |
+| Reth 26,447,715 | WHIR | 18.389 → 18.553 | 21.897 → 22.069 | +0.8% |
+| Reth 26,447,715 | Slim native | 11.085 → 11.183 | 13.953 → 14.073 | +0.9% |
 
-Proof length and SHA-256 matched within each of the 37 pairs. For ordinary
-guests the harness also compared the output bytes. These are regression checks against
-a baseline, with no independent expected-output oracle for these guests. For both blocks
-the benchmark checked the ELF, input, step and row counts, block hash, state root and
-receipts root against PR 93's fixture. Akita runs here cover small guests and both signature
-schemes. No full Ethereum block was timed on Akita.
+Reth runs independently with [PR 93](https://github.com/LayerZero-Labs/nullstar/pull/93)'s
+committed program. The two blocks reproduced their proof digests. The 0.8–1.9%
+increase in total time remains an open regression. Trials with six auxiliary
+workers gave mixed results. The generic worker defaults remain unchanged.
+The memory and ML-DSA pairs also preserved proof digests. The SLH guest, module
+and proof changed, with identical ordered records and permutation counts per pair.
+The Akita compact guest was rebuilt after an older incompatible ELF was refused.
+Reported means retain startup and scheduling outliers from successful runs.
 
-### What to pursue next
+## Measurement index
 
-* **ML-DSA.** In the first 1,280-signature pair, assembly of the linked lane fell from 12.325 to
-  0.798 s. Keccak GKR used 125.54 → 54.33 CPU-s, and the whole proof used 207.46 →
-  130.43 CPU-s. The new 814,051-byte proof verified in 44.33 ms. The identical proof
-  digest also appears in the [earlier experiment](mldsa-fresh-keys.csv), which had very
-  different wall times. Across two disjoint ranges, lane assembly
-  averaged 12.34 → 0.82 s. Proving averaged 15.71 → 11.70 s, with the two candidate
-  measurements at 13.45 and 9.95 s. Across the two batches, end-to-end throughput rose by a factor of 2.22.
-  The 10× target remains open. The 1,280-record proof still took 7.8 times the
-  baseline prove time for 128 records. Even a zero-cost GKR
-  would leave substantial prime-lane, filtering, folding, commitment and opening work.
-  A generic next experiment is to support multiple aligned power-of-two ranges inside
-  one committed vector. For a batch like 1,280, this would let 1,024 and 256 records share
-  a statement without 768 padded calls. It needs authenticated offsets, a proof that
-  the ranges cover the whole ordered input once, transcript binding, an analysis of
-  the additional claims and a new security ledger. It is outside this change.
-* **SLH-DSA.** The 486-record prefix consumes 1,046,913 of 1,048,576 available
-  permutations. The conservative bound for arbitrary inputs remains 271 under the
-  current reservation. The 486-record pair used 447.76 → 444.18 prover CPU-s.
-  Peak RSS increased from 33.59 to 35.67 GiB. One pair cannot establish a memory
-  regression. At 30 records the mean WHIR latency increased even though gate-index
-  products used less CPU. Most of the total cost sits outside this phase.
-  A separate candidate run on the same records took 35.00 s to
-  prove and 42.52 s end to end. Its peak RSS was 33.24 GiB. The CPU front end took
-  25.27 s alongside 13.94 s of compact Keccak work. Address and ROM linkage took
-  3.22 s and register merging 2.74 s. Improve generic lookup and RAM proving before
-  adding a dedicated signature instruction. Keep every call bound to the ordered input
-  snapshot and the guest's consumed output.
-* **Ethereum and ordinary guests.** On block 26,439,257 mean gate-index product
-  time fell from 7.76 to 3.35 CPU-s on Flock and from 6.43 to 2.68 CPU-s on WHIR.
-  The following cycle rounds still used roughly 16–20 CPU-s. Full proving took
-  1–2% longer on average on this block. On 26,447,715, gate-index products used 5.89 →
-  1.35 CPU-s with Flock and 7.70 → 1.78 CPU-s with WHIR. Yet full proofs took
-  3–5% longer in the single pair per backend. The small controls also include slowdowns, especially
-  Akita muldiv. These timings do not support a general latency claim. Measure
-  memory traffic in the cycle folds and time spent waiting for the multiplication
-  lane before changing scheduling. Reuse the same controls and include x86 with
-  and without ZMM in the next comparison.
+Each dataset has its own baseline. Use matching inputs, build settings and timers
+within a comparison. The historical series vary in host load, layout and profile,
+so their ratios cannot be multiplied. The [original experiment notes](https://github.com/LayerZero-Labs/nullstar/tree/67709d1f260692e5aa1978e3318fa1b86d66fba5/docs/notes)
+preserve the per-run setup and interpretation.
 
-## Validation
+| Stage | Revisions or conditions | Raw data |
+|---|---|---|
+| Independent guest controls | `bb0be46c`, compact SLH and the PR 93 driver | [ML-DSA and Reth](measurements/prover-workloads.csv), [SLH](measurements/slh-dsa-128s.csv) |
+| Fresh keys | Tiled Keccak fold at `0fff8cb9` and a separate estimate of verifier-side work | [Batches](measurements/mldsa-fresh-keys.csv), [public work only](measurements/mldsa-public-work.csv) |
+| Packed rounds and witness replay | `35de4bd1` to `45fa2c1d` | [Prover pairs](measurements/prover-optimizations.csv) |
+| Optional circuits | `e2875498` to `88a5c8fa`, plus `11fdbb0b` for WHIR | [43 pairs](measurements/optional-circuits.csv), [capacity](measurements/optional-circuits-capacity.csv) |
+| Shared trace | Legacy layout versus `add98062` with `shared-v1` | [Layout and guest controls](measurements/shared-trace.csv) |
+| Native prover | `add98062` to `0d001750`, including separate build and PCS comparisons | [Guest pairs](measurements/native-controls.csv), [profiles](measurements/native-profiles.csv), [fresh runs](measurements/native-prover.csv) |
+| Keccak endpoints | `0d001750` to `ccf70b8f`, compact and endpoint modes of the same binary for the raw chain | [Per-process rows](measurements/keccak-endpoints.csv) |
 
-The 98 selected library tests passed on Apple silicon under `build-fast`, including
-the direct histogram oracle, cross-byte products, dense random sumcheck comparisons,
-witness replay against the interpreter on all four parameter/message variants,
-forged witnesses, changed messages and the compact Keccak snapshot checks.
-The slow Akita test exercised both fixed-message parameter sets. The fresh-key
-and SLH guest checks covered padding, verdicts, changed records and commitments.
-No x86 tests ran on this host.
+In the last CSV, `k` denotes the raw chain, `slh` the compact versus short SHAKE
+comparison, `gkr` the original SLH guest with endpoints, `worst` a key-independent
+reservation and `ml` the linked ML-DSA lane. The block height identifies Reth.
+The `tune` and `interleaved` rows are separate worker experiments.
+Blank cells indicate unavailable or inapplicable values.
 
 ## Reproduction
 
-Run these checks from the repository root on the benchmark branch. Build the two revisions in disposable worktrees with Rust
-1.95, default features, Cargo profile `build-fast` and identical CPU flags. The default build
-includes compact Keccak support. Its compile-time `pcs-flock` feature is distinct from the
-PCS selected at runtime. Use [PR 93 at 651c818c](https://github.com/LayerZero-Labs/nullstar/tree/651c818c8019d8aba70a0374dcfc6bff3fafdec0)
-for the Reth ELF, block fixture and control driver. The benchmark used that driver's
-`--reth` path with the unrelated `--reth-products` mode omitted. The commands below retain
-both modes by bringing the driver's companion module into each disposable worktree.
+The PR 93 integration keeps its multi-workload `module_bench` driver
+unchanged so CI can build it against both revisions. The Flock Fast
+Keccak driver measured at the implementation pin now builds as
+`keccak_bench`. At the pin itself the binary was called `module_bench`.
+
+Build from `crates/magnetar`. Keep a separate output directory or copy
+the binaries before changing revisions.
 
 ```sh
-# Set pr, base and final to absolute paths of those three worktrees.
-for tree in "$base" "$final"; do
-    src="$tree/crates/magnetar/src/bin"
-    cp "$pr/crates/magnetar/src/bin/module_bench.rs" "$src/pr93_control.rs"
-    mkdir -p "$src/module_bench"
-    cp "$pr/crates/magnetar/src/bin/module_bench/reth_products.rs" "$src/module_bench/"
-    (cd "$tree/crates/magnetar" && cargo build --locked --profile build-fast \
-        --bin mldsa_fresh_bench --bin slhdsa_bench --bin pr93_control)
-done
-b="$base/crates/magnetar/target/build-fast"
-c="$final/crates/magnetar/target/build-fast"
-tool=tools/fixture-guests
-export RAYON_NUM_THREADS=16 MAGNETAR_M_LANE_THREADS=8
-export MAGNETAR_MEASURE=1 MAGNETAR_TIMING=1
-python3 "$tool/compare_workloads.py" "$c/pr93_control" --baseline "$b/pr93_control" \
-    --reth "$pr/tests/fixtures/reth-mainnet/26439257" --profiles flock/16/8 whir/16/8
-for name in memory-ops muldiv; do
-    python3 "$tool/compare_workloads.py" "$c/pr93_control" --baseline "$b/pr93_control" \
-        --guest "tests/fixtures/jolt-guests/$name" --profiles flock/16/8 whir/16/8 akita/16/8
-done
-for pcs in flock whir; do
-    MAGNETAR_PCS="$pcs" python3 "$tool/mldsa-linked/fresh.py" "$c/mldsa_fresh_bench" \
-        --baseline "$b/mldsa_fresh_bench" --counts 128 --first 4992
-    for bin in "$b" "$c"; do
-        python3 "$tool/slhdsa/sweep.py" "$bin/slhdsa_bench" "$records" --backend "$pcs" --counts 30
-    done
-done
-MAGNETAR_PCS=flock python3 "$tool/mldsa-linked/fresh.py" "$c/mldsa_fresh_bench" \
-    --baseline "$b/mldsa_fresh_bench" --counts 1280 --first 3712
+RUSTFLAGS='-C target-cpu=native' CARGO_PROFILE_RELEASE_DEBUG=0 \
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 cargo build --locked --release \
+  --no-default-features --features pcs-flock --bin keccak_bench \
+  --bin slhdsa_bench --bin mldsa_fresh_bench
+cargo build --locked --profile build-fast --bin module_bench --bin slhdsa_bench --bin mldsa_fresh_bench
 ```
 
-Run the same Reth command with `26447715` for the second block. Replace the guest
-name with `collatz-range` and `secp256k1-ecdsa-verify` for the additional guest controls
-under WHIR and Flock. For another pair, reverse driver order or use `--reps 2` where
-available. The second fresh-key runs used `--first 5120` and `--first 5248`.
+From the repository root, set `baseline` to the other build's `module_bench`.
+The [comparison tool](../../tools/fixture-guests/compare_workloads.py) checks
+the block hash, state root, receipts root, step count and active rows.
+Each profile gives the backend and the Rayon and M-lane worker counts.
 
-Set `records` to the [OpenSSL corpus](../../tools/fixture-guests/slhdsa/README.md).
-The records are random. Use the same file for both binaries. A new corpus changes the
-digests, WOTS+ lengths and largest fitting batch. For Akita, set
-`BINARY_SOURCE_CATALOG_CACHE` to a scratch copy of `tests/fixtures/catalog-cache-wide`.
-Use `--backend akita --counts 1` for SLH and `MAGNETAR_PCS=akita` with `--counts 4 --first 0`
-for ML. Use `--backend flock-fast --largest` for the SLH capacity check.
+```sh
+export RAYON_NUM_THREADS=16 MAGNETAR_M_LANE_THREADS=8
+chain=benchmark-runs/chain32768
+python3 tools/fixture-guests/asm/gen_keccak_shout.py "$chain" --hashes 32768
+bin=crates/magnetar/target/release/keccak_bench
+"$bin" "$chain" 32768 --shout
+"$bin" "$chain" 32768 --shout --gkr
 
-Follow [the report maintenance guide](../report/MAINTAINING.md) after merge to main.
-Pin the merged implementation in the subsequent report update.
+bin=crates/magnetar/target/build-fast/module_bench
+for block in 26439257 26447715
+do
+    python3 tools/fixture-guests/compare_workloads.py "$bin" --baseline "$baseline" \
+        --reth "tests/fixtures/reth-mainnet/$block" --profiles flock/16/8 whir/16/8 --reps 2
+done
+```
+
+The current checkout includes the Reth fixtures. Earlier comparisons use
+[the pinned PR 93 driver and fixtures](https://github.com/LayerZero-Labs/nullstar/tree/651c818c8019d8aba70a0374dcfc6bff3fafdec0).
+Use the [signature instructions](signature-aggregation.md#reproduction) for the two other workloads.
