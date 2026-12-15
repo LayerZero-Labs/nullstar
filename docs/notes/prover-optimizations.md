@@ -1,5 +1,8 @@
 # Shared prover work and signature aggregation
 
+For the subsequent shared kernels, updated fresh-key throughput and reruns of
+both Reth controls, see [Optional circuits on a common trace](optional-circuits.md).
+
 Ethereum block execution, SLH-DSA-SHAKE-128s verification and linked ML-DSA verification
 are three independent statements. Ordinary RV64 guests serve as controls. None of the
 changes below select a program, ELF, signer, block height or PCS backend. The existing
