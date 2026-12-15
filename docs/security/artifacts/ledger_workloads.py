@@ -1,7 +1,7 @@
 """Conditional, single-copy interactive sums at four measured guest layouts.
 
-Run after the maintenance chain, with --flock-dir pointing at freshly exported
-flock-{slim,fast,ud}.json files. No use of the older separated flock runs.
+Run after the maintenance chain, with --sites-dir pointing at freshly exported
+akita.json, whir.json and flock-{slim,fast,ud}.json files. No use of the older separated flock runs.
 Print and check the checked-in result by default. --write replaces it.
 These are model calculations, not an extraction result or a Fiat-Shamir theorem.
 """
@@ -107,9 +107,64 @@ def frontend(n, L, w, v, u, n_g, n_pre, l_g=None, b=None, h=None):
     return float(error) + extra, detail
 
 
+def check_akita(path, saved):
+    # The CLI also prints catalog planning diagnostics before the JSON object.
+    text = path.read_text()
+    doc = json.loads(text[text.index("{"):])
+    assert doc["backend"] == "akita"
+    rows = doc["per_log_carriers"]
+    assert set(map(int, rows)) == set(saved)
+    for log, expected in saved.items():
+        live = rows[str(log)]
+        assert abs(live["interactive_error_log2"] - expected["interactive_error_log2"]) < 1e-9
+        assert live["meets_target"] and len(live["sites"]) == len(expected["sites"])
+        for x, y in zip(live["sites"], expected["sites"]):
+            # The grid uses compact role names, the CLI uses Rust Debug.
+            role = x["role"]
+            if role != y["role"] and " {" in role:
+                role, args = role.removesuffix(" }").split(" { ")
+                for item in args.split(", "):
+                    key, val = item.split(": ")
+                    if key == "level":
+                        assert int(val) == y["level"]
+                    elif key == "protocol":
+                        role += "/" + val
+                    else:
+                        assert key in ("stage", "round")
+                        role += "/" + key + val
+            assert role == y["role"], (log, role, y["role"])
+            # 'order' annotates the reference table. zip checks actual ordering.
+            for key, val in y.items():
+                if key in ("role", "order"):
+                    continue
+                assert x[key] == val or (isinstance(val, float) and abs(x[key] - val) < 1e-9), (log, role, key)
+
+
+def check_whir(path, rows):
+    profiles = json.loads(path.read_text())
+    assert set(profiles) == {"whir-r2", "whir-r4", "whir-R"}
+    for name, roles in profiles.items():
+        assert set(roles) == {"trace", "program", "trusted"}
+        for key, logs in roles.items():
+            role = "trace" if key == "trace" else "precommitted"
+            expected = rows[name]["raw"][role]
+            assert set(map(int, logs)) == set(expected)
+            for log, live in logs.items():
+                reference = expected[int(log)]["sites"]
+                assert len(live["sites"]) == len(reference)
+                for x, y in zip(live["sites"], reference):
+                    assert x.keys() == y.keys()
+                    for k, val in y.items():
+                        assert x[k] == val or (isinstance(val, float) and abs(x[k] - val) < 1e-9), (name, key, log, k)
+            checked = j.check_rows(logs)
+            rows[name][role] = {int(k): r for k, r in checked.items()}
+
+
 def tables(directory):
     pcs = j.pcs_rows()
     rows = j.backend_rows(pcs, j.load_backends())
+    check_akita(directory / "akita.json", pcs)
+    check_whir(directory / "whir.json", rows)
     for role in ("trace", "precommitted"):
         for k, row in rows["akita"][role].items():
             row["min_run_margin_bits"] = pcs[k]["min_margin_bits"]
@@ -139,7 +194,10 @@ def check_layout(path, args):
 
 def generate(directory, layouts):
     rows = tables(directory)
-    result = dict(ml=ml_cases(), profiles={}, cases={})
+    result = dict(ml=ml_cases(), profiles={}, cases={},
+                  live_rows=dict(akita=len(j.pcs_rows()), whir=sum(3 * len(p["trace"]) for k, p in rows.items()
+                                                                 if k.startswith("whir-")),
+                                 flock=sum(2 * len(p["trace"]) for k, p in rows.items() if k.startswith("flock-"))))
     for name, profile in rows.items():
         inventory = [r for role in ("trace", "precommitted") for r in profile[role].values()]
         margin = min(r["min_run_margin_bits"] for r in inventory)
@@ -163,13 +221,13 @@ def generate(directory, layouts):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--flock-dir", type=Path, required=True)
+    ap.add_argument("--sites-dir", type=Path, required=True)
     ap.add_argument("--layout-dir", type=Path, help="check fresh guest_layout output for every case")
     ap.add_argument("--write", action="store_true")
     args = ap.parse_args()
     if args.write and not args.layout_dir:
         ap.error("--write needs --layout-dir to check the candidate shapes")
-    data = generate(args.flock_dir, args.layout_dir)
+    data = generate(args.sites_dir, args.layout_dir)
     if args.write:
         RESULT.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
     assert data == json.loads(RESULT.read_text()), "stale workload inventory"

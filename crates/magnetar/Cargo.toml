@@ -124,6 +124,10 @@ required-features = ["pcs-flock"]
 name = "guest_layout"
 required-features = ["pcs-flock"]
 
+[[example]]
+name = "whir_sites"
+required-features = ["pcs-whir"]
+
 [[bin]]
 name = "slhdsa_bench"
 path = "src/bin/slhdsa_bench.rs"
