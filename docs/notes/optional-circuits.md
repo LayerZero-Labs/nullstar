@@ -1,5 +1,9 @@
 # Optional circuits on a common trace
 
+The [shared trace follow-up](shared-trace.md) measures the next revision,
+including a distinct layout identity. The results below remain the
+predecessor measurements.
+
 On a 64 GiB M4 Max, one proof verified 16,384 ML-DSA-44 signatures.
 The best measured end-to-end rate was 306 signatures/s at 8,192 live
 records. All keys may change. The 486-record SLH-SHAKE-128s proof

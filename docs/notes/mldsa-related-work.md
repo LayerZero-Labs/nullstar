@@ -93,6 +93,23 @@ continuity and endpoint coverage. For [Reth](prover-workloads.md#ethereum-block-
 the existing router and join stalls on block fixtures independently. No signature aggregation
 runs inside the block guest.
 
+## Implemented follow-up
+
+The [shared trace experiment](shared-trace.md) uses a permutation of the
+opening coordinates to pack a fixed free block of each invocation together.
+This handles a restricted stacking case from the Jagged design space on the
+existing PCS seam. The same experiment measures exact equality reuse on
+packed words and scale absorption in byte lookups.
+
+For a future variable-length operation table, the mirror test in
+[Hotwire, §4](https://eprint.iacr.org/2026/3226) checks a chunk polynomial
+at r and its coordinate-wise complement. In characteristic two a one-hot
+chunk gives product ∏ᵢ rᵢ(1+rᵢ). To use this in Nullstar, bind both point
+evaluations to the same committed chunk and account for the random identity
+test, row gate, live-set coverage, uniqueness of writes and ordering. A
+successful one-hot check alone cannot authenticate a read or its previous
+write. This branch keeps the ordered memory proof and all input loads.
+
 ## Source and license record
 
 The new harness, measurements, design and tile calculation are original work in this repository.

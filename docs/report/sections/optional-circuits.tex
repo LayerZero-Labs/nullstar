@@ -3,7 +3,7 @@
 \paragraph{Review draft.}
 This supplement covers the experimental branch at
 the 2026-12-15 revision\par
-\noindent\texttt{dfd06b92cdaff8675edb8d6c94ac5e08f44cf0d2}.\par
+\noindent\texttt{add98062f171834765ed1afb1d9d05270a2cf468}.\par
 The comparison starts at the version 0.10 implementation. The intervening changes
 include the linked ML-DSA proof, the guest and benchmark tools and the prover
 kernels described below. The Reth control uses the separate fixtures from pull
@@ -61,8 +61,41 @@ entries. Two internal-state components and the input/output bank use the
 same $G$ commitment. This arrangement leaves the control flow and the
 variable number of chain steps in the guest.
 
-\subsection{How the candidate computes the same proof}
+\subsection{An alternative trace layout}
+For the optional \texttt{shared-v1} profile the program key, parameter identity
+and ML-DSA fork all bind the new layout. All three backends still receive a
+single trace slot. Within a $2^c$-bit call let $x$ be the low $a$ coordinates
+and $k$ the remaining block index. For call $j$ the prover stores logical
+$W(x,k,j)$ at physical position $(x,j,k)$, low variables first. Mosaic permutes
+each opening point in exactly the same way. The free interval in every call
+then gives one aligned region across the batch. Set 44 uses $c=21$, $a=18$
+and block 6. Set 87 uses $c=22$, $a=16$ and block 60. Place the ordinary
+columns, including the verdict words, there and reject insufficient capacity.
+The prover fills the free coordinates from those same columns before the
+Boolean reshape. The security supplement gives the projection argument.
+
+At 16,384 set 44 records this reduces the trace from $2^{29}$ to $2^{28}$
+carriers and removes one trace Mosaic round. The trusted commitment continues
+to use $2^{23}$ carriers. The original placement remains the default.
+The new profile changes the proof and requires explicit selection.
+
+\subsection{Prover optimizations within each profile}
 \begin{itemize}
+\item The linked witness generator computes each reference execution once
+and uses it for both the verdict and the constraint assignment. Packing
+reads each row directly, avoiding a second contiguous copy of the whole batch.
+\item A permutation instance above $2^{21}$ copies stores rounds
+0, 6, 12, 18 and 24. While sweeping backwards it reconstructs the five
+interior layers of one interval at a time. Forward application of the
+same round function gives the same states by induction. The prover
+still authenticates both endpoints. At $2^{29}$ or more packed words,
+two streamed folds precede storage of the binary sumcheck field table.
+\item During the first six binary sumcheck rounds, two equal blocks of
+all three input bit tables contribute identical low polynomials. Summing
+their high equality weights gives exactly their combined contribution.
+The lift and later folds still see the complete original tables.
+In address trees a scaled 16-bit lookup factors as $(sA)B$, so the prover
+can multiply one byte table by $s$ once before all lookups.
 \item Transposing a tile of at most 64 independent binary witnesses gives
 one bit per call in each word. Bitwise operations evaluate the same gates
 in parallel. Replay places the bits back in the original coordinates and
@@ -98,7 +131,7 @@ regression evidence for the sampled executions. It cannot establish underlying
 soundness or equivalence on all architectures.
 
 \subsection{Costs and the next design}
-The largest measured ML-DSA-44 proof used 16,384 fresh keys on flock Slim.
+With the original layout the largest measured ML-DSA-44 proof used 16,384 fresh keys on flock Slim.
 It took 51.55 seconds to prove and 56.86 seconds including setup, assembly
 and verification. The 8,192-record proof took 26.76 seconds in total
 (306 signatures per second). The separate 486-record SLH proof on flock
@@ -109,9 +142,19 @@ signature layouts used $2^{29}$ trace carriers. The two Reth controls used
 $2^{26}$ and $2^{27}$. These measurements on a 64 GiB M4 Max exclude fixture
 generation and signing. Compare only like inputs, profiles and timing boundaries.
 
+The separate \texttt{shared-v1} runs on the same machine proved 32,768
+fresh ML-DSA-44 signatures in one proof, 89.39 seconds to prove, 54.2 ms
+to verify and 99.29 seconds in total. The proof occupied 939,767 bytes.
+The measured peak was 33.41 GiB. At 8,192 records, proving took
+18.92 seconds and total time was 21.50 seconds (381 per second).
+A rerun of the reference on those inputs took 24.74 and 27.68 seconds,
+respectively. The two profiles have different transcripts. The timing
+includes the full in-proof hash obligations of the message variant.
+Each number is a single sample. See \path{docs/notes/shared-trace.csv}.
+
 At 8,192 records an end-to-end target of 1,000 per second allows 8.192 seconds.
-The ML-DSA permutation proof alone took 9.912 seconds. Commitment, opening
-and prime work together took 10.306 seconds in the same profile. Removing
+With shared placement the permutation proof still took 9.154 seconds.
+Commitment, opening and prime work together took 6.847 seconds. Removing
 just one cost cannot close that gap. A future design can batch common
 permutation work, reduce the amount of data committed per call and share
 binary-to-prime conversions. Any such change needs an explicit record of

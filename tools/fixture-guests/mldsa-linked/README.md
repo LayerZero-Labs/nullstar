@@ -24,12 +24,25 @@ python3 "$tool/fresh.py" "$bin" --counts 4 5 --partition-control
 
 For the larger runs, allow tens of GiB of RAM. Each JSON line is one verified Flock Slim
 proof in a new process. `--first` selects a zero-based test key index. Counts in one command
-consume consecutive, disjoint ranges, limited by the generator to 16,384 records in total
+consume consecutive, disjoint ranges, limited by the generator to 32,768 records in total
 including skipped indices. Repeating a command replays the same corpus for comparisons.
 
 ```sh
 python3 "$tool/fresh.py" "$bin" --counts 128 1280 --partition-control > fresh44.jsonl
 python3 "$tool/fresh.py" "$bin" --set 87 --first 1408 --counts 128 > fresh87.jsonl
+```
+
+The [shared trace profile](../../../docs/notes/shared-trace.md) requires at
+least 128 padded slots for set 44 and 512 for set 87 on this guest. It uses
+the same hashes and ordered input, with a different program identity. The
+first command below compares the original and shared layouts of this build.
+Use an older binary as the argument of `--layout-baseline` for a cross-build
+comparison. Both proofs must verify. The harness checks the common inputs
+and the trace size reduction. Only `--baseline` checks identical proof hashes.
+
+```sh
+python3 "$tool/fresh.py" "$bin" --layout-baseline "$bin" --counts 128 129
+python3 "$tool/fresh.py" "$bin" --shared-trace --counts 32768
 ```
 
 The existing [generator](../mldsa/gen/) signs and verifies each message. The harness checks

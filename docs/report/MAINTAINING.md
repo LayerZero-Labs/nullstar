@@ -106,7 +106,8 @@ python3 docs/security/artifacts/ledger_keccak.py
 python3 docs/security/artifacts/ledger_workloads.py --sites-dir "$report_build"
 (cd crates/magnetar && cargo test --locked --profile build-fast --target-dir "$report_build" --lib -- \
   live_compact_and_input_lookup_match_ledger fixed_equality_coordinates \
-  the_lane_transcript_is_the_ledgers_census the_linked_lane_changes_the_main_transcript_only_at_its_fork_and_join)
+  the_lane_transcript_is_the_ledgers_census the_linked_lane_changes_the_main_transcript_only_at_its_fork_and_join \
+  shared_trace repeated_blocks_merge scaled_children_match_gate_products replayed_intervals_match_every_layer)
 ```
 
 Run the generic guest census as well. The large cases are ignored by
@@ -138,6 +139,28 @@ do
   "$layout" reth "$reth" "$reth/$block" > "$report_build/reth-$block.json"
 done
 "$layout" ml "$ml" > "$report_build/ml44m-16384.json"
+python3 - "$ml" "$report_build/shared-guest" <<'PYTHON'
+import json, pathlib, shutil, sys
+path = shutil.copytree(sys.argv[1], pathlib.Path(sys.argv[2]), dirs_exist_ok=True) / "program.json"
+program = json.loads(path.read_text())
+program["mldsa_lane"]["trace_layout"] = "shared-v1"
+path.write_text(json.dumps(program))
+PYTHON
+"$layout" ml "$report_build/shared-guest" > "$report_build/ml44m-16384-shared.json"
+ml_large="$report_build/ml-large"
+python3 - "$ml_large" <<'PYTHON'
+import json, pathlib, sys
+sys.path.insert(0, "tools/fixture-guests/mldsa-linked")
+import fresh
+out = pathlib.Path(sys.argv[1])
+records = fresh.generate(out, 44, 32768)
+fresh.build(out, 44, 32768, records)
+path = out / "program.json"
+program = json.loads(path.read_text())
+program["mldsa_lane"]["trace_layout"] = "shared-v1"
+path.write_text(json.dumps(program))
+PYTHON
+"$layout" ml "$ml_large" > "$report_build/ml44m-32768-shared.json"
 "$layout" slh "$slh" > "$report_build/slh-shake-128s-486.json"
 python3 docs/security/artifacts/ledger_workloads.py --sites-dir "$report_build" --layout-dir "$report_build"
 ```

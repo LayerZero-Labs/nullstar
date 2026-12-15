@@ -757,6 +757,32 @@ a changed message byte turns that record's verdict to 0, U claiming the old verd
 lane's verdicts the proof verifies and counts one record fewer; the circuit refuses a changed message byte or message
 hash output.
 
+## V18. Shared trace layout (experimental)
+
+This alternative to the V12.5 placement requires `"trace_layout": "shared-v1"` inside
+`mldsa_lane` or the equivalent choice on the program key. If absent, V12.5 applies
+unchanged. Refuse other layout values. Append the ASCII bytes `/shared-v1` after the
+lane bytes of V12 and V17 in the program key, parameter identity and fork. Require
+agreement of all public declarations. The verifier rebuilds the layout from them
+before processing the proof.
+
+Let c = CALL_LOG. For both variants of set 44 use (a, k*) = (18, 6) and for both
+variants of set 87 use (16, 60). W must be first, with size 2^(c+b). All ordinary
+components following W, including U, must fit in 2^(a+b) bits in total with
+alignment. Otherwise refuse the profile. Map logical bit x + 2^a k + 2^c j of W
+to physical bit x + 2^a j + 2^(a+b) k of G. Here 0 ≤ x < 2^a, 0 ≤ k < 2^(c−a)
+and 0 ≤ j < 2^b. Relocate each following ordinary component from base B to
+B − 2^(c+b) + k* · 2^(a+b). The resulting base trace has 2^(c+b) bits.
+Any independent module columns are appended to the resulting extent as usual.
+
+On every W claim permute the point (x, k, j) to (x, j, k), in low-coordinate-first
+order, before ordinary Mosaic lifting. All other claims retain the usual Boolean
+suffix at their new bases. W includes the physical bits at k*, even in the random
+F2 opening. No relation reads k* as an active wire. The honest witness fills it
+from G. The ordinary claims still constrain these bits independently. Apply the
+actual trace dimension to Mosaic and PCS parameter selection. There is no added
+challenge or evaluation. See the [projection argument](../../docs/notes/shared-trace.md).
+
 ## Open questions
 
 - **D1.** The reference semantics: a Jolt fork with `jolt-inlines/mldsa` (proposed), or a nullstar-only key.
@@ -768,7 +794,7 @@ hash output.
   tr and μ in the lane.
 - **O4 (standalone statement).** The verifier reads the list (linear), or receives a commitment to it that an outer
   proof opens.
-- **O5 (sizes).** In linked mode W sits in G, so G's certified sizes bound b. Once W dominates G, G holds
+- **O5 (sizes).** Under the original placement in linked mode W sits in G, so G's certified sizes bound b. Once W dominates G, G holds
   2^(CALL_LOG + b + 1) bits; binary WHIR certifies slots up to 2^32 carriers (2^39 bits) and flock 2^31 (2^38), so
   b ≤ 17 for ML-DSA-44 and b ≤ 16 for ML-DSA-87 (CALL_LOG 22) under WHIR, below `B_MAX`. Prover memory binds earlier (about 16 MB
   per ML-DSA-44 signature and 56 MB per ML-DSA-87 signature at N = 128). Beyond: W in its own slots, or the batch

@@ -1,6 +1,7 @@
 # Pre-merge review of optional circuits
 
-The evidence target is `dfd06b92cdaff8675edb8d6c94ac5e08f44cf0d2` (2026-12-15).
+The reserved trace experiment targets add98062f171834765ed1afb1d9d05270a2cf468 (2026-12-15).
+The predecessor review below targets dfd06b92cdaff8675edb8d6c94ac5e08f44cf0d2 on the same date.
 The comparison begins at the 0.10 implementation pin
 `bddf773bca51e7ff7127eec17571a0d15d86ec8a`. The linked ML-DSA implementation
 merged between that pin and the branch point. PR 93 supplies the independent
@@ -21,7 +22,42 @@ describes computation and statement boundaries. The
 reproduces the evidence and preview builds. The published pins stay on
 the merged implementation until the publication step.
 
-## Evidence and limits
+## Shared trace follow-up
+
+[V18](../../specs/nullstar/mldsa.md#v18-shared-trace-layout-experimental)
+selects the placement through the pinned program key and proof parameters.
+The [new measurements](../notes/shared-trace.md) have a separate proof
+identity. The direct link between the trusted input, Boolean, prime,
+permutation and verdict checks is unchanged. The security supplement
+gives the projection from an extracted assignment and the argument for
+permuting the opening points. The Boolean reshape includes all shared bits.
+
+The inventory now covers six layouts and seven profiles, including shared
+16,384 and 32,768 record shapes. The latter uses 29 trace carrier variables
+and 24 trusted carrier variables. The fresh-stream seed loss integer is
+307,598,771 with 29 bits of grinding. At 16,384 those values are
+155,007,811 and 28. The single-copy interactive bound before grinding
+is approximately 2^(-99.80) at the larger size. This quantity and the per-query
+gate answer different questions. Neither supplies a deployment theorem.
+
+The checks reuse the previously exported backend schedules and four old
+layout records. Both new layouts came from running the example. Mutations
+to the selector, trace dimension and trace carrier count were rejected for
+both. The tests also check that no canonical matrix reads the reserved
+region and reject a forged physical placement or replay under the legacy
+program. These controls do not discharge the extractability or fork
+assumptions. This follow-up has no independent audit.
+
+At the V18 pin the default library run passed 519 tests with 33 ignored.
+The separate `fs_census_jolt` run passed all 45 with ignored cases
+enabled. Library checks passed with each of `pcs-akita`, `pcs-whir`
+and `pcs-flock` enabled alone. The guest tests exercised both ML-DSA
+sets, padding, input corruption and false verdicts. The layout comparison
+verified 128 and 129 live records in opposite execution orders. The
+separate SLH and mixed guest checks also passed. These checks used
+the experimental verifier. Admission stays closed.
+
+## Predecessor evidence and limits
 
 | Question | Evidence on this branch | Limit |
 |---|---|---|

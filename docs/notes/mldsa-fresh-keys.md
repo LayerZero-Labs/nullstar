@@ -7,6 +7,11 @@ sample](prover-workloads.md#ml-dsa-aggregation) took 2.50 s to prove on an M4 Ma
 target of 512 signatures/s. The corresponding set 87 reference is 5.89 s per 128. We have not
 reached either target.
 
+**Shared trace experiment** — The [V18 comparison](shared-trace.md#fresh-ml-dsa-44-keys)
+measured 4.865 s proving and 5.581 s end to end for one 1,280-record set 44
+aggregate. This is still 1.95 times the historical proving budget. At 8,192
+records we measured 433/s proving and 381/s including preparation and verification.
+
 **Follow-up** — With packed rounds and witness replay, [two paired runs](prover-optimizations.md)
 of 1,280 fresh signatures averaged 15.71 → 11.70 s to prove and 28.25 → 12.72 s end to
 end against the tiled prover. Compare within each experiment because host load varied.
