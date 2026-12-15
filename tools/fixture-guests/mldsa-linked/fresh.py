@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -139,7 +140,10 @@ def run(args):
                 expected = build(directory, args.set, live, records[i * STRIDE:(i + live) * STRIDE])
                 proof = None
                 for version, binary in binaries:
-                    row = json.loads(subprocess.check_output([binary.resolve(), directory, str(live)]))
+                    row = json.loads(subprocess.check_output([binary.resolve(), directory, str(live)]).splitlines()[-1])
+                    backend = os.environ.get("MAGNETAR_PCS", "flock")
+                    if row["backend"] != ("flock-slim" if backend == "flock" else backend):
+                        raise ValueError("driver used the wrong backend")
                     if (row["records_sha256"] != expected or row["set"] != args.set
                             or row["live"] != live or row["slots"] != 1 << (live - 1).bit_length()):
                         raise ValueError("driver proved the wrong batch")

@@ -19,7 +19,7 @@ def check(binary, records):
         expected = [verify(r) for r in (first, second)]
         if not all(ok for ok, _ in expected):
             raise ValueError("bad OpenSSL fixture")
-        proof = json.loads(subprocess.check_output([binary, guest, "--test-binding"]))
+        proof = json.loads(subprocess.check_output([binary, guest, "--test-binding"]).splitlines()[-1])
         if (proof["count"] != 2 or proof["calls"] != sum(n for _, n in expected)
                 or proof["m_table_log"] != 0 or not proof["keccak_proof_bytes"]):
             raise AssertionError("wrong batch shape or unused accelerator")
@@ -37,7 +37,7 @@ def check(binary, records):
         if verdicts != [1] + [0] * (len(cases) - 2) + [1]:
             raise AssertionError("mutation not detected by oracle")
         build(guest, b"".join(cases))
-        trace = json.loads(subprocess.check_output([binary, guest, "--trace-only"]))
+        trace = json.loads(subprocess.check_output([binary, guest, "--trace-only"]).splitlines()[-1])
         if trace["verdicts"] != verdicts or trace["calls"] != sum(n for _, n in expected):
             raise AssertionError("guest and oracle disagree")
         bad = subprocess.run([binary, guest], capture_output=True)
@@ -53,7 +53,7 @@ def check(binary, records):
         fixtures = Path(__file__).resolve().parents[3] / "tests/fixtures"
         for stem, expected_set in (("mldsa-linked", 44), ("mldsa87-linked", 87)):
             build(guest, first, fixtures / f"{stem}-guests/{stem}-m512-1")
-            proof = json.loads(subprocess.check_output([binary, guest, "--test-binding"]))
+            proof = json.loads(subprocess.check_output([binary, guest, "--test-binding"]).splitlines()[-1])
             if (proof["ml_dsa"]["set"] != expected_set or proof["ml_dsa"]["count"] != 1
                     or proof["count"] != 1 or proof["calls"] != verify(first)[1]):
                 raise AssertionError("incorrect mixed proof")

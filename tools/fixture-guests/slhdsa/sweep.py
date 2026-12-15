@@ -53,7 +53,7 @@ def sweep(args):
                 command.append("--checked-stores")
             digest = None
             for _ in range(args.reps):
-                sample = json.loads(subprocess.check_output(command, env=env))
+                sample = json.loads(subprocess.check_output(command, env=env).splitlines()[-1])
                 if (sample["count"] != n or sample["backend"] != args.backend
                         or sample["calls"] != counts[n] or sample["padded_calls"] != power(counts[n])
                         or sample["records_sha256"] != hashlib.sha256(prefix).hexdigest()

@@ -1,4 +1,4 @@
-"""Time independent Reth or linked ML-DSA proofs with PR 93's module_bench."""
+"""Compare independent guest, Reth or linked ML-DSA proofs with PR 93's module_bench."""
 import argparse
 import hashlib
 import json
@@ -23,23 +23,34 @@ def run(args):
         outputs = "".join(meta[k].removeprefix("0x") for k in ("block_hash", "state_root", "receipts_root"))
         command = [args.binary, guest, block, "--reth"]
         label = f"reth-{meta['block_number']}"
+    elif args.guest:
+        guest = args.guest
+        # PR 93's --reth is also the plain ELF + fixture path.
+        command = [args.binary, guest, guest / "fixture", "--reth"]
+        label = guest.name
+        outputs = None
     else:
         guest = args.linked
         meta = json.loads((guest / "fixture/expected.json").read_text())
         outputs = meta["outputs_hex"]
         command = [args.binary, guest, str(meta["n"]), "--linked"]
         label = guest.name
-    expected = bytes.fromhex(outputs)
+    expected = bytes.fromhex(outputs) if outputs is not None else None
+    drivers = [("candidate", args.binary)]
+    if args.baseline:
+        drivers.insert(0, ("baseline", args.baseline))
+    jobs = [(profile, version, driver) for profile in args.profiles for version, driver in drivers]
     digests = {}
     with tempfile.TemporaryDirectory() as tmp:
         proof = Path(tmp) / "proof"
         for rep in range(args.reps):
             # Reverse each second pass to reduce drift in paired comparisons.
-            for profile in (args.profiles[::-1] if rep % 2 else args.profiles):
+            for profile, version, driver in (jobs[::-1] if rep % 2 else jobs):
+                command[0] = driver
                 backend, workers, lane = profile.split("/")
-                names = {"whir": "BinaryWhir", "flock": "Ligerito"}
+                names = {"whir": "BinaryWhir", "flock": "Ligerito", "akita": "Akita"}
                 if backend not in names or min(int(workers), int(lane)) <= 0:
-                    raise ValueError("use whir or flock and positive thread counts")
+                    raise ValueError("use whir, flock or akita and positive thread counts")
                 env = dict(os.environ, MAGNETAR_PCS=backend, RAYON_NUM_THREADS=workers,
                            MAGNETAR_M_LANE_THREADS=lane, MAGNETAR_BENCH_PROOF_OUT=str(proof),
                            MAGNETAR_TIMING="1")
@@ -48,7 +59,12 @@ def run(args):
                 if row["backend"] != names[backend]:
                     raise ValueError("driver used the wrong backend")
                 actual = bytes.fromhex(row.pop("outputs"))
-                if actual != expected.ljust(len(actual), b"\0") or not expected:
+                if args.guest:
+                    if expected is None:
+                        expected = actual
+                    if actual != expected:
+                        raise ValueError("guest output changed")
+                elif actual != expected.ljust(len(actual), b"\0") or not expected:
                     raise ValueError("incorrect guest output")
                 if args.reth and (int(row["active_rows"]) != meta["cycles_to_halt"]
                                   or int(row["steps"]) != meta["guest_steps"]):
@@ -60,10 +76,14 @@ def run(args):
                         raise ValueError("unexpected ML-DSA parameter set")
                 digest = sha256(proof)
                 if proof.stat().st_size != int(row["proof_bytes"]) or digests.setdefault(backend, digest) != digest:
-                    raise ValueError("proof changed between worker configurations")
+                    raise ValueError("proof changed between runs of the same backend")
                 proof.unlink()
                 metrics = {k: float(v) if k.endswith("_s") else int(v)
                            for k, v in row.items() if k != "backend"}
+                if args.baseline:
+                    metrics["version"] = version
+                if args.guest:
+                    metrics["outputs_sha256"] = hashlib.sha256(actual).hexdigest()
                 print(json.dumps(dict(metrics, workload=label, profile=profile, rep=rep + 1,
                                       proof_sha256=digest)), flush=True)
 
@@ -71,7 +91,9 @@ def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
+    parser.add_argument("--baseline", type=Path, help="second driver for a same-proof comparison")
     group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--guest", type=Path, help="ordinary guest with a fixture/ directory")
     group.add_argument("--reth", type=Path, help="PR 93 block directory under reth-mainnet")
     group.add_argument("--linked", type=Path, help="one linked ML-DSA fixture directory")
     parser.add_argument("--profiles", nargs="+", required=True, metavar="PCS/WORKERS/LANE")

@@ -14,14 +14,14 @@ def check(binary, directory, scheme):
     records = (fixture / "trusted_advice.bin").read_bytes()
     expected = build(directory, scheme, 3, records[:3 * STRIDE])
     cmd = [binary, directory, "3"]
-    sample = json.loads(subprocess.check_output(cmd))
+    sample = json.loads(subprocess.check_output(cmd).splitlines()[-1])
     if (sample["live"], sample["slots"], sample["set"], sample["records_sha256"]) != (3, 4, scheme, expected):
         raise AssertionError("unexpected padded batch")
 
     data = directory / "live.bin"
     data.write_bytes(records[:3 * STRIDE])
     derive = [binary, "--public-work-only", str(scheme), data]
-    work = json.loads(subprocess.check_output(derive))
+    work = json.loads(subprocess.check_output(derive).splitlines()[-1])
     if work["permutations"] != 3 * {44: 97, 87: 307}[scheme] or "proof_bytes" in work:
         raise AssertionError("incorrect public work")
     changed = bytearray(data.read_bytes())

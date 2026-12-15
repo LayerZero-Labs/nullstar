@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Measure one verified V17 proof for the fresh-key guest, including zero-padded batches.
 use magnetar::{
-    pcs::{self, flock::FlockSlim, Pcs},
+    pcs::{self, BackendId, Pcs},
     runtime::measure,
     zkvm::prover::{e2e, inputs::guest_parts_trusted},
 };
@@ -32,16 +32,40 @@ fn main() -> pcs::Result<()> {
     let [dir, live] = args.as_slice() else {
         return Err("usage: mldsa_fresh_bench GUEST LIVE_COUNT".into());
     };
-    let live: usize = live.parse()?;
+    // Preserve the original Slim control when MAGNETAR_PCS is unset.
+    let fallback = std::env::var_os(pcs::DEFAULT_ENV)
+        .is_none()
+        .then_some(BackendId::Ligerito);
+    pcs::dispatch(
+        pcs::choose(fallback)?,
+        Batch {
+            dir: Path::new(dir),
+            live: live.parse()?,
+        },
+    )
+}
+
+struct Batch<'a> {
+    dir: &'a Path,
+    live: usize,
+}
+
+impl pcs::WithBackend for Batch<'_> {
+    type Output = pcs::Result<()>;
+    fn run<B: Pcs>(self) -> Self::Output {
+        run::<B>(self.dir, self.live)
+    }
+}
+
+fn run<B: Pcs>(dir: &Path, live: usize) -> pcs::Result<()> {
     let slots = live.checked_next_power_of_two().ok_or("count overflow")?;
-    let dir = Path::new(dir);
     let scratch = tempfile::tempdir()?;
     let env = pcs::KeyEnv {
         scratch: scratch.path(),
     };
     measure::set_enabled(true);
     let start = Instant::now();
-    let (mut parts, commitment) = guest_parts_trusted::<FlockSlim>(dir, None, &env)?;
+    let (mut parts, commitment) = guest_parts_trusted::<B>(dir, None, &env)?;
     let lane = parts.key.mldsa_lane().ok_or("missing linked ML-DSA lane")?;
     if live == 0 || lane.set.message_bytes() != 512 || slots.ilog2() != u32::from(lane.b) {
         return Err("expected V17 and the smallest power of two covering the batch".into());
@@ -54,17 +78,17 @@ fn main() -> pcs::Result<()> {
         return Err("wrong live count, bad signature or nonzero padding verdict".into());
     }
     let pre = vec![commitment.pre(&env)?];
-    let params = FlockSlim::params(&parts.slots.pcs)?;
-    let pk = FlockSlim::prover_key(&params, &env)?;
-    let vk = FlockSlim::verifier_key(&params, &env)?;
+    let params = B::params(&parts.slots.pcs)?;
+    let pk = B::prover_key(&params, &env)?;
+    let vk = B::verifier_key(&params, &env)?;
     parts.cpu.allow_release();
     let g = parts.take_g();
     let trace_bytes = g.len() * 16;
     let t = Instant::now();
-    let (proof, _) = e2e::prove::<FlockSlim>(&pk, &parts.public(), &parts.witness(), g, pre)?;
+    let (proof, _) = e2e::prove::<B>(&pk, &parts.public(), &parts.witness(), g, pre)?;
     let prove = t.elapsed();
     let t = Instant::now();
-    e2e::verify_unadmitted::<FlockSlim>(&vk, &parts.public(), Some(&commitment.encoding), &proof)?;
+    e2e::verify_unadmitted::<B>(&vk, &parts.public(), Some(&commitment.encoding), &proof)?;
     let verify = t.elapsed();
     let total = start.elapsed();
 
@@ -82,7 +106,7 @@ fn main() -> pcs::Result<()> {
     }
     let report = json!({
         "set": lane.set.id(), "live": live, "slots": slots, "message_bytes": lane.set.message_bytes(),
-        "backend": "flock-slim", "trace_bytes": trace_bytes,
+        "backend": if B::ID == BackendId::Ligerito { "flock-slim" } else { B::ID.name() }, "trace_bytes": trace_bytes,
         "prove_s": prove.as_secs_f64(), "verify_s": verify.as_secs_f64(),
         "end_to_end_s": total.as_secs_f64(), "proof_bytes": proof.len(),
         "proof_sha256": sha256(&proof),

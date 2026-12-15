@@ -6,6 +6,13 @@ Use [fresh.py](fresh.py) to benchmark the V17 lane with independent keys and exa
 counts, including non-power-of-two batches. Run from the repository root with Python 3.10+,
 Cargo and the Rust RV64 target in `rust-toolchain.toml`.
 
+The driver uses Flock Slim by default. Set `MAGNETAR_PCS=whir`, `flock` or `akita` for
+a specific backend. When comparing binaries, use the same backend for both runs. The
+batch harness checks the backend, records, live count, slot count and proof digest. For
+Akita, `BINARY_SOURCE_CATALOG_CACHE` can point at a working copy of the pinned catalogs
+in `tests/fixtures/catalog-cache-wide`. The benchmark reads the final JSON line after
+any catalog diagnostics.
+
 ```sh
 (cd crates/magnetar && cargo build --locked --profile build-fast --bin mldsa_fresh_bench)
 bin=crates/magnetar/target/build-fast/mldsa_fresh_bench
