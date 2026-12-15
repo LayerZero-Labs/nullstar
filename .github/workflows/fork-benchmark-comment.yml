@@ -13,7 +13,7 @@ jobs:
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name != github.repository
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     permissions:
       actions: read
       contents: read

@@ -45,7 +45,7 @@ defaults:
 jobs:
   prepare-akita-setup:
     name: Prepare shared Akita setup
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 60
     defaults:
       run:
@@ -81,7 +81,7 @@ jobs:
   # it (on main), so they never race on one key.
   build-lib:
     name: Build the library tests
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 60
     defaults:
       run:
@@ -115,7 +115,7 @@ jobs:
 
   build-integration:
     name: Build the integration tests
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 60
     defaults:
       run:
@@ -212,7 +212,7 @@ jobs:
   benchmark-base:
     name: Find target benchmark build
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     permissions:
       actions: read
       contents: read
@@ -234,7 +234,7 @@ jobs:
     name: Trace 2^${{ matrix.log }} / ${{ matrix.backend }} / ${{ matrix.kind }}
     if: github.event_name == 'pull_request'
     needs: [build-integration, benchmark-base]
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 90
     permissions:
       actions: read
@@ -306,7 +306,7 @@ jobs:
     name: Post trace benchmark comparison
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     needs: trace-benchmark
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     permissions:
       contents: read
       pull-requests: write
@@ -328,7 +328,7 @@ jobs:
   library-e2e:
     name: ${{ matrix.name }}
     needs: [build-lib, prepare-akita-setup]
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 90
     # The robustness test times each rejection. Give it a runner without competing guest proofs.
     strategy:
@@ -376,7 +376,7 @@ jobs:
       fail-fast: false
       matrix:
         backend: [whir, flock]
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 60
     defaults: &integration-defaults
       run:
@@ -445,7 +445,7 @@ jobs:
   full-tests-akita:
     name: Full tests (akita)
     needs: [build-integration, prepare-akita-setup]
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 60
     strategy:
       matrix:
@@ -457,7 +457,7 @@ jobs:
     name: Full tests gate
     if: always()
     needs: [prepare-akita-setup, build-lib, build-integration, library-e2e, full-tests, full-tests-akita]
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 5
     steps:
       - name: Require every build and test to pass
@@ -472,7 +472,7 @@ jobs:
     name: Report the nightly result
     needs: [gate]
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.nightly }}
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 5
     permissions:
       issues: write

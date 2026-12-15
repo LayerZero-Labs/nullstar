@@ -37,7 +37,7 @@ defaults:
 jobs:
   lint:
     name: Lint
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 60
     defaults:
       run:
@@ -97,9 +97,9 @@ jobs:
 
   # The README's plain release build on x86-64, for the Portability gate.
   portability-ubuntu:
-    name: Portability build (ubuntu-latest)
+    name: Portability build (Linux x86-64)
     if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 90
     defaults:
       run:
@@ -156,7 +156,7 @@ jobs:
   # The Jolt transcript fork magnetar and Akita share (crates/jolt-transcript, its own workspace and lockfile).
   transcript-fork:
     name: Transcript fork tests
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 30
     defaults:
       run:
@@ -185,7 +185,7 @@ jobs:
 
   doc-guardrails:
     name: Doc guardrails
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -200,7 +200,7 @@ jobs:
     name: CI gate
     needs: [lint, transcript-fork, doc-guardrails]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 5
     steps:
       - name: Require lint, transcript-fork and documentation checks to pass
@@ -212,7 +212,7 @@ jobs:
     name: Portability gate
     needs: [portability-ubuntu, portability-macos]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: GitHubRunner-Large-Public
     timeout-minutes: 5
     steps:
       - name: Check both portability build results

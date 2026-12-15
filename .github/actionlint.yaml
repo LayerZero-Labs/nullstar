@@ -1,0 +1,4 @@
+# Custom label from the organization's publicrunners group.
+self-hosted-runner:
+  labels:
+    - GitHubRunner-Large-Public
