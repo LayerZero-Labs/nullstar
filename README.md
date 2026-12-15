@@ -293,6 +293,19 @@ release; `tests/fixtures/` ships a subset of them as prebuilt ELFs, which the cr
 at rate 1/4 in the initial runs and at rate 1/16 in the per-role runs; the backend's per-role tests
 (`specs/nullstar/jolt/J10-slots.md`, J10.6) cover those openings too.
 
+## Pull request reviews
+
+[Claude review](.github/workflows/claude-review.yml) runs when a contributor opens or reopens a pull request
+to `main` from this repository or pushes new commits to it. It skips forks, bot events and previously reviewed commits.
+Claude checks the diff against the PR's motivation, revisits earlier feedback and flags new issues inline.
+For protocol changes it traces the PIOP's claims through the affected PCS verifiers. The review is advisory.
+Generated files under the root `artifacts/` directory need separate validation.
+
+The workflow [authenticates via GitHub OIDC](https://github.com/anthropics/claude-code-action/blob/main/docs/setup.md#workload-identity-federation).
+Its four Claude identifiers are public. The federation rule requires this exact workflow path and a
+`pull_request` event targeting `main`. No API key or OAuth token is needed. The rule trusts people who can
+push branches here because their PRs can change the workflow before merge.
+
 ## Repository layout
 
 | Path | Contents |
