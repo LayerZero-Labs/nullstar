@@ -1,5 +1,5 @@
 //! Check the new CPU and RAM relations independently of PCS authentication.
-//! Run with NULLSTAR_GATES=alu and cargo test --test custom_gates.
+//! Run with cargo test --test custom_gates.
 #![cfg(feature = "pcs-whir")]
 use magnetar::pcs::hash::DefaultHash;
 use magnetar::protocol::{jt, one, Segment};
@@ -9,6 +9,21 @@ use magnetar::zkvm::prover::{
     types::{tag, Claims, Pool},
 };
 use std::path::PathBuf;
+
+// Gate selection is process-wide. Isolate it from the test runner's environment.
+fn run_in_alu_mode(test: &str) {
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .env("NULLSTAR_GATES", "alu")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
 
 fn parts() -> ProverInputs {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -29,7 +44,7 @@ fn row_proof(parts: &ProverInputs) -> bool {
 #[test]
 fn altered_logic_carry_and_control_are_rejected() {
     if std::env::var("NULLSTAR_GATES").as_deref() != Ok("alu") {
-        return;
+        return run_in_alu_mode("altered_logic_carry_and_control_are_rejected");
     }
     let mut parts = parts();
     let dense = parts.cpu.planes().to_dense();
@@ -66,7 +81,7 @@ fn altered_ram_claim_is_rejected_inside_operands() {
         std::env::var("NULLSTAR_GATES").as_deref(),
         Ok("ram" | "alu")
     ) {
-        return;
+        return run_in_alu_mode("altered_ram_claim_is_rejected_inside_operands");
     }
     let parts = parts();
     let mut pool = Pool::default();

@@ -39,7 +39,7 @@ pub(super) fn bind(state: &mut GruenClaim, tau: K, msg: &[K], r: K) -> Result<()
     Ok(())
 }
 
-type Row = [K; 7];
+type Row = [K; WIDTH];
 
 // Return q0, q2 and q3 of AB + PQ + C + A*G*U. The running claim
 // determines q1. B, C and U already include the binary mixing factor.
@@ -55,6 +55,60 @@ fn coeffs(a: Row, b: Row) -> [K; 3] {
     ]
 }
 
+// A tile starts with four cycles per record. The existing cache uses 17 words
+// (four field columns per cycle plus four packed guard masks). Two more words
+// hold four 63-bit carry masks, with the selector in each spare high bit.
+// After the first fold, two seven-field rows fit in those same 19 words.
+const TILE_BITS: usize = 10;
+const RECORD: usize = 19;
+const WIDTH: usize = 7;
+
+struct Decoder {
+    guards: ByteTables,
+    mask: ByteTables,
+}
+
+impl Decoder {
+    #[inline]
+    fn unpack(&self, tile: &[u128], groups: usize, j: usize) -> Row {
+        let rec = &tile[17 * (j / 4)..];
+        let k = j % 4;
+        let flags = (tile[17 * groups + j / 2] >> (64 * (j % 2))) as u64;
+        let on = flags >> 63 != 0;
+        let u = self.mask.sum_bits(&[flags & (u64::MAX >> 1)]);
+        let masked = K::from_raw(rec[4 * k + 1]);
+        [
+            K::from_raw(rec[4 * k]),
+            if on { masked + u } else { masked },
+            self.guards
+                .sum_bits(&[((rec[16] >> (32 * k)) as u32) as u64]),
+            K::from_raw(rec[4 * k + 2]),
+            K::from_raw(rec[4 * k + 3]),
+            u,
+            if on { one() } else { zero() },
+        ]
+    }
+}
+
+#[inline]
+fn load(tile: &[u128], j: usize) -> Row {
+    std::array::from_fn(|i| K::from_raw(tile[WIDTH * j + i]))
+}
+
+#[inline]
+fn fold(m: &Mul, a: Row, b: Row) -> Row {
+    std::array::from_fn(|i| m.fold(V::of(a[i]), V::of(b[i])).get())
+}
+
+fn send<P: ProverTr>(tr: &mut P, state: &mut GruenClaim, tau: K, msg: [K; 3]) -> Result<K> {
+    tr.send(&msg);
+    tr.grind(G_CYCLE);
+    let r = tr.challenge();
+    bind(state, tau, &msg, r)?;
+    Ok(r)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn prove<P: ProverTr>(
     tr: &mut P,
     state: &mut GruenClaim,
@@ -75,45 +129,86 @@ pub(super) fn prove<P: ProverTr>(
     let carry = gates::carries(c);
     let selector = gates::selector(c);
     let plan = planes.plan(&[&carry[..63], &selector].concat());
-    let mut rows = vec![[zero(); 7]; 1usize << tu.len()];
-    rows.par_chunks_mut(1024).enumerate().for_each_init(
-        || (planes.buf(), vec![0u128; 17 * 256]),
-        |(buf, raw), (block, dst)| {
-            let start = 1024 * block;
-            fill(start, &mut raw[..dst.len() / 4 * 17]);
-            for (j, tile) in dst.chunks_mut(64).enumerate() {
-                let cw = planes.chunk_plan(start / 64 + j, plan.as_ref(), buf);
-                let mut bits = [0u64; 64];
-                for (d, &y) in bits.iter_mut().zip(&carry[..63]) {
-                    *d = cw[y];
-                }
-                crate::zkvm::witness::transpose64(&mut bits);
-                let sel = selector.iter().fold(0u64, |a, &y| a ^ cw[y]);
-                for (t, out) in tile.iter_mut().enumerate() {
-                    let rec = &raw[17 * (16 * j + t / 4)..];
-                    let k = t % 4;
-                    let a = K::from_raw(rec[4 * k]);
-                    let masked = K::from_raw(rec[4 * k + 1]);
-                    let p = guards.sum_bits(&[((rec[16] >> (32 * k)) as u32) as u64]);
-                    let q = K::from_raw(rec[4 * k + 2]);
-                    let sum = K::from_raw(rec[4 * k + 3]);
-                    let u = mask.sum_bits(&[bits[t]]);
-                    let on = (sel >> t) & 1 != 0;
-                    *out = [
-                        a,
-                        if on { masked + u } else { masked },
-                        p,
-                        q,
-                        sum,
-                        u,
-                        if on { one() } else { zero() },
-                    ];
-                }
-            }
-        },
-    );
+    let decoder = Decoder { guards, mask };
+    let tile_bits = TILE_BITS.min(tu.len());
+    let groups = 1usize << (tile_bits - 2);
+    let stride = RECORD * groups;
+    let hi = eq_table_par(&tu[tile_bits..]);
+    let mut data = crate::runtime::pool::take::<u128>(hi.len() * stride);
     let mut point = Vec::with_capacity(tu.len());
-    for (k, &tau) in tu.iter().enumerate() {
+    // Split the equality polynomial at the tile boundary. All low rounds
+    // reuse the same high weights and need only a tile-sized low table.
+    for k in 0..tile_bits {
+        let lo = eq_table(&tu[k + 1..tile_bits]);
+        let prev = point.last().copied().map(Mul::new);
+        let msg = data
+            .par_chunks_mut(stride)
+            .enumerate()
+            .map_init(
+                || planes.buf(),
+                |buf, (block, tile)| {
+                    if k == 0 {
+                        let start = block << tile_bits;
+                        let (raw, flags) = tile.split_at_mut(17 * groups);
+                        fill(start, raw);
+                        for (w, dst) in flags.chunks_exact_mut(32).enumerate() {
+                            let cw = planes.chunk_plan(start / 64 + w, plan.as_ref(), buf);
+                            let mut bits = [0u64; 64];
+                            for (d, &y) in bits.iter_mut().zip(&carry[..63]) {
+                                *d = cw[y];
+                            }
+                            bits[63] = selector.iter().fold(0, |s, &y| s ^ cw[y]);
+                            crate::zkvm::witness::transpose64(&mut bits);
+                            for (out, pair) in dst.iter_mut().zip(bits.chunks_exact(2)) {
+                                *out = pair[0] as u128 | (pair[1] as u128) << 64;
+                            }
+                        }
+                    }
+                    let mut acc = [zero(); 3];
+                    for (j, &w) in lo.iter().enumerate() {
+                        let [a, b] = if let Some(m) = &prev {
+                            // Read all four inputs before writing either result.
+                            // Forward compaction cannot touch the next group.
+                            let read = |i| {
+                                if k == 1 {
+                                    decoder.unpack(tile, groups, i)
+                                } else {
+                                    load(tile, i)
+                                }
+                            };
+                            let pair = [0, 1].map(|d| {
+                                let i = 4 * j + 2 * d;
+                                fold(m, read(i), read(i + 1))
+                            });
+                            for (dst, row) in
+                                tile[2 * WIDTH * j..].chunks_exact_mut(WIDTH).zip(pair)
+                            {
+                                dst.copy_from_slice(&row.map(K::to_raw));
+                            }
+                            pair
+                        } else {
+                            [0, 1].map(|d| decoder.unpack(tile, groups, 2 * j + d))
+                        };
+                        let q = coeffs(a, b);
+                        for i in 0..3 {
+                            acc[i] += q[i] * w;
+                        }
+                    }
+                    acc.map(|x| x * hi[block])
+                },
+            )
+            .reduce(|| [zero(); 3], |a, b| std::array::from_fn(|i| a[i] + b[i]));
+        point.push(send(tr, state, tu[k], msg)?);
+    }
+    // Only one row per tile survives. Release the packed table before the
+    // high rounds, which now work on at most 1/1024 of the original rows.
+    let m = Mul::new(point[tile_bits - 1]);
+    let mut rows: Vec<Row> = data
+        .par_chunks(stride)
+        .map(|tile| fold(&m, load(tile, 0), load(tile, 1)))
+        .collect();
+    crate::runtime::pool::give(data);
+    for (k, &tau) in tu.iter().enumerate().skip(tile_bits) {
         let e = eq_table_par(&tu[k + 1..]);
         let msg = rows
             .par_chunks_exact(2)
@@ -130,10 +225,7 @@ pub(super) fn prove<P: ProverTr>(
                 },
             )
             .reduce(|| [zero(); 3], |a, b| std::array::from_fn(|i| a[i] + b[i]));
-        tr.send(&msg);
-        tr.grind(G_CYCLE);
-        let r = tr.challenge();
-        bind(state, tau, &msg, r)?;
+        let r = send(tr, state, tau, msg)?;
         point.push(r);
         if rows.len() > 2 {
             rows = rows

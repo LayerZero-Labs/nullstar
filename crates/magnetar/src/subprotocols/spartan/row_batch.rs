@@ -182,7 +182,9 @@ pub(crate) fn prove<P: ProverTr>(
     let weights = eq_table(&row);
     let fill = f128_rows::cycle_cache_fill(rows, &packed, planes, &weights, lambda);
     let ru = if gates::alu() {
-        logic::prove(tr, &mut g, tu, &weights, c, planes, lambda, fill)?
+        let ru = logic::prove(tr, &mut g, tu, &weights, c, planes, lambda, fill)?;
+        drop(timer);
+        ru
     } else {
         let (mut batch, first) = cache::bind_first(tr, &mut g, tu, &weights, c, &tail, fill)?;
         drop(timer);
