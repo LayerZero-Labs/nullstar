@@ -31,7 +31,6 @@ const	vm/riscv/src/limits.rs	TEMP_START	40	encoding	J4.4 register-cell map (J3.1
 const	vm/riscv/src/limits.rs	W_F_MAX	29	limit	J14.1 Π2: w_f <= 29 (window <= 1 GiB)
 const	vm/riscv/src/limits.rs	W_F_MIN	8	limit	J14.1 Π2: 8 <= w_f
 const	composition/src/zkvm/prover/stage/definition_layers.rs	DL_A	[Segment::RamAddr]	label	J13.2/J13.3: DL-A/B/C stage tags and claim lists (J4k)
-const	composition/src/zkvm/prover/stage/definition_layers.rs	DL_B	[Segment::Xa,Segment::B]	label	J13.2/J13.3: DL-A/B/C stage tags and claim lists (J4k)
 const	composition/src/zkvm/prover/stage/definition_layers.rs	DL_C	[Segment::Ra1,Segment::Ra2,Segment::Wa,Segment::ModeGuard,Segment::StaticCause]	label	J13.2/J13.3: DL-A/B/C stage tags and claim lists (J4k)
 const	composition/src/zkvm/prover/stage/multiplication.rs	DL_M1	[Segment::MP,Segment::MPp,Segment::MHi,Segment::MYn]	label	J13.3: the RV64IMAC protocol's M-block claim lists (DL-M1, DL-M2), kind 1 unchanged
 const	composition/src/zkvm/prover/stage/multiplication.rs	DL_M2	[Segment::MA,Segment::MB,Segment::MLo,Segment::ME,Segment::MSg]	label	J13.3: the RV64IMAC protocol's M-block claim lists (DL-M1, DL-M2), kind 1 unchanged
