@@ -77,6 +77,9 @@ impl ClaimManifest {
 }
 
 impl CircuitsJ {
+    /// Build the original relation for baseline manifests. For a generated
+    /// program key use [`Self::with_gates`] with `key.gates.mode()`.
+    ///
     /// The circuits for (n, L, w_pc, P), the CPU circuit instantiated from the parametric description (and checked
     /// against the generator's record, `Circuit::jolt`), the M circuit for P at T = 2^n, and J4.1 item 6's digest; the
     /// claim manifest of the parameter set, with or without an M table (`m_table`: ℓ ≠ 0). The M circuit and the
@@ -85,7 +88,10 @@ impl CircuitsJ {
         Self::with_gates(n, l_ram, w_pc, ops, m_table, GateMode::Original)
     }
 
-    pub(crate) fn with_gates(n: usize, l_ram: u32, w_pc: u32, ops: u16, m_table: bool, mode: GateMode) -> Result<CircuitsJ, Refusal> {
+    /// Build the circuits and claim manifest for the selected relation.
+    /// Use the mode from the trusted program key. This constructor does not
+    /// perform the ROM checks or authorize a different mode for that key.
+    pub fn with_gates(n: usize, l_ram: u32, w_pc: u32, ops: u16, m_table: bool, mode: GateMode) -> Result<CircuitsJ, Refusal> {
         let refuse = |row: &'static str, why: String| Refusal { row, why };
         if !(1..=32).contains(&n) {
             return Err(refuse("J14.3", format!("n = {n}")));

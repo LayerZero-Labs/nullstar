@@ -38,8 +38,13 @@ impl GateMode {
 }
 
 pub(crate) fn selector(c: &Circuit) -> Vec<usize> {
+    use crate::zkvm::prover::table::wvec::kmode;
     let m = &c.segments["c0.rom.mode"];
-    vec![m[3], m[4], m[13]]
+    vec![
+        m[kmode::AND as usize],
+        m[kmode::OR as usize],
+        m[kmode::ANDN as usize],
+    ]
 }
 pub(crate) fn carries(c: &Circuit) -> Vec<usize> {
     (1..=64)
@@ -247,7 +252,9 @@ mod gate_tests {
     fn carry_permutations_are_not_a_valid_layout() {
         let mut c = Circuit::jolt(20, 16).unwrap();
         c.f2.swap(17, 18);
-        assert!(lower(&mut c, GateMode::Alu).unwrap_err().contains("carry row"));
+        assert!(lower(&mut c, GateMode::Alu)
+            .unwrap_err()
+            .contains("carry row"));
     }
 
     #[test]

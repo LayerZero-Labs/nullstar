@@ -249,5 +249,9 @@ fn shout_claim_count_follows_the_m_table() {
     wrong.swap(0, 1);
     wrong[3].0 = tag::SPARTAN;
     assert!(matches!(verify(&without.public(), &wrong), Err(Error::Reject("shout: decoded-field producer, group or order"))));
-    assert_eq!((shout::expected_claims(false), shout::expected_claims(true)), (11, 12));
+    use crate::zkvm::circuit::GateMode;
+    for (mode, count) in [(GateMode::Original, 11), (GateMode::Control, 9), (GateMode::Ram, 8), (GateMode::Alu, 8)] {
+        assert_eq!(shout::expected_claims(false, mode), count);
+        assert_eq!(shout::expected_claims(true, mode), count + 1);
+    }
 }

@@ -4,10 +4,12 @@ use magnetar::pcs::{hash::DefaultHash, KeyEnv, Pcs};
 use magnetar::protocol::{jt, one, zero, Labeled, Segment, VerifierTr, K};
 use magnetar::zkvm::prover::{
     assemble::Preprocessed,
+    circuit::CircuitsJ,
     e2e,
     inputs::{load_guest, ProverInputs},
     params::GateMode,
     stage::{definition_layers, spartan},
+    table::wvec::kmode,
     templates::STANDARD_PROVIDERS,
     types::{tag, Claims, Pool},
 };
@@ -72,7 +74,9 @@ fn ordinary_addition_on_a_logic_cycle_is_rejected() {
     // Find a logic row where an ordinary addition would propagate a carry.
     let (w, bit) = (0..dense.words)
         .find_map(|w| {
-            let logic = dense.word(mode[3], w) | dense.word(mode[4], w) | dense.word(mode[13], w);
+            let logic = dense.word(mode[kmode::AND as usize], w)
+                | dense.word(mode[kmode::OR as usize], w)
+                | dense.word(mode[kmode::ANDN as usize], w);
             let propagates = (1..64).fold(0, |mask, i| {
                 mask | (dense.word(carry[i - 1], w)
                     & (dense.word(s["c0.xa"][i], w) ^ dense.word(s["c0.b"][i], w)))
@@ -100,9 +104,9 @@ fn ordinary_addition_on_a_logic_cycle_is_rejected() {
             *offset = (*offset & !bit) | (a ^ b ^ incoming);
         }
         incoming = (a & b) ^ ((a ^ b) & incoming);
-        let result = if dense.word(mode[3], w) & bit != 0 {
+        let result = if dense.word(mode[kmode::AND as usize], w) & bit != 0 {
             incoming
-        } else if dense.word(mode[4], w) & bit != 0 {
+        } else if dense.word(mode[kmode::OR as usize], w) & bit != 0 {
             a ^ b ^ incoming
         } else {
             a ^ incoming
@@ -301,6 +305,18 @@ fn full_and_committed_proofs_bind_the_checked_program_and_mode() {
             .with_gates(mode)
             .unwrap();
             let (mut parts, _, cp) = pre.parts(&input).unwrap();
+            // External callers can reconstruct the same circuits from the key.
+            let circuits = CircuitsJ::with_gates(
+                parts.params.n,
+                parts.params.l_ram,
+                parts.key.w_f + 1,
+                parts.key.ops,
+                parts.params.l != magnetar::subprotocols::mtable::NO_TABLE,
+                parts.key.gates.mode(),
+            )
+            .unwrap();
+            assert_eq!(circuits.manifest, parts.circuits.manifest);
+            parts.circuits = circuits;
             let params = DefaultHash::params(&parts.slots.pcs).unwrap();
             let pk = DefaultHash::prover_key(&params, &env).unwrap();
             let vk = DefaultHash::verifier_key(&params, &env).unwrap();

@@ -597,8 +597,9 @@ impl CpuWitness {
     }
     /// The CPU witness of an honest run (plan §3.6 item 4): the Jolt z planes of `circuits.cpu` over the padded run
     /// (the fetched rows from `table`, the coverage column mcov when the run has an M table) and its trace columns.
-    /// `circuits` must be [`CircuitsJ::new`](super::circuit::CircuitsJ::new) at the run's n, L, the table's w_pc, P
-    /// and the run's ℓ.
+    /// Build `circuits` with [`CircuitsJ::with_gates`](super::circuit::CircuitsJ::with_gates)
+    /// using the run's n and L, the table's w_pc and P, the M table flag
+    /// (`h.l != NO_TABLE`) and the trusted program key's `key.gates.mode()`.
     pub fn from_run<T: FetchTable + ?Sized>(h: &super::honest::HonestJ, circuits: &super::circuit::CircuitsJ, table: &T) -> CpuWitness {
         let cycles = &h.run.cycles;
         assert_eq!(cycles.len(), 1 << h.n, "a run padded to 2^n cycles");
