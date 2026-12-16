@@ -23,7 +23,7 @@
 //! `i1.outputs_match_j2` and `i1.steps_match_j2` are `i1.outputs_match_tracer` and `i1.steps_match_tracer`, a failure at
 //! the reference is `stage: "tracer"`, and the trace digest fields (`i1.digest`, `i1.digest_match_j2`) are gone.
 //!
-//! Driving: `cargo test --release --test corpus -- --ignored --exact corpus`. Without CORPUS_MANIFEST it runs the
+//! Driving: `cargo test --release --features testkit --test corpus -- --ignored --exact corpus`. Without CORPUS_MANIFEST it runs the
 //! committed corpus, Jolt's examples at the Jolt pin (`tests/fixtures/jolt-guests`, one directory per entry with its
 //! `fixture/`); CORPUS_MANIFEST names another (lines `name<TAB>guest dir<TAB>fixture dir or -`). CORPUS_OUT receives the
 //! JSON lines, appended and flushed per entry (default `corpus/results.jsonl` in the test's tmp dir, printed at the

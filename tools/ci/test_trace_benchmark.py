@@ -15,6 +15,27 @@ import gen_dense_mul
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_driver_matrices(self):
+        rows = cases.matrix()["include"]
+        groups = cases.by_driver(rows)
+        workloads = {"corpus": cases.SYNTHETIC, "module_bench": cases.APPLICATIONS}
+        self.assertEqual(set(groups), set(workloads))
+        combined = []
+        for driver, group in groups.items():
+            self.assertEqual(len(group["include"]), len(workloads[driver]) * len(cases.BACKENDS))
+            for row in group["include"]:
+                self.assertEqual(row["driver"], driver)
+                combined.append(row)
+        self.assertCountEqual(combined, rows)
+
+    def test_invalid_driver_matrices(self):
+        rows = cases.matrix()["include"]
+        with self.assertRaisesRegex(ValueError, "unknown benchmark driver"):
+            cases.by_driver(rows + [dict(rows[0], driver="new")])
+        for driver in ("module_bench", "corpus"):
+            with self.assertRaisesRegex(ValueError, f"empty benchmark matrix for {driver}"):
+                cases.by_driver([row for row in rows if row["driver"] != driver])
+
     def test_pinned_guests(self):
         image, steps = gen_dense_mul.generate()
         self.assertEqual((steps, gen_dense_mul.MULTIPLIES), (cases.DENSE_STEPS, cases.DENSE_MULS))

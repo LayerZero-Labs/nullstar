@@ -120,7 +120,7 @@ default and can run one at a time to limit peak memory.
 
 ```sh
 (cd crates/magnetar && cargo test --locked --profile build-fast --target-dir "$report_build" \
-  --test fs_census_jolt -- --include-ignored --test-threads=1)
+  --features testkit --test fs_census_jolt -- --include-ignored --test-threads=1)
 ```
 
 The first Python script checks the small recorded fixture and an arithmetic
@@ -201,7 +201,7 @@ guest census, run the following checks from the repository root.
 
 ```sh
 python3 -B docs/security/artifacts/ledger_custom_gates.py
-cargo test --manifest-path crates/magnetar/Cargo.toml --locked --profile build-fast --test custom_gates -- --include-ignored --test-threads=1
+cargo test --manifest-path crates/magnetar/Cargo.toml --locked --profile build-fast --features testkit --test custom_gates -- --include-ignored --test-threads=1
 ```
 
 Use `--write` on the Python script to regenerate the separate gate deltas

@@ -1525,7 +1525,6 @@ dependencies = [
  "jolt-riscv",
  "jolt-transcript",
  "libc",
- "magnetar",
  "ml-dsa",
  "num-bigint 0.5.1",
  "p3-binary-dft",

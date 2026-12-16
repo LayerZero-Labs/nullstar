@@ -97,8 +97,8 @@ pcs-whir = [
 # Flock's binary Ligerito (pcs::flock), the fork vendored in third-party/flock-d5050a6b.
 pcs-flock = ["dep:flock-core", "dep:flock-multilinear"]
 
-# Test fixtures and transcript helpers (`prover::testkit`) for the integration tests, which enable it through the
-# dev-dependency on this crate below; never part of a normal build.
+# Unit tests already have these helpers through cfg(test). A self dev-dependency
+# would also compile the library as a dependency of its own unit tests.
 testkit = []
 
 # Integration tests of one backend's internals.
@@ -110,10 +110,51 @@ required-features = ["pcs-akita"]
 name = "grouped_uncertified"
 required-features = ["pcs-akita"]
 
-# The Fiat-Shamir census, whose live cases (J16) prove under WHIR's hash.
+# Both live census tests use WHIR and the transcript fixtures.
+[[test]]
+name = "custom_gates"
+required-features = ["pcs-whir", "testkit"]
+
 [[test]]
 name = "fs_census_jolt"
-required-features = ["pcs-whir"]
+required-features = ["pcs-whir", "testkit"]
+
+# Integration tests that use prover::testkit.
+[[test]]
+name = "corpus"
+required-features = ["testkit"]
+
+[[test]]
+name = "j4d_routers_stage"
+required-features = ["testkit"]
+
+[[test]]
+name = "j4h_corpus"
+required-features = ["testkit"]
+
+[[test]]
+name = "j4h_limits"
+required-features = ["testkit"]
+
+[[test]]
+name = "j4x_exec"
+required-features = ["testkit"]
+
+[[test]]
+name = "j4x_honest"
+required-features = ["testkit"]
+
+[[test]]
+name = "j4x_planes"
+required-features = ["testkit"]
+
+[[test]]
+name = "j4x_run"
+required-features = ["testkit"]
+
+[[test]]
+name = "m_lane_env"
+required-features = ["testkit"]
 
 [[bin]]
 name = "module_bench"
@@ -146,7 +187,6 @@ path = "src/bin/mldsa_fresh_bench.rs"
 required-features = ["pcs-flock"]
 
 [dev-dependencies]
-magnetar = { path = ".", default-features = false, features = ["testkit"] }
 # Oracle of the ML-DSA lane's reference verifier (src/mldsa, specs/nullstar/mldsa.md V10.1).
 ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc"] }
 

@@ -207,7 +207,11 @@ cd crates/magnetar
 cargo build --release          # all three backends, binary WHIR as the default
 cargo build --release --no-default-features --features pcs-whir   # binary WHIR only
 cargo test  --release --lib    # unit and protocol tests
+cargo test  --release --tests --features testkit    # unit, binary and integration tests
 ```
+
+Use `--features testkit` to include the integration tests that need proof fixtures.
+The unit tests already have these helpers through `cfg(test)`.
 
 The Akita backend's crates come from the public Akita repository, branch `experimental`, pinned in
 `crates/magnetar/Cargo.toml`. Switching the default backend is the environment variable `MAGNETAR_PCS`, for example `MAGNETAR_PCS=akita`;
@@ -221,16 +225,16 @@ cargo run --locked --profile build-fast --bin e2e_bench -- --guest ../../tests/f
 ```
 
 - For a quick local run of a guest with binary WHIR, use
-  `cargo test --locked --profile build-fast --test corpus -- --exact a_small_guest_proves_and_verifies`.
+  `cargo test --locked --profile build-fast --features testkit --test corpus -- --exact a_small_guest_proves_and_verifies`.
 - The corpus driver proves and verifies a small in-tree guest:
-  `cargo test --release --test corpus a_small_guest_proves_and_verifies`.
+  `cargo test --release --features testkit --test corpus a_small_guest_proves_and_verifies`.
 - It also proves any guest directory that holds `program.elf` and `program.json`, with an optional fixture directory
   for inputs and advice. Give it a manifest with one `name<TAB>guest-dir<TAB>fixture-dir` line per guest (`-` for
   no fixture):
 
 ```sh
 CORPUS_MANIFEST=manifest.tsv CORPUS_OUT=results.jsonl \
-  cargo test --release --test corpus -- --ignored --exact corpus
+  cargo test --release --features testkit --test corpus -- --ignored --exact corpus
 ```
 
 Each entry yields one JSON line: `proved`, `refused` (with the parameter row) or `failed`.
@@ -239,7 +243,7 @@ Each entry yields one JSON line: `proved`, `refused` (with the parameter row) or
 [`tests/fixtures/jolt-guests`](tests/fixtures/jolt-guests). Without `CORPUS_MANIFEST` the driver proves all of them:
 
 ```sh
-CORPUS_OUT=results.jsonl cargo test --release --test corpus -- --ignored --exact corpus
+CORPUS_OUT=results.jsonl cargo test --release --features testkit --test corpus -- --ignored --exact corpus
 ```
 
 [`tools/jolt-examples/generate.sh`](tools/jolt-examples/generate.sh) rebuilds them from the `third-party/jolt`

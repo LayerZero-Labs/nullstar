@@ -62,23 +62,38 @@ jobs:
           if ! cargo fmt --check > /tmp/rustfmt.diff 2>&1; then
             echo "::warning title=rustfmt::$(grep -c '^Diff in' /tmp/rustfmt.diff) hunks differ from rustfmt; formatting is a follow-up"
           fi
-      # --all-targets type-checks the library, binaries, tests, benches and examples, so a separate
-      # `cargo check --tests` would compile the same targets a second time.
-      - name: clippy (every target)
-        run: cargo clippy --locked --all-targets
-      # The default build has every PCS backend; a build may leave any out. Each reduced build must type-check.
-      - name: cargo check (no backend, and each backend alone)
+      # Keep native CPU flags. Show dependency diagnostics, but enforce the warning
+      # policy on Magnetar. Flock can warn about unused imports on non-AVX-512 CPUs.
+      - name: Check default and reduced builds with and without testkit
         run: |
-          # RUSTFLAGS would replace .cargo/config.toml's target-cpu flags, so warnings are caught from the output.
-          for features in "" pcs-akita pcs-whir pcs-flock; do
-            echo "::group::--no-default-features --features '$features'"
-            cargo check --locked --all-targets --no-default-features --features "$features" 2>&1 | tee /tmp/check.log
+          package=$(cargo pkgid --locked)
+          artifacts="$RUNNER_TEMP/check.jsonl"
+          check_targets() {
+            echo "::group::cargo check $*"
+            cargo check --locked --message-format=json "$@" | tee "$artifacts" |
+              jq -r 'select(.reason == "compiler-message") | .message.rendered'
             echo "::endgroup::"
-            if grep -q '^warning' /tmp/check.log; then
-              echo "::error::warnings with --features '$features'"
+            if ! jq -es --arg pkg "$package" 'all(.[]; .reason != "compiler-message" or
+              .package_id != $pkg or .message.level != "warning")' "$artifacts" > /dev/null; then
+              echo "::error::Magnetar warnings in cargo check $*"
               exit 1
             fi
+          }
+
+          # --all-targets needs one normal library and one test harness.
+          check_targets --all-targets
+          jq -es --arg pkg "$package" '[.[] | select(.reason == "compiler-artifact" and .package_id == $pkg and .target.kind == ["lib"])]
+            | if (map(.profile.test) | sort) == [false, true] and all(.[]; .features | index("testkit") == null)
+              then true else error("expected one library and one unit test harness without testkit") end' "$artifacts"
+
+          for features in "" pcs-akita pcs-whir pcs-flock; do
+            check_targets --lib --bins --no-default-features --features "$features"
+            check_targets --all-targets --no-default-features --features "testkit${features:+,$features}"
           done
+      - name: Clippy for the shipped library and binaries, then all test targets
+        run: |
+          cargo clippy --locked --lib --bins
+          cargo clippy --locked --all-targets --features testkit
       # The GFNI kernels (field/bit_sums.rs, and the GFNI paths of mosaic.rs and witness.rs) compile only for x86-64 with
       # AVX-512 F, BW, VBMI and GFNI, which the runner's CPU may lack. Type-check and lint them for such a CPU; nothing
       # runs, so the runner needs none of these features. `--target` keeps the flags off the build scripts and proc
@@ -88,12 +103,12 @@ jobs:
           RUSTFLAGS: -C target-cpu=x86-64-v3 -C target-feature=+avx512f,+avx512bw,+avx512vbmi,+gfni,+pclmulqdq,+vpclmulqdq
           CARGO_TARGET_DIR: target/gfni
         run: |
-          cargo check --locked --all-targets --target x86_64-unknown-linux-gnu 2>&1 | tee /tmp/check-gfni.log
+          cargo check --locked --all-targets --features testkit --target x86_64-unknown-linux-gnu 2>&1 | tee /tmp/check-gfni.log
           if grep -q '^warning' /tmp/check-gfni.log; then
             echo "::error::warnings in the GFNI build"
             exit 1
           fi
-          cargo clippy --locked --all-targets --target x86_64-unknown-linux-gnu
+          cargo clippy --locked --all-targets --features testkit --target x86_64-unknown-linux-gnu
 
   # The README's plain release build on x86-64, for the Portability gate.
   portability-ubuntu:

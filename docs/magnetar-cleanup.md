@@ -72,7 +72,7 @@ The reference for the circuit artifacts is `artifacts/protocol/cpu-jolt/grid.jso
 
 ```sh
 cargo test --locked --lib every_instance_equals_the_generator -- --ignored
-cargo test --locked --test router --test j4x_exec --test j4g_traps --test j4d_routers_stage --test statement_binding
+cargo test --locked --features testkit --test router --test j4x_exec --test j4g_traps --test j4d_routers_stage --test statement_binding
 RAYON_NUM_THREADS=4 cargo run --locked --release --bin e2e_bench -- --pcs whir --guest ../../tests/fixtures/jolt-guests/fibonacci --reps 3
 ```
 

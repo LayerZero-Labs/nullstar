@@ -31,7 +31,7 @@ env:
   # x86-64-v3 (AVX2, BMI2, FMA) plus carry-less multiplication, which the WHIR field needs. This replaces the crate's
   # target-cpu=native (crates/magnetar/.cargo/config.toml) for every build in this workflow.
   RUSTFLAGS: -C target-cpu=x86-64-v3 -C target-feature=+pclmulqdq,+vpclmulqdq
-  # The trace benchmark's binaries add this to build-fast (see build-trace-bundle). The name avoids the CARGO_ and RUST
+  # The trace benchmark's binaries add this to build-fast. The name avoids the CARGO_ and RUST
   # prefixes, which rust-cache hashes into the cache key that every job shares.
   TRACE_BENCH_CONFIG: profile.build-fast.package.magnetar.codegen-units=1
 
@@ -78,7 +78,7 @@ jobs:
           retention-days: 1
 
   # Build once, in parallel: one job compiles the library tests, one the corpus, statement-binding and Fiat-Shamir
-  # census test binaries, and build-trace-bundle the trace benchmark's binaries.
+  # census test binaries, and one per trace benchmark driver.
   # Every backend is built in; the integration tests prove with the default backend, which MAGNETAR_PCS selects at
   # run time, so one binary serves every backend's test job. All restore the same cache; only the library job saves
   # it (on main), so they never race on one key.
@@ -105,9 +105,12 @@ jobs:
         run: |
           out="$RUNNER_TEMP/full-pass-bin"
           mkdir -p "$out"
-          cargo test --profile build-fast --locked --lib --no-run --message-format=json-render-diagnostics |
-            jq -r 'select(.reason == "compiler-artifact" and .profile.test and .executable != null) | .executable' |
-            while read -r exe; do cp "$exe" "$out/lib-tests"; done
+          # A self dev-dependency would silently compile a second copy of the library.
+          exe=$(cargo test --profile build-fast --locked --lib --no-run --message-format=json-render-diagnostics |
+            jq -ers '[.[] | select(.reason == "compiler-artifact" and .target.name == "magnetar" and .target.kind == ["lib"])]
+              | if length == 1 and .[0].profile.test then .[0].executable
+                else error("expected only the magnetar unit test build") end')
+          cp "$exe" "$out/lib-tests"
           test -x "$out/lib-tests"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -139,7 +142,7 @@ jobs:
         run: |
           out="$RUNNER_TEMP/full-pass-bin"
           mkdir -p "$out"
-          cargo test --profile build-fast --locked \
+          cargo test --profile build-fast --locked --features testkit \
             --test corpus --test statement_binding --test fs_census_jolt --no-run --message-format=json-render-diagnostics |
             jq -r 'select(.reason == "compiler-artifact" and .profile.test and .executable != null) | "\(.target.name) \(.executable)"' |
             while read -r name exe; do cp "$exe" "$out/$name"; done
@@ -158,22 +161,20 @@ jobs:
   # WHIR and Keccak instantiations share a unit, and with it what inlines: an unused function moved the instructions of
   # a Ligerito proof by 2.7%. With one unit the same edits leave the machine code byte-identical. Dependencies compile
   # exactly as for the tests, so the shared cache serves them.
-  # corpus builds as an integration test, which turns on the dev-dependency's testkit feature; module_bench builds as a
-  # normal binary, without it. The two feature sets compile the library twice, and a one-unit library compile takes
-  # most of the build, so each driver builds in its own job and trace-bundle puts them in one artifact.
-  build-trace-bundle:
-    name: Build the trace benchmark's ${{ matrix.driver }}
+  # Only corpus needs testkit. Separate jobs let each group of benchmarks start
+  # as soon as its driver is ready, even if the other driver is still building.
+  build-trace-corpus:
+    name: Build the trace benchmark's corpus
     if: github.event_name != 'merge_group'
     runs-on: GitHubRunner-Large-Public
     timeout-minutes: 60
-    strategy:
-      matrix:
-        driver: [corpus, module_bench]
-    defaults:
+    env:
+      DRIVER: corpus
+    defaults: &trace-build-defaults
       run:
         shell: bash
         working-directory: crates/magnetar
-    steps:
+    steps: &trace-build-steps
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -186,9 +187,8 @@ jobs:
           workspaces: crates/magnetar -> target
           shared-key: full-tests
           save-if: false
-      - name: Build ${{ matrix.driver }} at the exact revision
+      - name: Build ${{ env.DRIVER }} at the exact revision
         env:
-          DRIVER: ${{ matrix.driver }}
           REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
           TARGET: ${{ github.event.pull_request.base.sha }}
           INSTRUMENT: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark_target || '' }}
@@ -199,7 +199,7 @@ jobs:
           build() {
             python3 "$instrument"
             if [[ "$DRIVER" == corpus ]]; then
-              cargo test --profile build-fast --config "$TRACE_BENCH_CONFIG" --locked --test corpus --no-run \
+              cargo test --profile build-fast --config "$TRACE_BENCH_CONFIG" --locked --features testkit --test corpus --no-run \
                 --message-format=json-render-diagnostics |
                 jq -r 'select(.reason == "compiler-artifact" and .target.name == "corpus" and .profile.test) | .executable'
             else
@@ -213,6 +213,8 @@ jobs:
           out="$RUNNER_TEMP/trace-head"
           mkdir -p "$out"
           build "$out"
+          echo "$REVISION" > "$out/$DRIVER.revision"
+          echo "build-fast --config $TRACE_BENCH_CONFIG" > "$out/$DRIVER.build"
           # When the driver changes, compile it once against the exact target
           # sources too. Never compare a new workload with an older driver's default.
           module_sources=(src/bin/module_bench.rs tools/bench_rss.rs)
@@ -250,7 +252,7 @@ jobs:
           fi
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: trace-head-${{ matrix.driver }}-${{ github.event.pull_request.head.sha || github.sha }}
+          name: trace-head-${{ env.DRIVER }}-${{ github.event.pull_request.head.sha || github.sha }}
           path: ${{ runner.temp }}/trace-head
           if-no-files-found: error
           retention-days: 1
@@ -258,16 +260,26 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: github.event_name == 'workflow_dispatch' && inputs.benchmark_target != ''
         with:
-          name: trace-instrumented-${{ matrix.driver }}-${{ inputs.benchmark_target }}
+          name: trace-instrumented-${{ env.DRIVER }}-${{ inputs.benchmark_target }}
           path: ${{ runner.temp }}/trace-instrumented
           if-no-files-found: error
           retention-days: 1
           overwrite: true
 
-  # One artifact per revision, the form benchmark_base.py looks up and the trace jobs download.
+  build-trace-module:
+    name: Build the trace benchmark's module_bench
+    if: github.event_name != 'merge_group'
+    runs-on: GitHubRunner-Large-Public
+    timeout-minutes: 60
+    env:
+      DRIVER: module_bench
+    defaults: *trace-build-defaults
+    steps: *trace-build-steps
+
+  # Retain both drivers together for future PRs. Current benchmarks use the individual artifacts.
   trace-bundle:
     name: Bundle the trace benchmark binaries
-    needs: build-trace-bundle
+    needs: [build-trace-corpus, build-trace-module]
     runs-on: GitHubRunner-Large-Public
     timeout-minutes: 15
     steps:
@@ -281,8 +293,11 @@ jobs:
           REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           out="$RUNNER_TEMP/trace-bundle"
-          test -f "$out/corpus"
-          test -f "$out/module_bench"
+          for driver in corpus module_bench; do
+            test -f "$out/$driver"
+            test "$(cat "$out/$driver.revision")" = "$REVISION"
+            test "$(cat "$out/$driver.build")" = "build-fast --config $TRACE_BENCH_CONFIG"
+          done
           echo "$REVISION" > "$out/revision"
           echo "build-fast --config $TRACE_BENCH_CONFIG" > "$out/build"
           ls -l "$out"
@@ -326,7 +341,7 @@ jobs:
       actions: read
       contents: read
     outputs:
-      matrix: ${{ steps.cases.outputs.matrix }}
+      matrices: ${{ steps.cases.outputs.matrices }}
       source: ${{ steps.base.outputs.source }}
       artifact: ${{ steps.base.outputs.id }}
       run: ${{ steps.base.outputs.run }}
@@ -338,18 +353,18 @@ jobs:
         run: python3 tools/ci/test_trace_benchmark.py
       - id: cases
         run: |
-          matrix=$(python3 .github/scripts/benchmark_cases.py)
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          matrices=$(python3 .github/scripts/benchmark_cases.py --by-driver)
+          echo "matrices=$matrices" >> "$GITHUB_OUTPUT"
       - id: base
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: python3 .github/scripts/benchmark_base.py "$GITHUB_REPOSITORY" "$BASE_SHA"
 
-  trace-benchmark:
+  trace-corpus:
     name: Trace 2^${{ matrix.log }} / ${{ matrix.backend }} / ${{ matrix.kind }}
     if: github.event_name == 'pull_request'
-    needs: [trace-bundle, benchmark-base]
+    needs: [build-trace-corpus, benchmark-base]
     runs-on: GitHubRunner-Large-Public
     timeout-minutes: 90
     permissions:
@@ -357,8 +372,8 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.benchmark-base.outputs.matrix) }}
-    steps:
+      matrix: ${{ fromJSON(needs.benchmark-base.outputs.matrices).corpus }}
+    steps: &trace-steps
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ github.event.pull_request.head.sha }}
@@ -366,7 +381,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: trace-corpus-rss-${{ github.event.pull_request.head.sha }}
+          name: trace-head-${{ matrix.driver }}-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/head
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -385,16 +400,16 @@ jobs:
           KIND: ${{ matrix.kind }}
           DRIVER: ${{ matrix.driver }}
         run: |
-          test "$(cat "$RUNNER_TEMP/head/revision")" = "$HEAD_SHA"
+          test "$(cat "$RUNNER_TEMP/head/$DRIVER.revision")" = "$HEAD_SHA"
           test "$(cat "$RUNNER_TEMP/base/revision")" = "$BASE_BUILD_SHA"
           # A stacked PR can have a synthetic merge parent. Use the event's exact target.
           if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
           fi
           base="$RUNNER_TEMP/base/$DRIVER"
-          # Bundles built before build-trace-bundle's codegen setting carry no build file.
+          # Bundles built before the single codegen unit change carry no build file.
           base_build="$(cat "$RUNNER_TEMP/base/build" 2>/dev/null || echo build-fast)"
-          head_build="$(cat "$RUNNER_TEMP/head/build")"
+          head_build="$(cat "$RUNNER_TEMP/head/$DRIVER.build")"
           if [[ -f "$RUNNER_TEMP/head/base-$DRIVER-revision" ]]; then
             test "$(cat "$RUNNER_TEMP/head/base-$DRIVER-revision")" = "$BASE_SHA"
             base="$RUNNER_TEMP/head/base-$DRIVER"
@@ -413,10 +428,24 @@ jobs:
           path: benchmark.json
           if-no-files-found: error
 
+  trace-module:
+    name: Trace 2^${{ matrix.log }} / ${{ matrix.backend }} / ${{ matrix.kind }}
+    if: github.event_name == 'pull_request'
+    needs: [build-trace-module, benchmark-base]
+    runs-on: GitHubRunner-Large-Public
+    timeout-minutes: 90
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.benchmark-base.outputs.matrices).module_bench }}
+    steps: *trace-steps
+
   benchmark-comment:
     name: Post trace benchmark comparison
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    needs: trace-benchmark
+    needs: [trace-corpus, trace-module]
     runs-on: GitHubRunner-Large-Public
     permissions:
       contents: read
@@ -567,8 +596,8 @@ jobs:
   gate:
     name: Full tests gate
     if: always()
-    needs: [prepare-akita-setup, build-lib, build-integration, build-trace-bundle, trace-bundle, library-e2e, full-tests,
-      full-tests-akita]
+    needs: [prepare-akita-setup, build-lib, build-integration, build-trace-corpus, build-trace-module, trace-bundle,
+      library-e2e, full-tests, full-tests-akita]
     runs-on: GitHubRunner-Large-Public
     timeout-minutes: 5
     steps:
@@ -579,7 +608,7 @@ jobs:
         # The trace benchmark's builds are skipped in the merge queue, and only there.
         run: |
           echo "$RESULTS" | jq -e --arg event "$EVENT" 'to_entries | all(.[]; .value.result == "success" or
-            ($event == "merge_group" and .value.result == "skipped" and (.key | IN("build-trace-bundle", "trace-bundle"))))'
+            ($event == "merge_group" and .value.result == "skipped" and (.key | IN("build-trace-corpus", "build-trace-module", "trace-bundle"))))'
 
   # A dispatched run notifies nobody, so a nightly run keeps one open issue while main fails: it opens the issue,
   # comments while the failure persists, and closes it once main passes. A cancelled run reports nothing. The issue is
