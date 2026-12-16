@@ -317,7 +317,7 @@ fn z_at(circ: &Circuit, planes: &Planes, r_u: &[K], tail: &Range<usize>) -> Vec<
 /// Blocks in ascending base order (README 5.1 step 6).
 pub fn block_order(circ: &Circuit) -> Vec<usize> {
     // The contribution of a public zero block to z(r_y, r_u) is zero for every point.
-    let mut idx: Vec<usize> = (0..circ.blocks.len()).filter(|&i| circ.blocks[i].kind != BlockKind::Zero).collect();
+    let mut idx: Vec<usize> = (0..circ.blocks.len()).filter(|&i| circ.blocks[i].kind != BlockKind::Zero && !crate::zkvm::circuit::gates::omitted(&circ.blocks[i].name)).collect();
     idx.sort_by_key(|&i| circ.blocks[i].base);
     idx
 }

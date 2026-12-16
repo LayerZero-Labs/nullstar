@@ -46,6 +46,21 @@ impl ClaimManifest {
     /// claim's `on` is the ledger's identifier and `by` the pool tag of the stage that pushes it.
     pub fn for_program(l_ram: usize, w_pc: usize, m_table: bool) -> ClaimManifest {
         let mut all = crate::zkvm::circuit::jolt::claim_lists(l_ram, w_pc);
+        if crate::zkvm::circuit::gates::control() {
+            let ram = crate::zkvm::circuit::gates::ram();
+            for (key, list) in &mut all {
+                list.retain(|(_, by)| *by != "dl_c" && !(ram && *by == "dl_a" && !key.starts_with("mosaic")));
+                if key == "dl_c" || (ram && key == "dl_a") { list.clear(); }
+                for (name, by) in list {
+                    if ram && *by == "dl_a" {
+                        *by = "dl_b";
+                        *name = name.replace("DL-A", "DL-B");
+                    }
+                    if ram && name.contains("M Router rom3") { *name = name.replace("V_10", "V_9"); }
+                    if ram && name.contains("DL-B rom0") { *name = name.replace("V_9", "V_8"); }
+                }
+            }
+        }
         let tag = if m_table { "Pfull" } else { "P0" };
         let lists = CONSUMERS
             .iter()

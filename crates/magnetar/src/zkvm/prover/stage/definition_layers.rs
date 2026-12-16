@@ -1,6 +1,6 @@
 //! DL-A checks the AND word and the RAM address. DL-B and DL-C check the operand and control definitions.
 
-use crate::zkvm::circuit::Circuit;
+use crate::zkvm::circuit::{gates, Circuit};
 use crate::zkvm::columns::ColumnMap;
 use crate::subprotocols::mtable::router;
 use crate::protocol::{Claim, Error, Result, Segment};
@@ -10,7 +10,13 @@ use crate::zkvm::prover::{ProverJ, Side, VerifierJ};
 
 /// DL-A's broadcast segments in kind 1: the RAM address block.
 const DL_A: [Segment; 1] = [Segment::RamAddr];
-const DL_B: [Segment; 2] = [Segment::Xa, Segment::B];
+fn operands() -> &'static [Segment] {
+    if gates::ram() {
+        &[Segment::Xa, Segment::B, Segment::RamAddr]
+    } else {
+        &[Segment::Xa, Segment::B]
+    }
+}
 const DL_C: [Segment; 5] = [Segment::Ra1, Segment::Ra2, Segment::Wa, Segment::ModeGuard, Segment::StaticCause];
 
 fn fail(side: Side, why: &'static str) -> Error {
@@ -87,9 +93,11 @@ pub fn prove_memory<P: ProverJ>(tr: &mut P, public: &PublicJ, witness: &WitnessJ
     let circuits = public.circuits;
     let (c, map) = (&circuits.cpu, &circuits.map);
     let planes = &witness.cpu.planes();
+    if gates::alu() { return Ok(()); }
     let and_claim = pool.take_one(Segment::And)?;
     let out = crate::subprotocols::dl::prove_bitwise(tr, c, planes, Segment::And, &and_claim)?;
     push(pool, tag::DL_A, out.claims);
+    if gates::ram() { return Ok(()); }
     let claims = take_checked(pool, &DL_A, &circuits.claims, tag::DL_A, Side::Prover)?;
     let out = crate::subprotocols::dl::prove_broadcast(tr, c, map, planes, &DL_A, &claims)?;
     push(pool, tag::DL_A, out.claims);
@@ -99,9 +107,11 @@ pub fn prove_memory<P: ProverJ>(tr: &mut P, public: &PublicJ, witness: &WitnessJ
 pub fn verify_memory<V: VerifierJ>(tr: &mut V, public: &PublicJ, pool: &mut Pool) -> Result<()> {
     let circuits = public.circuits;
     let (c, map) = (&circuits.cpu, &circuits.map);
+    if gates::alu() { return Ok(()); }
     let and_claim = pool.take_one(Segment::And)?;
     let out = crate::subprotocols::dl::verify_bitwise(tr, c, Segment::And, &and_claim)?;
     push(pool, tag::DL_A, out.claims);
+    if gates::ram() { return Ok(()); }
     let claims = take_checked(pool, &DL_A, &circuits.claims, tag::DL_A, Side::Verifier)?;
     let out = crate::subprotocols::dl::verify_broadcast(tr, c, map, &DL_A, &claims)?;
     push(pool, tag::DL_A, out.claims);
@@ -136,8 +146,8 @@ pub fn prove_operands<P: ProverJ>(tr: &mut P, public: &PublicJ, witness: &Witnes
     let circuits = public.circuits;
     let (c, map) = (&circuits.cpu, &circuits.map);
     let planes = &witness.cpu.planes();
-    let claims = take_from(pool, &DL_B, &DL_B_PRODUCERS, Side::Prover)?;
-    let out = crate::subprotocols::dl::prove_broadcast(tr, c, map, planes, &DL_B, &claims)?;
+    let claims = take_from(pool, operands(), &DL_B_PRODUCERS, Side::Prover)?;
+    let out = crate::subprotocols::dl::prove_broadcast(tr, c, map, planes, operands(), &claims)?;
     push(pool, tag::DL_B, out.claims);
     Ok(())
 }
@@ -148,8 +158,8 @@ pub fn verify_operands<V: VerifierJ>(tr: &mut V, public: &PublicJ, pool: &mut Po
     }
     let circuits = public.circuits;
     let (c, map) = (&circuits.cpu, &circuits.map);
-    let claims = take_from(pool, &DL_B, &DL_B_PRODUCERS, Side::Verifier)?;
-    let out = crate::subprotocols::dl::verify_broadcast(tr, c, map, &DL_B, &claims)?;
+    let claims = take_from(pool, operands(), &DL_B_PRODUCERS, Side::Verifier)?;
+    let out = crate::subprotocols::dl::verify_broadcast(tr, c, map, operands(), &claims)?;
     push(pool, tag::DL_B, out.claims);
     Ok(())
 }
@@ -161,12 +171,12 @@ fn prove_b_router<P: ProverJ>(tr: &mut P, pub_: &PublicJ, wit: &WitnessJ, pool: 
     let k = pub_.circuits;
     let cpu = wit.cpu.planes();
     let (c, map, planes) = (&k.cpu, &k.map, &*cpu);
-    let b_claims = take_from(pool, &DL_B, &DL_B_PRODUCERS, Side::Prover)?;
+    let b_claims = take_from(pool, operands(), &DL_B_PRODUCERS, Side::Prover)?;
     let mr_in = take_from(pool, &router::ROUTED, &[tag::MBLOCK], Side::Prover)?;
     let mcov = take_mcov(pool, Side::Prover)?;
     let ptau = wit.m.pair.as_ref().map_or(&[][..], |p| p.tau);
     let tabs = router::RouterTables { tau: wit.m.tau, ptau, ls: [pub_.params.l, pub_.params.lp] };
-    let (bc, mr) = router::router_with_dlb_prove(tr, c, &k.m, map, planes, tabs, pub_.params.n, (&DL_B, &b_claims), &mr_in, &mcov)?;
+    let (bc, mr) = router::router_with_dlb_prove(tr, c, &k.m, map, planes, tabs, pub_.params.n, (operands(), &b_claims), &mr_in, &mcov)?;
     push(pool, tag::DL_B, bc);
     push(pool, tag::DL_B, vec![mr.rest0]);
     push(pool, tag::DL_B, mr.pool);
@@ -194,11 +204,11 @@ fn named_tree<T>(r: Result<T>, name: &'static str) -> Result<T> {
 
 fn verify_b_router<V: VerifierJ>(tr: &mut V, pub_: &PublicJ, pool: &mut Pool) -> Result<()> {
     let k = pub_.circuits;
-    let b_claims = take_from(pool, &DL_B, &DL_B_PRODUCERS, Side::Verifier)?;
+    let b_claims = take_from(pool, operands(), &DL_B_PRODUCERS, Side::Verifier)?;
     let mr_in = take_from(pool, &router::ROUTED, &[tag::MBLOCK], Side::Verifier)?;
     let mcov = take_mcov(pool, Side::Verifier)?;
     let (n, ls) = (pub_.params.n, [pub_.params.l, pub_.params.lp]);
-    let (bc, mr) = router::router_with_dlb_verify(tr, &k.cpu, &k.m, &k.map, (n, ls), (&DL_B, &b_claims), &mr_in, &mcov)?;
+    let (bc, mr) = router::router_with_dlb_verify(tr, &k.cpu, &k.m, &k.map, (n, ls), (operands(), &b_claims), &mr_in, &mcov)?;
     push(pool, tag::DL_B, bc);
     push(pool, tag::DL_B, vec![mr.rest0]);
     push(pool, tag::DL_B, mr.pool);

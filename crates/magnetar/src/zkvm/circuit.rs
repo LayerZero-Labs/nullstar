@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 /// Jolt (Jolt EEI) CPU circuits from the parametric description (jolt.md J4.1 item 6).
 pub mod jolt;
+pub(crate) mod gates;
 
 #[derive(Deserialize)]
 struct Wire {
@@ -210,6 +211,7 @@ impl Circuit {
             return Err("guest circuit: ramaddr width differs from L".into());
         }
         circuit.manifest_digest = inst.manifest_digest();
+        gates::lower(&mut circuit);
         Ok(circuit)
     }
 

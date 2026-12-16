@@ -74,16 +74,20 @@ macro_rules! stages {
         }
         $stage!("ram", ram::prove, ram::verify);
         $stage!("trees_a", memory_address_trees::prove, memory_address_trees::verify);
-        $stage!("dl_a", definition_layers::prove_memory, definition_layers::verify_memory);
+        if !crate::zkvm::circuit::gates::alu() {
+            $stage!("dl_a", definition_layers::prove_memory, definition_layers::verify_memory);
+        }
         $lane!(join);
         $stage!("dl_b", definition_layers::prove_operands, definition_layers::verify_operands);
         $lane!(trees_m_fork);
         $stage!("register", register::prove, register::verify, release cpu.trace.release_registers);
-        $stage!(
-            "dl_c",
-            definition_layers::prove_registers_and_control,
-            definition_layers::verify_registers_and_control
-        );
+        if !crate::zkvm::circuit::gates::control() {
+            $stage!(
+                "dl_c",
+                definition_layers::prove_registers_and_control,
+                definition_layers::verify_registers_and_control
+            );
+        }
         // Mosaic and the openings read G and the slots' carriers, not the CPU planes.
         $stage!("shout", shout::prove, shout::verify, release cpu.release);
         $lane!(trees_m_join);

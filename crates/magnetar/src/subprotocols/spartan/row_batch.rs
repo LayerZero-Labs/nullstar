@@ -7,6 +7,8 @@ use crate::runtime::measure::span;
 use crate::subprotocols::sumcheck::tail::{hole_blocks, hole_mass};
 use rayon::prelude::*;
 mod cache;
+mod logic;
+use crate::zkvm::circuit::gates;
 mod skip;
 const LOCAL: usize = 5;
 
@@ -116,11 +118,13 @@ pub(crate) fn prove<P: ProverTr>(
     let high = &tau[n..n + h - 2];
     let lambda = tau[n + h - 2];
     let tail = planes.tail_chunks();
+    let view = gates::alu().then(|| logic::row_view(c));
+    let rows = view.as_ref().unwrap_or(c);
     let packed = F128Rows::new(c);
     let row_timer = span("row_batch.rows");
     let timer = span("row_batch.local_moments");
     let grid = Grid::new(h);
-    let (mut q, m, l) = f128_rows::row_moments(c, &packed, planes, tu, &grid, LOCAL, &tail);
+    let (mut q, m, l) = f128_rows::row_moments(rows, &packed, planes, tu, &grid, LOCAL, &tail);
     drop(timer);
     // At a Boolean row the honest residual vanishes. Keep its A*B value
     // separately as the linear C moment. Infinity coordinates contain only
@@ -166,7 +170,7 @@ pub(crate) fn prove<P: ProverTr>(
         })
         .collect();
     let timer = span("row_batch.binary_cross");
-    let upper = binary_upper(c, planes, tu, &row, &tail, &diag);
+    let upper = binary_upper(rows, planes, tu, &row, &tail, &diag);
     drop(timer);
     for k in LOCAL..h {
         let (a, b) = f128_round_msg(&upper, &linear, &high[k - 1..], &row[LOCAL..]);
@@ -176,15 +180,20 @@ pub(crate) fn prove<P: ProverTr>(
     drop(row_timer);
     let timer = span("row_batch.bind");
     let weights = eq_table(&row);
-    let fill = f128_rows::cycle_cache_fill(c, &packed, planes, &weights, lambda);
-    let (mut batch, first) = cache::bind_first(tr, &mut g, tu, &weights, c, &tail, fill)?;
-    drop(timer);
-    let timer = span("row_batch.cycles");
-    let mut ru = vec![first];
-    ru.extend(batch.prove_factored(tr, G_CYCLE)?);
-    drop(batch);
-    drop(timer);
-    // Reconstruct all six terminal values from the actual public matrices.
+    let fill = f128_rows::cycle_cache_fill(rows, &packed, planes, &weights, lambda);
+    let ru = if gates::alu() {
+        logic::prove(tr, &mut g, tu, &weights, c, planes, lambda, fill)?
+    } else {
+        let (mut batch, first) = cache::bind_first(tr, &mut g, tu, &weights, c, &tail, fill)?;
+        drop(timer);
+        let timer = span("row_batch.cycles");
+        let mut ru = vec![first];
+        ru.extend(batch.prove_factored(tr, G_CYCLE)?);
+        drop(batch);
+        drop(timer);
+        ru
+    };
+    // Reconstruct the six matrix evaluations and, in ALU mode, the two additional forms.
     // The five cycle columns contain only the mixed C value.
     let z = z_at(c, planes, &ru, &tail);
     let mut values = [zero(); 6];
@@ -201,18 +210,19 @@ pub(crate) fn prove<P: ProverTr>(
                     .fold(zero(), |s, &(y, v)| s + K::from_raw(v) * z[y]);
         }
     }
+    let mut values = values.to_vec();
+    if gates::alu() {
+        values.extend(logic::extra(c, &weights, &z));
+    }
     tr.send(&values);
     tr.grind(0);
-    let rho = tr.challenges(6);
-    let claim = (0..6).fold(zero(), |s, i| s + rho[i] * values[i]);
-    let (ry, ..) = dense_product_rounds(
-        tr,
-        inner_weights(c, &row, &row, &rho),
-        z.clone(),
-        claim,
-        c.z_bits,
-        G_INNER,
-    );
+    let rho = tr.challenges(values.len());
+    let claim = (0..values.len()).fold(zero(), |s, i| s + rho[i] * values[i]);
+    let mut inner = inner_weights(c, &row, &row, &rho);
+    if gates::alu() {
+        logic::add_weights(c, &weights, &rho, &mut inner);
+    }
+    let (ry, ..) = dense_product_rounds(tr, inner, z.clone(), claim, c.z_bits, G_INNER);
     let blocks: Vec<_> = block_order(c)
         .into_iter()
         .map(|i| {
@@ -255,16 +265,33 @@ pub(crate) fn verify<V: VerifierTr>(tr: &mut V, c: &Circuit, n: usize) -> Result
         Ok(r)
     };
     row.extend(read(&tau[n..n + h - 2], G_ROW)?);
-    let ru = read(&tau[..n], G_CYCLE)?;
+    let ru = if gates::alu() {
+        let mut ru = Vec::with_capacity(n);
+        for &t in &tau[..n] {
+            let msg = tr.recv(3)?;
+            tr.check_grind(G_CYCLE)?;
+            let r = tr.challenge();
+            logic::bind(&mut g, t, &msg, r)?;
+            ru.push(r);
+        }
+        ru
+    } else {
+        read(&tau[..n], G_CYCLE)?
+    };
     let fin = g.claim;
-    let v = tr.recv(6)?;
+    let v = tr.recv(if gates::alu() { 8 } else { 6 })?;
+    let b = if gates::alu() {
+        v[1] + v[6] * v[7]
+    } else {
+        v[1]
+    };
     let eq = eq_eval(&tau[n..n + h - 2], &row[2..]) * eq_eval(&tau[..n], &ru);
-    if fin != eq * (lambda * (v[0] * v[1] + v[2]) + v[3] * v[4] + v[5]) {
+    if fin != eq * (lambda * (v[0] * b + v[2]) + v[3] * v[4] + v[5]) {
         return Err(Error::Reject("batched row and cycle final claim"));
     }
     tr.check_grind(0)?;
-    let rho = tr.challenges(6);
-    let claim = (0..6).fold(zero(), |s, i| s + rho[i] * v[i]);
+    let rho = tr.challenges(v.len());
+    let claim = (0..v.len()).fold(zero(), |s, i| s + rho[i] * v[i]);
     let (ry, fin) = verify_rounds(tr, claim, c.z_bits, 2, G_INNER)?;
     let order = block_order(c);
     let blocks: Vec<_> = order.iter().copied().zip(tr.recv(order.len())?).collect();
@@ -280,7 +307,12 @@ pub(crate) fn verify<V: VerifierTr>(tr: &mut V, c: &Circuit, n: usize) -> Result
             return Err(Error::Reject("unexpected public CPU block"));
         }
     }
-    if fin != inner_weight_eval(c, &row, &row, &rho, &ry) * z {
+    let mut w = inner_weight_eval(c, &row, &row, &rho, &ry);
+    if gates::alu() {
+        let [u, g] = logic::extra(c, &eq_table(&row), &eq_table(&ry));
+        w += rho[6] * u + rho[7] * g;
+    }
+    if fin != w * z {
         return Err(Error::Reject("batched row inner claim"));
     }
     Ok(route_claims(c, &blocks, &ru, &ry))
@@ -417,7 +449,11 @@ mod tests {
             data.extend_from_slice(honest.chunk_into(w, &mut buf));
         }
         let base = Planes::dense(honest.z_cols, honest.words, data);
-        let zero_blocks: Vec<_> = c.blocks.iter().filter(|b| b.kind == BlockKind::Zero).collect();
+        let zero_blocks: Vec<_> = c
+            .blocks
+            .iter()
+            .filter(|b| b.kind == BlockKind::Zero)
+            .collect();
         assert_eq!(zero_blocks.len(), 4);
         for b in zero_blocks {
             assert!(b.poly.is_none());

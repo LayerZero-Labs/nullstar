@@ -84,6 +84,15 @@ pub fn check(table: &TableJ) -> Result<(), Refusal> {
             return Err(refuse("P2J", j, "mop not one-hot over the 13 operations"));
         }
         let mem = r.flags & kflag::MEM != 0;
+        if crate::zkvm::circuit::gates::ram() && mem && (r.flags & kflag::USE_IMM == 0 ||
+            r.flags & (kflag::BR_EQ | kflag::XR | kflag::SUB | kflag::SGN) != 0) {
+            return Err(refuse("gate.ram", j, "RAM gate needs base plus biased immediate"));
+        }
+        if crate::zkvm::circuit::gates::alu() && r.mode & ((1 << kmode::AND) | (1 << kmode::OR) | (1 << kmode::ANDN)) != 0 &&
+            (r.mode.count_ones() != 1 || r.mop != 0 || r.flags & (kflag::SUB | kflag::SGN | kflag::MEM |
+                kflag::BR_EQ | kflag::BR_LT | kflag::JALR | kflag::M1 | kflag::M2 | kflag::M3) != 0) {
+            return Err(refuse("gate.alu", j, "logic mode shares carry bits with an arithmetic consumer"));
+        }
         if mem != (r.flags & (kflag::LD | kflag::STORE) != 0) {
             return Err(refuse("P_mem", j, "mem != ld or store"));
         }
