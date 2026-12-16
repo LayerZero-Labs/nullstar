@@ -6,7 +6,8 @@
 //! the output block's v). [`Plan::of`] reads them from the case; [`guest`] writes a program that has them: an ELF whose
 //! image has the operation set P (one instruction of each operation, in dead code after the halt), whose run executes
 //! [`Plan::singles`] M cycles for the single table and [`Plan::pairs`] MUL/MULHU pairs on equal operands for the pair
-//! table, halts near 3·2^(n−2) cycles, and whose text and I/O block give w_f and L (with v = 1: no outputs); the
+//! table, halts near 3·2^(n−2) cycles (or, at ℓ = n, after its M cycles, below 2^n), and whose text and I/O block
+//! give w_f and L (with v = 1: no outputs); the
 //! advice capacities give n_T and s_U, and an untrusted string gives d_U. [`parts`] runs it honestly
 //! (`honest::run`), checks the run's own choices (n, L, d_U, and ℓ when the case has no pair table), and assembles the
 //! parts at the case's (ℓ, ℓ′, ℓ_g) from the stored run, splitting the M cycles into the pair table (the live pairs, the
@@ -52,7 +53,7 @@ use crate::zkvm::witness::{transpose64, Planes};
 /// What a live proof of a census case needs: the case's parameters, and the M cycles its run executes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
-    /// T = 2^n: the run halts near 3·2^(n−2) cycles (n >= N_MIN).
+    /// T = 2^n: the run halts near 3·2^(n−2) cycles, or below 2^n at ℓ = n (n >= N_MIN).
     pub n: usize,
     /// The image's operation set P.
     pub ops: u16,
@@ -146,12 +147,22 @@ fn ops_of(ops: u16) -> Vec<MOp> {
     MOp::ALL.into_iter().filter(|o| (ops >> o.mop_bit()) & 1 == 1).collect()
 }
 
+/// MULs per iteration of the dense single-table loop ([`text`]).
+const DENSE: usize = 30;
+
 /// The text: the single table's M cycles, the pairs, a counting loop to about 3·2^(n−2) cycles, the success halt, then P's operations as dead code and 32-bit no-ops up to
 /// 2^(w_f−1) + 2^(w_f−4) halfword rows (J9.1's width rule then gives w_f, with room for template rows).
+///
+/// The single table's MULs after the prologue run one per 4-cycle iteration (x8 counts) while that fits below
+/// 3·2^(n−2) cycles. At ℓ = n (3·2^(n−2) singles: more than T/2 M cycles, rv64m.md M4) it does not: they run [`DENSE`]
+/// per iteration as a chain x7 ← x7·x9 (x9 = 0x1357_9bdf has order 2^59 modulo 2^64: no two rows alike), and the run
+/// halts below 2^n without the counting loop.
 fn text(plan: &Plan) -> Result<Vec<u32>, String> {
     let ops = ops_of(plan.ops);
     let mut w: Vec<u32> = Vec::new();
     let mut cycles = 0usize;
+    let target = 3usize << (plan.n - 2);
+    let pair_cycles = if plan.pairs > 0 { 12 + 5 * plan.pairs } else { 0 };
     if plan.singles > 0 {
         if plan.singles < ops.len() {
             return Err(format!("{} single M cycles for {} operations", plan.singles, ops.len()));
@@ -161,23 +172,38 @@ fn text(plan: &Plan) -> Result<Vec<u32>, String> {
         // MULHU on (x9, x8): swapped operands, so it pairs with no MUL of this prologue.
         w.extend(ops.iter().map(|&op| if op == MOp::Mulhu { m_word(op, 7, 9, 8) } else { m_word(op, 7, 8, 9) }));
         let rest = plan.singles - ops.len();
-        if rest > 0 {
+        if rest > 0 && 20 + ops.len() + 4 * rest + pair_cycles + 32 <= target {
             w.extend(load_u32(5, rest as u32));
             w.extend(load_u32(8, 1));
             w.extend(load_u32(9, 0x1357_9bdf));
             w.extend([m_word(MOp::Mul, 7, 8, 9), addi(8, 8, 1), addi(5, 5, -1), loop_back(5, 3)]);
+            cycles += 4 * rest;
+        } else if rest > 0 {
+            let (iterations, tail) = (rest / DENSE, rest % DENSE);
+            if iterations == 0 {
+                return Err(format!("{rest} MULs for the dense loop of {DENSE}"));
+            }
+            w.extend(load_u32(5, iterations as u32));
+            w.extend(load_u32(7, 1));
+            w.extend(load_u32(9, 0x1357_9bdf));
+            w.extend(std::iter::repeat_n(m_word(MOp::Mul, 7, 7, 9), DENSE));
+            w.extend([addi(5, 5, -1), loop_back(5, DENSE as i32 + 1)]);
+            w.extend(std::iter::repeat_n(m_word(MOp::Mul, 7, 7, 9), tail));
+            cycles += iterations * (DENSE + 2) + tail;
         }
-        cycles += 20 + ops.len() + 4 * rest;
+        cycles += 20 + ops.len();
     }
     if plan.pairs > 0 {
         w.extend(load_u32(5, plan.pairs as u32));
         w.extend(load_u32(8, 1));
         w.extend(load_u32(9, 0x2468_ace1));
         w.extend([m_word(MOp::Mul, 10, 8, 9), m_word(MOp::Mulhu, 11, 8, 9), addi(8, 8, 1), addi(5, 5, -1), loop_back(5, 4)]);
-        cycles += 12 + 5 * plan.pairs;
+        cycles += pair_cycles;
     }
-    let target = 3usize << (plan.n - 2);
-    let spin = target.checked_sub(cycles + 32).ok_or_else(|| format!("{cycles} M-loop cycles leave no room below 3·2^{}", plan.n - 2))? / 2;
+    if cycles + 32 > 1usize << plan.n {
+        return Err(format!("{cycles} M-loop cycles leave no room below 2^{}", plan.n));
+    }
+    let spin = target.saturating_sub(cycles + 32) / 2;
     if spin > 0 {
         w.extend(load_u32(5, spin as u32));
         w.extend([addi(5, 5, -1), loop_back(5, 1)]);

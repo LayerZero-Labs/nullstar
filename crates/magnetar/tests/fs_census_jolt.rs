@@ -133,12 +133,15 @@ fn the_census_data_is_the_ledgers() {
     // without M cycles, J2.3); a pair table only for a set with MUL and MULHU; the slot sizes exactly when the slots
     // exist; no two cases alike. The general-row prefix: ℓ_g = ℓ (the full table), except the census pair of the split
     // layout, the small full-program shape at n = 17 with an explicit ℓ = 14 and ℓ_g in {L_G_MIN, ℓ}, whose n_G differ
-    // (25 and 26).
+    // (25 and 26). ℓ = n (rv64m.md M4): the same shape at n = 17 with ℓ = n, the full set, no U, at (ℓ′, ℓ_g) =
+    // (0, L_G_MIN), (0, n) and (9, n), with n_G = n + 9, n + 10 and n + 10.
     use magnetar::subprotocols::mtable::{L_G_MIN, L_MIN};
     let split_pair = |c: &Case| (c.shape.as_str(), c.n, c.ops(), c.l, c.lp, c.program_mode.as_str(), c.trusted_advice) == ("small", 17, FULL, 14, 0, "full", false);
+    let l_eq_n = |c: &Case| (c.shape.as_str(), c.n, c.ops(), c.l, c.program_mode.as_str(), c.trusted_advice) == ("small", 17, FULL, 17, "full", false);
     let mut keys = std::collections::BTreeSet::new();
     let mut above = std::collections::BTreeSet::new();
     let mut pair_n_g = Vec::new();
+    let mut l_eq_n_g = Vec::new();
     for c in &d.census.cases {
         let what = format!("{} n = {} P = {} l = {} l_g = {}", c.shape, c.n, c.ops, c.l, c.l_g);
         match c.ops() {
@@ -147,6 +150,10 @@ fn the_census_data_is_the_ledgers() {
             0x1fff | 0x0009 | 0x0049 if split_pair(c) => {
                 assert!(c.l_g == L_G_MIN || c.l_g == c.l, "{what}");
                 pair_n_g.push((c.l_g, c.n_g));
+            }
+            0x1fff if l_eq_n(c) => {
+                assert!(c.u_log_bits.is_none() && (c.l_g == L_G_MIN || c.l_g == c.l), "{what}");
+                l_eq_n_g.push((c.lp, c.l_g, c.n_g));
             }
             0x1fff | 0x0009 | 0x0049 => {
                 assert_eq!(c.l, L_MIN.max(c.n - 6), "{what}");
@@ -176,6 +183,8 @@ fn the_census_data_is_the_ledgers() {
     }
     pair_n_g.sort_unstable();
     assert_eq!(pair_n_g, [(L_G_MIN, 25), (14, 26)], "the split layout's census pair");
+    l_eq_n_g.sort_unstable();
+    assert_eq!(l_eq_n_g, [(0, L_G_MIN, 17 + 9), (0, 17, 17 + 10), (9, 17, 17 + 10)], "the ℓ = n census cases");
     eprintln!("J4l: {} census cases, as the ledger lists them; round sites with loss above their degree: {above:?}", d.census.cases.len());
 }
 
@@ -672,6 +681,9 @@ live! {
     live_small_n20_full: key("small", 20, FULL, 14, 0, None, false);
     live_small_n17_full_split_prefix: key("small", 17, FULL, 14, 0, None, false).prefix(6);
     live_small_n17_full_whole_prefix: key("small", 17, FULL, 14, 0, None, false).prefix(14);
+    live_small_n17_l_eq_n_least_prefix: key("small", 17, FULL, 17, 0, None, false).prefix(6);
+    live_small_n17_l_eq_n_whole_prefix: key("small", 17, FULL, 17, 0, None, false);
+    live_small_n17_l_eq_n_design_c: key("small", 17, FULL, 17, 9, None, false);
     live_point1_n17_p0: key("point1", 17, 0, 0, 0, None, true);
     live_point1_n17_full: key("point1", 17, FULL, 11, 0, Some(25), true);
     live_point1_n20_p0: key("point1", 20, 0, 0, 0, None, true);
