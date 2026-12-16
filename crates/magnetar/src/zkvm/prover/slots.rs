@@ -279,6 +279,7 @@ mod tests {
             program_size: 4096,
         };
         ProgramKey {
+            gates: Default::default(),
             mode,
             image_digest: None,
             program_commitment: None,

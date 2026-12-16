@@ -1090,7 +1090,7 @@ pub fn generate_compact(c: &Circuit, cycles: usize, src: &dyn InputSource, keep:
 /// Check every F2 row on every cycle; returns the number of violated (row, cycle) pairs.
 pub fn check_f2(c: &Circuit, p: &Planes) -> usize {
     use crate::zkvm::circuit::gates;
-    let custom = (gates::alu() && c.log_ram_words().is_some())
+    let custom = (c.gates.alu() && c.log_ram_words().is_some())
         .then(|| (gates::selector(c), gates::carries(c)));
     (0..p.words)
         .into_par_iter()

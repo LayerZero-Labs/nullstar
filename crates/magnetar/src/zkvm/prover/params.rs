@@ -98,9 +98,34 @@ pub struct ProgramRecord {
     pub mldsa: Option<crate::mldsa::lane::Lane>,
 }
 
+pub use crate::zkvm::circuit::GateMode;
+
+/// Evidence attached to the trusted key by preprocessing. The two digests bind
+/// the exact base key (including C_P in committed mode) and the checked ROM.
+/// A caller can construct only the original mode without running preprocessing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CheckedGates(Option<(GateMode, [u8; 32], [u8; 32])>);
+
+impl CheckedGates {
+    pub fn mode(&self) -> GateMode {
+        self.0.map_or(GateMode::Original, |(mode, _, _)| mode)
+    }
+
+    pub(crate) fn table(&self) -> Option<[u8; 32]> {
+        self.0.map(|(_, _, table)| table)
+    }
+
+    pub(super) fn bind(key: &ProgramKey, table: &super::table::TableJ, mode: GateMode) -> Result<Self, Refusal> {
+        if mode == GateMode::Original { return Ok(Self::default()); }
+        super::table::premises::check_gates(table, mode)?;
+        Ok(Self(Some((mode, crate::zkvm::statement::base_program_key_digest(key), table.digest))))
+    }
+}
+
 /// The Jolt program key (J4.2), the verifier's copy of Π and of the table builder's outputs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProgramKey {
+    pub gates: CheckedGates,
     pub mode: ProgramMode,
     /// Full mode: the program image digest (`TAG_PROGRAM_IMAGE`).
     pub image_digest: Option<[u8; 32]>,
@@ -233,6 +258,11 @@ impl ProgramKey {
                 return Err(refuse("V12", format!("{set} lane of 2^{b} records with s_U = {} below 8 · 2^{b} verdict bytes", r.s_u)));
             }
         }
+        if let Some((_, base, _)) = self.gates.0 {
+            if base != crate::zkvm::statement::base_program_key_digest(self) {
+                return Err(refuse("gate.key", "gate checks belong to another program key".into()));
+            }
+        }
         Ok(())
     }
 
@@ -309,6 +339,7 @@ mod tests {
 
     fn key() -> ProgramKey {
         ProgramKey {
+            gates: Default::default(),
             mode: ProgramMode::Committed,
             image_digest: None,
             program_commitment: Some(vec![1, 2, 3]),

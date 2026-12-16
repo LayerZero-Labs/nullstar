@@ -1,5 +1,5 @@
 \documentclass[11pt]{article}
-\usepackage{microtype,amsmath,amssymb,amsthm,mathtools}
+\usepackage{lmodern,microtype,amsmath,amssymb,amsthm,mathtools}
 \usepackage[margin=1in]{geometry}
 \usepackage{booktabs,longtable,array,enumitem,xcolor}
 \usepackage[breaklinks,colorlinks,linkcolor=blue!45!black,citecolor=blue!45!black,urlcolor=blue!45!black]{hyperref}
@@ -31,6 +31,10 @@ concrete security report}
 \date{}
 \begin{document}
 \maketitle
+\begin{center}\small\bfseries
+Review draft. Section~\ref{app:gates} covers unmerged PR 95 with local fixes.
+The published pins and claims remain unchanged.
+\end{center}
 \ifdefined\OptionalReview
 \begin{center}\small\bfseries
 Review draft. The supplement on optional circuits covers the experimental branch at
@@ -122,4 +126,6 @@ CRYPTO 2023. \url{https://www.andrew.cmu.edu/user/bparno/papers/roks.pdf}.
 \bibitem{earlier} The nullstar project. \emph{Binary Execution Arguments
 over Lattice Commitments} (an earlier analysis, not part of this release).
 \end{thebibliography}
+\clearpage
+\input{sections/custom-gates.tex}
 \end{document}

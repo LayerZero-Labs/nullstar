@@ -49,6 +49,7 @@ fn keyed(elf: Vec<u8>, p: &Program) -> (ProgramRecord, ProgramKey, TableJ) {
     templates.push(&magnetar::zkvm::prover::templates::traps::Traps);
     let table = TableJ::build_elf(&elf, &record, &templates).expect("the table");
     let key = ProgramKey {
+        gates: Default::default(),
         mode: ProgramMode::Full,
         image_digest: None,
         program_commitment: None,

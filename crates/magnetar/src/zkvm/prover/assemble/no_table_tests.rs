@@ -196,23 +196,25 @@ fn shout_claim_count_follows_the_m_table() {
     // Spartan's rom0, rom1, rom3, the boundary's rom0, the three selectors, DL-A's and DL-B's rom0, [the M Router's
     // rom3,] DL-C's rom0 and rom3: the claims' segments in production order.
     let segments = |m_table: bool| {
-        let mut s = vec![Segment::Rom0, Segment::Rom1, Segment::Rom3, Segment::Rom0, Segment::QKind, Segment::QLd, Segment::QSt, Segment::Rom0, Segment::Rom0];
+        let mut s = vec![
+            (tag::SPARTAN, Segment::Rom0), (tag::SPARTAN, Segment::Rom1), (tag::SPARTAN, Segment::Rom3),
+            (tag::NEXT, Segment::Rom0), (tag::ROUTERS, Segment::QKind), (tag::ROUTERS, Segment::QLd),
+            (tag::STORE, Segment::QSt), (tag::DL_A, Segment::Rom0), (tag::DL_B, Segment::Rom0),
+        ];
         if m_table {
-            s.push(Segment::Rom3);
+            s.push((tag::DL_B, Segment::Rom3));
         }
-        s.extend([Segment::Rom0, Segment::Rom3]);
+        s.extend([(tag::DL_C, Segment::Rom0), (tag::DL_C, Segment::Rom3)]);
+        s.retain(|(by, _)| *by != tag::DL_A && *by != tag::DL_C);
         s
     };
-    let verify = |public: &PublicJ, segs: &[Segment]| {
-        let claims = segs
-            .iter()
-            .map(|&seg| {
-                let vars = group_vars(shout::group_of(seg).unwrap()) as usize;
-                Claim { poly: Poly::Virtual(seg), point: vec![zero(); vars + n], value: zero() }
-            })
-            .collect();
+    let verify = |public: &PublicJ, segs: &[(&'static str, Segment)]| {
         let mut pool = Pool::default();
-        pool.push(tag::SPARTAN, Claims { claims, ..Claims::default() });
+        for &(by, seg) in segs {
+            let vars = group_vars(shout::group_of(seg).unwrap()) as usize;
+            let claim = Claim { poly: Poly::Virtual(seg), point: vec![zero(); vars + n], value: zero() };
+            pool.push(by, Claims { claims: vec![claim], ..Claims::default() });
+        }
         use crate::zkvm::columns::roles;
         let addr = [roles::RA1, roles::RA2, roles::WA, roles::WA].iter().map(|name| {
             let bits = public.circuits.cpu.segments[*name].clone();
@@ -229,12 +231,19 @@ fn shout_claim_count_follows_the_m_table() {
         ("11 claims, ℓ = 8", with.public(), false, true),
     ] {
         let segs = segments(m_table);
-        assert_eq!(segs.len(), 11 + m_table as usize);
+        assert_eq!(segs.len(), 8 + m_table as usize);
         match verify(&public, &segs) {
             Err(Error::Reject("shout: decoded-field claim count")) => assert!(refused, "{what}: refused by the claim count"),
+            Err(Error::Reject("shout: decoded-field producer, group or order")) => panic!("{what}: malformed fixture"),
             Err(e) => assert!(!refused, "{what}: {e:?}, not the claim count"),
             Ok(()) => panic!("{what}: accepted on an empty proof"),
         }
     }
+    let mut wrong = segments(false);
+    wrong.swap(0, 1);
+    assert!(matches!(verify(&without.public(), &wrong), Err(Error::Reject("shout: decoded-field producer, group or order"))));
+    wrong.swap(0, 1);
+    wrong[3].0 = tag::SPARTAN;
+    assert!(matches!(verify(&without.public(), &wrong), Err(Error::Reject("shout: decoded-field producer, group or order"))));
     assert_eq!((shout::expected_claims(false), shout::expected_claims(true)), (11, 12));
 }

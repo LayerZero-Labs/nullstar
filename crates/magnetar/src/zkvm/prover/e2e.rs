@@ -154,7 +154,7 @@ fn check_derived(pub_: &PublicJ) -> Result<CircuitsJ> {
             if program.image != image || program.w_f != key.w_f || program.img.as_ref().map(Vec::len) != Some(1usize << image.m) {
                 return refuse("program part (image block)");
             }
-            if !table.matches_full_image(key, program.img.as_deref().unwrap(), (ram_w - image.a0) as usize) {
+            if key.gates.table().is_some_and(|d| d != table.digest) || !table.matches_full_image(key, program.img.as_deref().unwrap(), (ram_w - image.a0) as usize) {
                 return refuse("full-mode ROM or initial image");
             }
         }
@@ -167,8 +167,8 @@ fn check_derived(pub_: &PublicJ) -> Result<CircuitsJ> {
             }
         }
     }
-    let circuits = CircuitsJ::new(params.n, params.l_ram, key.w_f + 1, key.ops, params.l != NO_TABLE)?;
-    if pub_.circuits.manifest != circuits.manifest
+    let circuits = CircuitsJ::with_gates(params.n, params.l_ram, key.w_f + 1, key.ops, params.l != NO_TABLE, key.gates.mode())?;
+    if pub_.circuits.cpu.gates != key.gates.mode() || pub_.circuits.manifest != circuits.manifest
         || pub_.circuits.cpu.manifest_digest != circuits.cpu.manifest_digest
         || pub_.circuits.m.manifest_digest != circuits.m.manifest_digest
     {
@@ -655,7 +655,7 @@ mod tests {
         assert!(other_key.n_max as usize >= h.n, "fibonacci's n_max leaves room for another key");
         rejected("another program key (n_max - 1)", verify_unadmitted::<B>(vk, &PublicJ { key: &other_key, ..parts.public() }, None, &narg));
         // ... and the parameter set: another circuit manifest, another L or ℓ within the key's range.
-        let mut other_circuits = CircuitsJ::new(parts.params.n, parts.params.l_ram, parts.table.w_pc(), parts.table.ops, parts.params.l != NO_TABLE).unwrap();
+        let mut other_circuits = CircuitsJ::with_gates(parts.params.n, parts.params.l_ram, parts.table.w_pc(), parts.table.ops, parts.params.l != NO_TABLE, parts.key.gates.mode()).unwrap();
         other_circuits.manifest[0] ^= 1;
         rejected("another circuit manifest", verify_unadmitted::<B>(vk, &PublicJ { circuits: &other_circuits, ..parts.public() }, None, &narg));
         let other_l_ram = ProofParams { l_ram: parts.params.l_ram + 1, ..parts.params };
@@ -811,14 +811,14 @@ mod tests {
         assert!(prove::<B>(&pk, &forged, &witness, witness.slots.words.clone(), Vec::new()).is_err());
         let mut key = parts.key.clone();
         key.image_digest.as_mut().unwrap()[0] ^= 1;
-        refused("changed ELF digest", verify_unadmitted::<B>(&vk, &PublicJ { key: &key, ..parts.public() }, None, &narg), "full-mode ROM");
+        refused("changed ELF digest", verify_unadmitted::<B>(&vk, &PublicJ { key: &key, ..parts.public() }, None, &narg), "gate.key");
         let mut table = parts.table.clone();
         table.digest[0] ^= 1;
         refused("changed table digest", verify_unadmitted::<B>(&vk, &PublicJ { table: Some(&table), ..parts.public() }, None, &narg), "full-mode ROM");
         // Circuits whose rows are not the instance's under the same manifest digests: the M circuit of n + 1 (the digest
         // does not bind n; finding E-13: with it, prover and verifier accepted the honest run), refused first by the M
         // block's own check of n (`check_parameters`), and CPU rows dropped.
-        let mut other_n = CircuitsJ::new(parts.params.n, parts.params.l_ram, parts.table.w_pc(), parts.table.ops, parts.params.l != NO_TABLE).unwrap();
+        let mut other_n = CircuitsJ::with_gates(parts.params.n, parts.params.l_ram, parts.table.w_pc(), parts.table.ops, parts.params.l != NO_TABLE, parts.key.gates.mode()).unwrap();
         other_n.m = crate::zkvm::circuit::Circuit::m_table_for(parts.params.n + 1, parts.table.ops);
         other_n.mmap = crate::zkvm::columns::ColumnMap::new(&other_n.m);
         assert_eq!(other_n.m.manifest_digest, parts.circuits.m.manifest_digest, "the M circuit's digest does not bind n");
@@ -826,7 +826,7 @@ mod tests {
         let proved = prove::<B>(&pk, &public_n, &witness, witness.slots.words.clone(), Vec::new());
         forgery_rejected("the M circuit of n + 1", proved, |bad| verify_unadmitted::<B>(&vk, &public_n, None, bad));
         refused("the M circuit of n + 1 (verifier)", verify_unadmitted::<B>(&vk, &public_n, None, &narg), "M circuit of another n");
-        let mut dropped = CircuitsJ::new(parts.params.n, parts.params.l_ram, parts.table.w_pc(), parts.table.ops, parts.params.l != NO_TABLE).unwrap();
+        let mut dropped = CircuitsJ::with_gates(parts.params.n, parts.params.l_ram, parts.table.w_pc(), parts.table.ops, parts.params.l != NO_TABLE, parts.key.gates.mode()).unwrap();
         dropped.cpu.f128.clear();
         refused("CPU rows dropped", verify_unadmitted::<B>(&vk, &PublicJ { circuits: &dropped, ..parts.public() }, None, &narg), "circuit rows");
         let _ = std::fs::remove_dir_all(&dir);
@@ -1612,8 +1612,12 @@ mod tests {
         let dir = scratch::<B>(what);
         let env = KeyEnv { scratch: &dir };
         let (parts, facts) = match l {
-            Some(l) => parts_from_elf_with_l::<B>(elf, config, fixture, STANDARD_PROVIDERS, l, false).unwrap(),
-            None => parts_from_elf::<B>(elf, config, fixture, STANDARD_PROVIDERS).unwrap(),
+            Some(l) => crate::zkvm::prover::assemble::parts_from_elf_with_l_original::<B>(elf, config, fixture, STANDARD_PROVIDERS, l).unwrap(),
+            None => {
+                let (parts, facts, _) = crate::zkvm::prover::assemble::Preprocessed::<B>::full(elf, config, STANDARD_PROVIDERS)
+                    .unwrap().with_gates(crate::zkvm::prover::params::GateMode::Original).unwrap().parts(fixture).unwrap();
+                (parts, facts)
+            },
         };
         assert_eq!(parts.params.l, l.unwrap_or(NO_TABLE), "fibonacci's ℓ");
         assert_eq!(facts.lp, NO_TABLE);

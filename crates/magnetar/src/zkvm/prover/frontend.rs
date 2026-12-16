@@ -59,7 +59,7 @@ fn has_input_shout(public: &PublicJ) -> bool {
 /// stage under `frontend.<name>` and then releases the named witness columns, which no later stage reads (neither lane
 /// reads any of them).
 macro_rules! stages {
-    ($stage:ident, $lane:ident, $input_shout:expr) => {
+    ($stage:ident, $lane:ident, $input_shout:expr, $mode:expr) => {
         $lane!(fork);
         $lane!(mldsa_fork);
         $stage!("spartan", spartan::prove, spartan::verify);
@@ -74,14 +74,14 @@ macro_rules! stages {
         }
         $stage!("ram", ram::prove, ram::verify);
         $stage!("trees_a", memory_address_trees::prove, memory_address_trees::verify);
-        if !crate::zkvm::circuit::gates::alu() {
+        if !($mode).alu() {
             $stage!("dl_a", definition_layers::prove_memory, definition_layers::verify_memory);
         }
         $lane!(join);
         $stage!("dl_b", definition_layers::prove_operands, definition_layers::verify_operands);
         $lane!(trees_m_fork);
         $stage!("register", register::prove, register::verify, release cpu.trace.release_registers);
-        if !crate::zkvm::circuit::gates::control() {
+        if !($mode).control() {
             $stage!(
                 "dl_c",
                 definition_layers::prove_registers_and_control,
@@ -519,7 +519,7 @@ pub(crate) fn prove_scheduled<'p, P: ProverJ>(
                 }
             };
         }
-        stages!(prove_stage, prove_lane, has_input_shout(pub_));
+        stages!(prove_stage, prove_lane, has_input_shout(pub_), pub_.circuits.cpu.gates);
         Ok((pool, nargs))
     })
 }
@@ -813,7 +813,7 @@ where
                     }
                 };
             }
-            stages!(verify_stage, verify_lane, KECCAK && has_input_shout(pub_));
+            stages!(verify_stage, verify_lane, KECCAK && has_input_shout(pub_), pub_.circuits.cpu.gates);
             #[cfg(feature = "pcs-flock")]
             if KECCAK { super::keccak_shout::lane::join_verifier(tr, &mut pool, keccak)?; }
             Ok((mosaic::verify(tr, pub_, pool)?, results))
@@ -1050,7 +1050,7 @@ mod tests {
         macro_rules! lane {
             ($step:ident) => {};
         }
-        stages!(stage, lane, true);
+        stages!(stage, lane, true, crate::zkvm::circuit::GateMode::Original);
         assert!(ON_CORES.iter().all(|s| names.contains(s)), "{ON_CORES:?} not all in {names:?}");
     }
 

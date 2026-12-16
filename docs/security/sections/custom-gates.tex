@@ -1,0 +1,168 @@
+\section{Review draft for PR 95. Custom CPU gates}\label{app:gates}
+This analysis covers \texttt{6d39cbe5c74b} with local fixes dated 2026-12-16.
+It assumes the guest execution contract, a trusted program key, the original
+binding and extraction hypotheses, and the original reductions for all unchanged
+stages. It gives a conditional argument for the three cumulative modes.
+It does not admit a parameter set or extend a production security claim.
+
+\subsection{Statement and execution relation}
+\paragraph{Binding.}
+The verifier must obtain the expected key independently of the proof.
+In full and committed mode, key generation selects Alu by default and checks
+the ROM premises on the table used for the key. For a nonzero mode $m$ the program digest is the
+framed hash of the original key digest, the one-byte mode and the checked table
+digest under \path{nullstar/gates/program/v1}. The original digest includes
+the program commitment in committed mode. A key check rejects a binding
+copied to a different base key. In full mode the verifier also matches the
+table digest and checks the full image. In committed mode authentication of
+the table still relies on trusted preprocessing and the program opening.
+The circuit manifest binds the base manifest and $m$ under
+\path{nullstar/experimental/gates/v1}. The verifier reconstructs the circuit
+from this key. An environment setting cannot choose the relation.
+Mode zero keeps the original identities.
+
+\paragraph{Control (1).}
+Work on Boolean cycles after the baseline reductions have authenticated
+the ROM and state. The public current and next halt bits are zero.
+The static trap premise forces the static fault to zero. Thus the old
+next-halt equation required the memory fault to vanish. With the active
+bit one this is equivalent to
+$\mathsf{m}_{j+1}\mathsf{sum}_j=0$ for $0\le j<3$.
+Each product is a bit, so the product of their complements equals one
+exactly when they all vanish. This replaces the priority chain. The
+remaining cause, next-state and boundary checks continue to apply.
+Substitution gives the control bit
+\[
+ \mathsf{jump}+\mathsf{br\_inv}+\mathsf{br\_lt}
+ +(\mathsf{br\_eq}+\mathsf{br\_lt})c_{64}
+\]
+because equality uses $c_{64}$ and less-than uses $1+c_{64}$.
+Normal and active both equal one. ROM fields now supply the mode and cause
+terms, with the M guard given by the parity of the thirteen operation bits.
+Register Twist's read and write selectors remain bound through Shout,
+including the zero write address when writes are disabled.
+Removed virtual blocks have zero weight and no live matrix use.
+Unused auxiliary bits need no unique assignment. One can reconstruct
+the old auxiliary values from the active columns.
+
+\paragraph{Ram (2).}
+For every memory row preprocessing requires an immediate and excludes
+branch equality, the extra XOR operand, subtraction and signed comparison.
+Thus $x=\mathsf{rv1}$ and $b=\mathsf{imm}$. For $0\le i<L$ the gated
+address is $\mathsf{memory\_access}(x_{i+3}+b_{i+3}+c_{i+3})$.
+Off access both expressions vanish. The high-bit bound remains.
+DL-B checks one Spartan address claim and $L$ ordered tree leaves, including
+their producers, coordinates and shared leaf cycle point. It mixes them with
+the operand claims before its cubic rounds. The source evaluations still go
+to Register Twist, Shout and Mosaic. The M Router shares the same DL-B
+cycle point when present.
+
+\clearpage
+\subsection{Logic and the joint CPU sumcheck}
+\paragraph{Alu (3).}
+Let $g$ be the sum of the AND, OR and ANDN mode bits.
+If any is set, the table check requires exactly one mode, no M operation,
+and no subtraction, sign transform, memory access, branch comparison,
+indirect target or alignment flag. The ordinary memory premises also exclude
+a store selector or a load write-back. The altered low sum bits can change
+an unused offset on these cycles. They cannot select a memory update,
+control target or arithmetic result.
+
+Let $a_i,b_i$ denote the transformed operands and $c_i$ the incoming carry.
+For $1\le i<64$ use $A=a_i+b_i$, $B=b_i+c_i$ and $C=b_i+c_{i+1}$.
+On bits, $A(B+g c_i)+C=0$ is equivalent to
+\[
+ c_{i+1}=a_i b_i+(1+g)c_i(a_i+b_i).
+\]
+This uses $b_i^2=b_i$. Row zero retains the original carry equation,
+with $c_0=\mathsf{sub}+\mathsf{br\_eq}=0$ on logic cycles.
+Induction gives ordinary carries when $g=0$ and the 64 independent products
+when $g=1$. Thus the three active logic results are $ab$, $a+b+ab$ and
+$a+ab$ per bit. To recover the old witness, recompute the ordinary carries
+and offsets on logic rows, the unused router results and the separate AND
+word. The architectural trace and memory updates are unchanged.
+
+\paragraph{Polynomial checked.}
+The constructor checks the first 64 binary rows against the ordered carry
+definitions, including the incoming carry and the output offset.
+Let $r,t$ be the row and cycle points, $\chi_i$ the row basis, and
+$U(r,t)=\sum_{i=1}^{63}\chi_i(r)c_i(t)$. The mixed residual is
+\[
+ R=\lambda\bigl(A_b(B_b+gU)+C_b\bigr)+A_pB_p+C_p .
+\]
+At Boolean rows $U$ is the intended incoming carry or zero.
+The selector $g$ depends only on the cycle, so the residual has individual
+row degree at most two. The initial $n+6$ loss, degree-eight four-node
+skip and five cubic high-row rounds of Section~\ref{sec:jolt-shared-cpu}
+still apply. In each cycle variable $A_b g U$ has degree at most three.
+The public equality factor raises the degree to four. The factored
+round sends three coefficients. The running claim determines the remaining
+coefficient under the original factored-round checks. The prover folds
+$g$ and $U$ separately after leaving the Boolean cube.
+
+\paragraph{Terminal binding.}
+The verifier checks the residual times the public equality weight using the
+six matrix values and the two additional values $U,g$. Only then does it
+draw eight independent coefficients $\rho$. A false vector survives this
+linear batching step with probability at most $1/|\K|$. In the degree-two
+inner sumcheck, add $\rho_6\chi_i(r)$ to the weight of $c_i$ for
+$1\le i<64$ and $\rho_7$ to each of the three ROM selector weights.
+Consequently both extra evaluations refer to the same authenticated
+witness. The row kernel's scratch products have no independent opening.
+The separate quadratic matrix path refuses this mode.
+
+\clearpage
+\subsection{Challenge inventory and review scope}
+The table counts the changes relative to the original guest frontend.
+Let $n$ be the logarithm of the cycle count and $L$ the RAM address width.
+The loss sum $\Sigma L$ excludes seeds as in the baseline census.
+Losses here refer to the interactive checks before grinding.
+\begin{center}\small
+\begin{tabular}{@{}lrrrl@{}}
+\toprule
+Mode & DL-B inputs added & Shout removed & CPU Mosaic removed & Decrease in $\Sigma L$\\
+\midrule
+Control & 0 & 2 & 3 & $3n+12$\\
+Ram & $L-1$ & 3 & 3 & $6n+26$\\
+Alu & $L-3$ & 3 & 3 & $8n+44$\\
+\bottomrule
+\end{tabular}
+\end{center}
+DL-C accounts for one batch, $n$ cubic rounds and compression losses
+$7+4$. DL-A broadcast accounts for one batch, $n$ cubic rounds and
+$7+6$. Its $L+1$ claims replace two operand claims at DL-B.
+The bitwise DL-A costs $3(n+6)$ and contributes two more operand claims.
+Removing it raises the CPU cycle loss by $n$. The larger $\rho$ vector
+still costs one. In committed mode the program slot loses one claim
+per removed decoded field. The four register selectors and their program
+tree remain. The slot indices follow the filtered Shout order.
+
+\paragraph{Squeeze runs.}
+The quartic cycle rounds each use two grinding bits. Their per-query
+loss bound is $4/(2^2 |\K|)=2^{-128}$ for the binary extension field.
+Removing a broadcast also removes its final compression challenges.
+Without DL-C the register protocol sends terminal values before Shout's
+batch. Without the DL-A broadcast, DL-B follows the two bitwise terminal
+values or the $L$ RAM tree leaves. The M lane, when present, adds four
+digest words before DL-B. These receives start fresh runs.
+The check groups consecutive draws separately on each transcript and
+sums losses within each run before applying its grinding cost.
+A smaller interactive loss sum alone implies no stronger end-to-end bound.
+
+\paragraph{Reproduction and limits.}
+The script \path{docs/security/artifacts/ledger_custom_gates.py} derives
+\path{ledger-custom-gates.json} from the SHA-256 identified guest census.
+Each edit uses the original site index. Recompute run boundaries after
+applying the edits. The 38 base configurations give 114 schedules.
+All 105,869 runs satisfy the baseline per-run target under the listed losses.
+The Rust tests \texttt{gate\_census} and \texttt{gate\_census\_n20} compare
+actual verifier draws, message widths at specified sites and run boundaries
+for 72 schedules at $n=17,20$ (68,697 runs). The 42 schedules at
+$n=12,22,24$ have static checks only.
+Other tests exercise altered ROM flags, control and carry assignments,
+RAM leaves, cycle messages, terminal values and cross-mode replay.
+The complete proof checks use binary WHIR and the research verifier.
+The forged logic assignment satisfies all ordinary binary and packed rows.
+The joint verifier rejects the proof.
+These tests do not establish extraction, cover optional guest extensions,
+or provide an independent audit.

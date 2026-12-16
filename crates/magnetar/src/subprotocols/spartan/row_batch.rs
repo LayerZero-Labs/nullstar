@@ -8,7 +8,6 @@ use crate::subprotocols::sumcheck::tail::{hole_blocks, hole_mass};
 use rayon::prelude::*;
 mod cache;
 mod logic;
-use crate::zkvm::circuit::gates;
 mod skip;
 const LOCAL: usize = 5;
 
@@ -118,7 +117,7 @@ pub(crate) fn prove<P: ProverTr>(
     let high = &tau[n..n + h - 2];
     let lambda = tau[n + h - 2];
     let tail = planes.tail_chunks();
-    let view = gates::alu().then(|| logic::row_view(c));
+    let view = c.gates.alu().then(|| logic::row_view(c));
     let rows = view.as_ref().unwrap_or(c);
     let packed = F128Rows::new(c);
     let row_timer = span("row_batch.rows");
@@ -181,7 +180,7 @@ pub(crate) fn prove<P: ProverTr>(
     let timer = span("row_batch.bind");
     let weights = eq_table(&row);
     let fill = f128_rows::cycle_cache_fill(rows, &packed, planes, &weights, lambda);
-    let ru = if gates::alu() {
+    let ru = if c.gates.alu() {
         let ru = logic::prove(tr, &mut g, tu, &weights, c, planes, lambda, fill)?;
         drop(timer);
         ru
@@ -213,7 +212,7 @@ pub(crate) fn prove<P: ProverTr>(
         }
     }
     let mut values = values.to_vec();
-    if gates::alu() {
+    if c.gates.alu() {
         values.extend(logic::extra(c, &weights, &z));
     }
     tr.send(&values);
@@ -221,7 +220,7 @@ pub(crate) fn prove<P: ProverTr>(
     let rho = tr.challenges(values.len());
     let claim = (0..values.len()).fold(zero(), |s, i| s + rho[i] * values[i]);
     let mut inner = inner_weights(c, &row, &row, &rho);
-    if gates::alu() {
+    if c.gates.alu() {
         logic::add_weights(c, &weights, &rho, &mut inner);
     }
     let (ry, ..) = dense_product_rounds(tr, inner, z.clone(), claim, c.z_bits, G_INNER);
@@ -267,7 +266,7 @@ pub(crate) fn verify<V: VerifierTr>(tr: &mut V, c: &Circuit, n: usize) -> Result
         Ok(r)
     };
     row.extend(read(&tau[n..n + h - 2], G_ROW)?);
-    let ru = if gates::alu() {
+    let ru = if c.gates.alu() {
         let mut ru = Vec::with_capacity(n);
         for &t in &tau[..n] {
             let msg = tr.recv(3)?;
@@ -281,8 +280,8 @@ pub(crate) fn verify<V: VerifierTr>(tr: &mut V, c: &Circuit, n: usize) -> Result
         read(&tau[..n], G_CYCLE)?
     };
     let fin = g.claim;
-    let v = tr.recv(if gates::alu() { 8 } else { 6 })?;
-    let b = if gates::alu() {
+    let v = tr.recv(if c.gates.alu() { 8 } else { 6 })?;
+    let b = if c.gates.alu() {
         v[1] + v[6] * v[7]
     } else {
         v[1]
@@ -310,7 +309,7 @@ pub(crate) fn verify<V: VerifierTr>(tr: &mut V, c: &Circuit, n: usize) -> Result
         }
     }
     let mut w = inner_weight_eval(c, &row, &row, &rho, &ry);
-    if gates::alu() {
+    if c.gates.alu() {
         let [u, g] = logic::extra(c, &eq_table(&row), &eq_table(&ry));
         w += rho[6] * u + rho[7] * g;
     }

@@ -146,6 +146,15 @@ pub fn program_image_digest(bytes: &[u8], text_start: u64, text_end: u64, entry:
 /// every other key keeps its digest. Refuses a key that [`ProgramKey::check`] refuses.
 pub fn program_key_digest(key: &ProgramKey) -> Result<[u8; 32], Refusal> {
     key.check()?;
+    let base = base_program_key_digest(key);
+    Ok(match key.gates.table() {
+        None => base,
+        Some(rows) => digest_framed(b"nullstar/gates/program/v1", &[&base, &[key.gates.mode() as u8], &rows]),
+    })
+}
+
+/// J4.2 without the optional extension. Called only after the key shape checks.
+pub(crate) fn base_program_key_digest(key: &ProgramKey) -> [u8; 32] {
     let (le, c) = (u64::to_le_bytes, &key.config);
     let (mode, ts, te, entry) = ([key.mode as u8], le(key.text_start), le(key.text_end), le(key.entry));
     let config = [
@@ -174,7 +183,7 @@ pub fn program_key_digest(key: &ProgramKey) -> Result<[u8; 32], Refusal> {
     if key.mldsa.is_some() {
         parts.push(&mldsa);
     }
-    Ok(digest_framed(TAG_PROGRAM_KEY, &parts))
+    digest_framed(TAG_PROGRAM_KEY, &parts)
 }
 
 /// C_T's digest: `TAG_TRUSTED_ADVICE` over (the backend byte, the backend's canonical encoding of C_T) (J4.3 item 7).

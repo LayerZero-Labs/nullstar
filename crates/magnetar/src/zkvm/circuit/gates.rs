@@ -1,48 +1,40 @@
-//! Local experiment. The mode is fixed before parameter derivation and domain separated.
-//! The original block offsets are retained for comparable commitments across variants.
+//! Experimental CPU relations. The trusted program key selects the mode.
 use super::{Circuit, Def};
-use std::sync::OnceLock;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Mode {
-    Original,
-    Control,
-    Ram,
-    Alu,
-}
-
-pub(crate) fn mode() -> Mode {
-    static MODE: OnceLock<Mode> = OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("NULLSTAR_GATES").as_deref() {
-        Err(_) | Ok("original") => Mode::Original,
-        Ok("control") => Mode::Control,
-        Ok("ram") => Mode::Ram,
-        Ok("alu") => Mode::Alu,
-        _ => panic!("unknown NULLSTAR_GATES mode"),
-    })
+/// Cumulative changes, encoded in both program and circuit identities.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GateMode {
+    #[default]
+    Original = 0,
+    Control = 1,
+    Ram = 2,
+    Alu = 3,
 }
 
-pub(crate) fn control() -> bool {
-    mode() >= Mode::Control
-}
-pub(crate) fn ram() -> bool {
-    mode() >= Mode::Ram
-}
-pub(crate) fn alu() -> bool {
-    mode() == Mode::Alu
-}
+impl GateMode {
+    pub(crate) fn control(self) -> bool {
+        self >= Self::Control
+    }
+    pub(crate) fn ram(self) -> bool {
+        self >= Self::Ram
+    }
+    pub(crate) fn alu(self) -> bool {
+        self == Self::Alu
+    }
 
-pub(crate) fn omitted(name: &str) -> bool {
-    (control()
-        && matches!(
-            name,
-            "virtual.ra1"
-                | "virtual.ra2"
-                | "virtual.wa"
-                | "virtual.mode_guard"
-                | "virtual.static_cause"
-        ))
-        || (alu() && name == "virtual.and")
+    pub(crate) fn omitted(self, name: &str) -> bool {
+        (self.control()
+            && matches!(
+                name,
+                "virtual.ra1"
+                    | "virtual.ra2"
+                    | "virtual.wa"
+                    | "virtual.mode_guard"
+                    | "virtual.static_cause"
+            ))
+            || (self.alu() && name == "virtual.and")
+    }
 }
 
 pub(crate) fn selector(c: &Circuit) -> Vec<usize> {
@@ -55,13 +47,14 @@ pub(crate) fn carries(c: &Circuit) -> Vec<usize> {
         .collect()
 }
 
-pub(crate) fn lower(c: &mut Circuit) {
-    if !control() {
-        return;
+pub(crate) fn lower(c: &mut Circuit, mode: GateMode) -> Result<(), String> {
+    if !mode.control() {
+        return Ok(());
     }
+    c.gates = mode;
     c.manifest_digest = crate::zkvm::statement::digest_framed(
         b"nullstar/experimental/gates/v1",
-        &[&c.manifest_digest, &[mode() as u8]],
+        &[&c.manifest_digest, &[mode as u8]],
     );
     let z = &c.segments;
     let col = |s: &str| z[&format!("c0.{s}")][0];
@@ -88,10 +81,20 @@ pub(crate) fn lower(c: &mut Circuit) {
         "mem_fault",
     ];
     let dead: Vec<_> = removed.iter().map(|s| col(s)).collect();
-    c.f2.retain(|row| !row[2].iter().any(|x| dead.contains(x)));
+    // Only erase the seven definitions, never another equation using a fault bit.
+    for y in dead {
+        let index =
+            c.f2.iter()
+                .position(|r| r[2] == [y])
+                .ok_or("control gate: missing definition")?;
+        c.f2.remove(index);
+    }
     for i in 0..3 {
         let mis = col(&format!("mem_misaligned[{i}]"));
-        let row = c.f2.iter_mut().find(|r| r[2] == [mis]).unwrap();
+        let row =
+            c.f2.iter_mut()
+                .find(|r| r[2] == [mis])
+                .ok_or("control gate: missing alignment row")?;
         row[2].clear();
     }
     // Preserve the zero fault flags wherever packed rows or other gates consume them.
@@ -100,14 +103,21 @@ pub(crate) fn lower(c: &mut Circuit) {
     }
     // jump + inv + lt + (eq + lt)*carry64 = control when no trap fires.
     let ctl = col("control");
-    *c.f2.iter_mut().find(|r| r[2] == [ctl]).unwrap() = [
+    *c.f2
+        .iter_mut()
+        .find(|r| r[2] == [ctl])
+        .ok_or("control gate: missing control row")? = [
         vec![col("rom.br_eq"), col("rom.br_lt")],
         vec![carry[63]],
         vec![ctl, col("rom.jump"), col("rom.br_inv"), col("rom.br_lt")],
     ];
-    if ram() {
+    if mode.ram() {
         for (i, &y) in z["c0.ramaddr"].iter().enumerate() {
-            let d = c.defs.iter_mut().find(|d| d.col() == y).unwrap();
+            let d = c
+                .defs
+                .iter_mut()
+                .find(|d| d.col() == y)
+                .ok_or("RAM gate: missing address definition")?;
             *d = Def::Product {
                 col: y,
                 a: vec![col("memory_access")],
@@ -116,7 +126,7 @@ pub(crate) fn lower(c: &mut Circuit) {
             };
         }
     }
-    if alu() {
+    if mode.alu() {
         for (&old, &new) in z["c0.and"].iter().zip(&carry) {
             replace.insert(old, vec![new]);
         }
@@ -131,17 +141,46 @@ pub(crate) fn lower(c: &mut Circuit) {
             .flat_map(|&(y, k)| expand(y).into_iter().map(move |v| (v, k)))
             .collect();
     }
-    if alu() {
-        lower_alu(c, carry);
+    if mode.alu() {
+        lower_alu(c, carry)?;
     }
-    for b in c.blocks.iter().filter(|b| omitted(&b.name)) {
+    for b in c.blocks.iter().filter(|b| mode.omitted(&b.name)) {
         let unused = |y| !(b.base..b.base + b.size).contains(&y);
-        assert!(c.f2.iter().flatten().flatten().all(|&y| unused(y)));
-        assert!(c.f128.iter().flatten().flatten().all(|&(y, _)| unused(y)));
+        if !c.f2.iter().flatten().flatten().all(|&y| unused(y))
+            || !c.f128.iter().flatten().flatten().all(|&(y, _)| unused(y))
+        {
+            return Err(format!("gate still reads omitted block {}", b.name));
+        }
     }
+    Ok(())
 }
 
-fn lower_alu(c: &mut Circuit, carry: Vec<usize>) {
+fn lower_alu(c: &mut Circuit, carry: Vec<usize>) -> Result<(), String> {
+    // The row weights in the extra form are indexed by carry position.
+    // Validate the complete product and its offset against the generator DAG.
+    for (i, &y) in carry.iter().enumerate() {
+        let Some(Def::Product { a, b, offset, .. }) = c.defs.iter().find(|d| d.col() == y) else {
+            return Err(format!("missing carry definition {i}"));
+        };
+        let Some(row) = c.f2.get(i) else {
+            return Err(format!("missing carry row {i}"));
+        };
+        let mut rhs = offset.clone();
+        rhs.push(y);
+        rhs.sort_unstable();
+        let mut actual = row[2].clone();
+        actual.sort_unstable();
+        if &row[0] != a
+            || &row[1] != b
+            || rhs != actual
+            || (i > 0
+                && (offset != &[carry[i - 1]]
+                    || !a.contains(&carry[i - 1])
+                    || !b.contains(&carry[i - 1])))
+        {
+            return Err(format!("unexpected carry row {i}"));
+        }
+    }
     let g = selector(c);
     let scratch = &c.segments["c0.and"];
     // A=a+b, B=b+c, C=b+c_next. For bits A*(B+g*c)+C = 0 is
@@ -197,4 +236,32 @@ fn lower_alu(c: &mut Circuit, carry: Vec<usize>) {
         offset: vec![],
     });
     c.defs = defs;
+    Ok(())
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::*;
+
+    #[test]
+    fn carry_permutations_are_not_a_valid_layout() {
+        let mut c = Circuit::jolt(20, 16).unwrap();
+        c.f2.swap(17, 18);
+        assert!(lower(&mut c, GateMode::Alu).unwrap_err().contains("carry row"));
+    }
+
+    #[test]
+    fn shared_carry_truth_table() {
+        for g in [false, true] {
+            for a in [false, true] {
+                for b in [false, true] {
+                    for c in [false, true] {
+                        let next = b ^ ((a ^ b) & (b ^ c ^ (g & c)));
+                        let expected = if g { a & b } else { (a & b) | (c & (a | b)) };
+                        assert_eq!(next, expected);
+                    }
+                }
+            }
+        }
+    }
 }

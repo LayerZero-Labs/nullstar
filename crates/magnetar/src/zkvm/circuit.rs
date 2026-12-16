@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 /// Jolt (Jolt EEI) CPU circuits from the parametric description (jolt.md J4.1 item 6).
 pub mod jolt;
 pub(crate) mod gates;
+pub use gates::GateMode;
 
 #[derive(Deserialize)]
 struct Wire {
@@ -169,6 +170,7 @@ pub struct Circuit {
     pub manifest_digest: [u8; 32],
     /// The M table's op set (a mask in `mop` bit order), `None` for the CPU circuit.
     pub m_ops: Option<u16>,
+    pub(crate) gates: GateMode,
 }
 
 /// A circuit over generator wire ids (wire 0 is the constant), as the generator holds it and as its artifacts
@@ -211,7 +213,6 @@ impl Circuit {
             return Err("guest circuit: ramaddr width differs from L".into());
         }
         circuit.manifest_digest = inst.manifest_digest();
-        gates::lower(&mut circuit);
         Ok(circuit)
     }
 
@@ -234,6 +235,7 @@ impl Circuit {
             segments: HashMap::from([("p.T".to_string(), columns)]),
             manifest_digest: crate::zkvm::statement::digest_framed(PAIR_TAG, &[]),
             m_ops: None,
+            gates: GateMode::Original,
         }
     }
 
@@ -366,6 +368,7 @@ impl Circuit {
             blocks: raw.blocks,
             manifest_digest: [0; 32],
             m_ops: None,
+            gates: GateMode::Original,
         }
     }
 }

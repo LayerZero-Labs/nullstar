@@ -795,7 +795,7 @@ fn zb_order(h: usize) -> Vec<&'static str> {
     z
 }
 
-fn mosaic_cpu_list(l: usize, w_pc: usize, u_present: bool) -> ClaimList {
+fn mosaic_cpu_list(l: usize, w_pc: usize, u_present: bool, gates: super::GateMode) -> ClaimList {
     let (w_f, h) = (w_pc - 1, w_hi(w_pc));
     let mut out: ClaimList = zb_order(h).into_iter().map(|b| (format!("Spartan Z_b {b} (stage 3)"), "spartan")).collect();
     let mut state = vec!["D.pc"];
@@ -813,17 +813,20 @@ fn mosaic_cpu_list(l: usize, w_pc: usize, u_present: bool) -> ClaimList {
     out.extend(["rho1_o", "rho2_o"].iter().map(|q| (format!("RAM Twist Inc_ram({q} || r')"), "ram")));
     out.push(("RAM Twist Inc_ram(r_o || r_t)".into(), "ram"));
     out.extend((0..3).map(|i| (format!("Trees A shared offset bit {i}"), "trees_a")));
-    out.extend((3..3 + l).map(|i| (format!("DL-A carry[{i}]"), "dl_a")));
-    out.push(("DL-A memory_access".into(), "dl_a"));
+    let (layer, tag) = if gates.ram() { ("DL-B", "dl_b") } else { ("DL-A", "dl_a") };
+    out.extend((3..3 + l).map(|i| (format!("{layer} carry[{i}]"), tag)));
+    out.push((format!("{layer} memory_access"), tag));
     out.push(("register Twist Inc_reg(r_y[0..6) || r_t)".into(), "register"));
     out.extend(["r_y[0..6)", "xi_0..5", "kappa_6"].iter().map(|q| (format!("register Twist Inc_reg({q} || r')"), "register")));
-    out.extend(["static_trap", "mem_fault", "we"].iter().map(|c| (format!("DL-C {c}"), "dl_c")));
+    if !gates.control() {
+        out.extend(["static_trap", "mem_fault", "we"].iter().map(|c| (format!("DL-C {c}"), "dl_c")));
+    }
     out.extend((1..=w_f).map(|i| (format!("Shout tree pc bit {i} ({})", if i < 16 { "D.pc" } else { "D.pc_hi" }), "shout")));
     out
 }
 
 /// Shout's gamma as (identifier, producer, ROM group).
-fn shout_list(p_nonzero: bool) -> Vec<(&'static str, &'static str, &'static str)> {
+pub(crate) fn shout_list(p_nonzero: bool, gates: super::GateMode) -> Vec<(&'static str, &'static str, &'static str)> {
     let mut out = vec![
         ("Spartan rom0 (stage 3)", "spartan", "rom0"),
         ("Spartan rom1 (stage 3)", "spartan", "rom1"),
@@ -832,37 +835,49 @@ fn shout_list(p_nonzero: bool) -> Vec<(&'static str, &'static str, &'static str)
         ("shift Router Q_kind (stage 5)", "routers", "q_kind"),
         ("load Router Q_ld (stage 5)", "routers", "q_ld"),
         ("store Router Q_st (stage 9)", "store", "q_st"),
-        ("DL-A rom0 (stage 12)", "dl_a", "rom0"),
-        ("DL-B rom0 (stage 13)", "dl_b", "rom0"),
     ];
+    if !gates.ram() {
+        out.push(("DL-A rom0 (stage 12)", "dl_a", "rom0"));
+    }
+    out.push(("DL-B rom0 (stage 13)", "dl_b", "rom0"));
     if p_nonzero {
         out.push(("M Router rom3 (stage 13, inside DL-B)", "dl_b", "rom3"));
     }
-    out.push(("DL-C rom0 (stage 16)", "dl_c", "rom0"));
-    out.push(("DL-C rom3 (stage 16)", "dl_c", "rom3"));
+    if !gates.control() {
+        out.push(("DL-C rom0 (stage 16)", "dl_c", "rom0"));
+        out.push(("DL-C rom3 (stage 16)", "dl_c", "rom3"));
+    }
     out
 }
 
 /// Every list of J13.3 for the instance (L, w_pc), keyed as ledger-jolt.json's "claim_lists".
 pub fn claim_lists(l: usize, w_pc: usize) -> BTreeMap<String, ClaimList> {
+    claim_lists_with_gates(l, w_pc, super::GateMode::Original)
+}
+
+pub(crate) fn claim_lists_with_gates(l: usize, w_pc: usize, gates: super::GateMode) -> BTreeMap<String, ClaimList> {
     let mut out = BTreeMap::new();
-    out.insert("mosaic_cpu_without_U".to_string(), mosaic_cpu_list(l, w_pc, false));
-    out.insert("mosaic_cpu_with_U".to_string(), mosaic_cpu_list(l, w_pc, true));
+    out.insert("mosaic_cpu_without_U".to_string(), mosaic_cpu_list(l, w_pc, false, gates));
+    out.insert("mosaic_cpu_with_U".to_string(), mosaic_cpu_list(l, w_pc, true, gates));
     let mut dl_a: ClaimList = vec![
         ("Spartan ramaddr Z_b (stage 3)".into(), "spartan"),
     ];
     dl_a.extend((0..l).map(|i| (format!("Trees A ramaddr leaf bit {i} (stage 11)"), "trees_a")));
+    if gates.ram() {
+        out.insert("dl_b_ram".to_string(), std::mem::take(&mut dl_a));
+    }
     out.insert("dl_a".to_string(), dl_a);
     let dl_c: ClaimList = ["mode_guard", "ra1", "ra2", "wa", "static_cause"].iter().map(|b| (format!("Spartan {b} Z_b"), "spartan")).collect();
-    out.insert("dl_c".to_string(), dl_c);
+    out.insert("dl_c".to_string(), if gates.control() { vec![] } else { dl_c });
     out.insert(
         "trusted_advice_slot".to_string(),
         vec![("T(rho1_o || r_k[0..alpha_T)) (stage 10)".into(), "ram"), ("T(rho2_o || r_k[0..alpha_T)) (stage 10)".into(), "ram")],
     );
     for (tag, p) in [("P0", false), ("Pfull", true)] {
-        let sh = shout_list(p);
+        let sh = shout_list(p, gates);
+        let selectors = sh.iter().position(|(_, by, _)| *by == "dl_c").unwrap_or(sh.len());
         let mut inputs: ClaimList = sh.iter().map(|(c, by, _)| (c.to_string(), *by)).collect();
-        let control = inputs.split_off(inputs.len() - 2);
+        let control = inputs.split_off(selectors);
         for (port, point) in [("ra1", "read/write"), ("ra2", "read/write"), ("wa", "read/write"), ("wa", "value")] {
             inputs.push((format!("register Twist {port} selector at {point}"), "register"));
         }
@@ -870,7 +885,7 @@ pub fn claim_lists(l: usize, w_pc: usize) -> BTreeMap<String, ClaimList> {
         out.insert(format!("shout_{tag}"), inputs);
         let mut slot: ClaimList = vec![("Prog.img(rho1_o || r_k[0:M]) (stage 10)".into(), "ram"), ("Prog.img(rho2_o || r_k[0:M]) (stage 10)".into(), "ram")];
         // V_i numbers Shout's batch, the four register selectors included: DL-C's two claims follow them (J13.3).
-        let index = |i: usize| i + 1 + if i >= sh.len() - 2 { 4 } else { 0 };
+        let index = |i: usize| i + 1 + if i >= selectors { 4 } else { 0 };
         slot.extend(sh.iter().enumerate().map(|(i, (c, _, g))| (format!("Prog.{g}(eta_{k} || r_k) = V_{k}: {c} (stage 17)", k = index(i)), "shout")));
         for port in ["ra1", "ra2", "wa"] {
             slot.extend((0..REG_BITS).map(|i| (format!("Shout program {port} bit {i}"), "shout")));
