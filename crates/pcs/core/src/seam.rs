@@ -236,7 +236,7 @@ pub fn prove_slots<'a, B: Pcs>(
         nullstar_runtime::measure::openings_done(Some(ch.narg().len()));
         Ok::<_, Error>(())
     };
-    if cfg!(not(test)) && nullstar_runtime::workers::pool().current_thread_index().is_some() {
+    if cfg!(not(any(test, feature = "test-support"))) && nullstar_runtime::workers::pool().current_thread_index().is_some() {
         nullstar_runtime::workers::install_on_cores(open)?;
     } else {
         open()?;

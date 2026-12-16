@@ -16,3 +16,6 @@ nullstar-transcript = { workspace = true }
 nullstar-twist = { workspace = true }
 nullstar-witness = { workspace = true }
 rayon = { workspace = true }
+
+[dev-dependencies]
+nullstar-runtime = { workspace = true, features = ["test-support"] }

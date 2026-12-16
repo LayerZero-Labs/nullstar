@@ -16,3 +16,6 @@ rayon = { workspace = true }
 
 [features]
 test-support = []
+
+[dev-dependencies]
+nullstar-runtime = { workspace = true, features = ["test-support"] }

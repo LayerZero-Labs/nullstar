@@ -28,7 +28,7 @@ const FILL_MAX_POSITIONS: usize = 1 << 13;
 /// Tables of at most this many bytes are allocated with half again their size, so that their first fold goes out
 /// of place (`messages`' alternating branch) instead of in place by dependency waves. Larger tables fold in place,
 /// which saves the memory. Small in tests, so that both branches run.
-const SPLIT_ROOM_BYTES: usize = if cfg!(test) { 64 << 10 } else { 256 << 20 };
+const SPLIT_ROOM_BYTES: usize = if nullstar_runtime::TEST_SCHEDULES { 64 << 10 } else { 256 << 20 };
 
 /// Estimated ns per pair of a fold pass (`fold`: fold 2 positions of `width` values) or a read pass (read them),
 /// then every instance's products and linear terms. Calibrated on x86-64: a w=2 fold with one product measures

@@ -47,17 +47,17 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 /// Whether the poisoning test mode is on (module doc).
-const POISON: bool = cfg!(any(test, magnetar_pool_poison));
+const POISON: bool = cfg!(any(test, feature = "test-support", magnetar_pool_poison));
 
 /// Smaller tables bypass the pool: the system allocator caches freed blocks of that size itself,
 /// and pooling them would only take them from its other users. glibc serves every block of 32 MiB
 /// and more with a fresh mapping (`DEFAULT_MMAP_THRESHOLD_MAX` is 32 MiB on 64-bit, and the request
 /// adds a header); the macOS bound is the measured one of the original pool.
-#[cfg(all(not(any(test, magnetar_pool_poison)), target_os = "linux", target_env = "gnu"))]
+#[cfg(all(not(any(test, feature = "test-support", magnetar_pool_poison)), target_os = "linux", target_env = "gnu"))]
 const MIN_BYTES: usize = 32 << 20;
-#[cfg(all(not(any(test, magnetar_pool_poison)), not(all(target_os = "linux", target_env = "gnu"))))]
+#[cfg(all(not(any(test, feature = "test-support", magnetar_pool_poison)), not(all(target_os = "linux", target_env = "gnu"))))]
 const MIN_BYTES: usize = (128 << 20) + 1;
-#[cfg(any(test, magnetar_pool_poison))]
+#[cfg(any(test, feature = "test-support", magnetar_pool_poison))]
 const MIN_BYTES: usize = 1;
 /// Bytes the pool may hold between uses, over all element types.
 const MAX_BYTES: usize = 6 << 30;
@@ -70,9 +70,9 @@ const MAX_TABLES_POISON: usize = 64;
 /// large tables are the ones that set a proof's memory peak (DL-B's batch: 2.4 GiB at 2^24 cycles,
 /// 608 MiB at 2^22). Measured: 1 GiB left bignum-mul at 2^22 above the base's peak RSS,
 /// 512 MiB keeps all four reference workloads at or below it at no measurable time cost.
-#[cfg(not(any(test, magnetar_pool_poison)))]
+#[cfg(not(any(test, feature = "test-support", magnetar_pool_poison)))]
 const ROOM_MIN: usize = 512 << 20;
-#[cfg(any(test, magnetar_pool_poison))]
+#[cfg(any(test, feature = "test-support", magnetar_pool_poison))]
 const ROOM_MIN: usize = 1;
 /// A request takes a pooled table at most this many times its own size.
 const MAX_SLACK: usize = 4;

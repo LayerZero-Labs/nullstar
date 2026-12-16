@@ -21,4 +21,5 @@ nullstar-witness = { workspace = true }
 rayon = { workspace = true }
 
 [dev-dependencies]
+nullstar-runtime = { workspace = true, features = ["test-support"] }
 nullstar-testkit = { workspace = true }

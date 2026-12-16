@@ -498,7 +498,7 @@ fn product_rounds_holes<P: ProverTr + ?Sized>(
         }
     };
     // Tests switch to the dense rounds later, so that short tables exercise the holes too.
-    const DENSE_BELOW: usize = if cfg!(test) { 16 } else { 1 << 10 };
+    const DENSE_BELOW: usize = if nullstar_runtime::TEST_SCHEDULES { 16 } else { 1 << 10 };
     let mut spare = (Vec::new(), Vec::new());
     loop {
         if len <= DENSE_BELOW || holes.is_empty() {

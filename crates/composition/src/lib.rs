@@ -36,6 +36,8 @@ pub mod pcs {
     pub use nullstar_pcs_akita::akita::*;
     #[cfg(test)]
     mod robustness;
+    #[cfg(test)]
+    mod selection_tests;
 }
 #[cfg(test)]
 pub use nullstar_pcs_registry::with_default_pcs;

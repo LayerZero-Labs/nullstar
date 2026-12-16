@@ -12,3 +12,6 @@ nullstar-field = { workspace = true }
 nullstar-runtime = { workspace = true }
 nullstar-transcript = { workspace = true }
 rayon = { workspace = true }
+
+[dev-dependencies]
+nullstar-runtime = { workspace = true, features = ["test-support"] }
