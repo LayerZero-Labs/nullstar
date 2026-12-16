@@ -110,10 +110,15 @@ def run(binary, directory, backend, log, kind, expected_m, replay=None):
     if backend == "akita":
         # Reuse the schedule across repetitions, keeping target and PR catalogs separate.
         env["BINARY_SOURCE_CATALOG_CACHE"] = str(directory)
-    proc = subprocess.run([binary, "--ignored", "--exact", "corpus", "--nocapture"],
-                          env=env, stderr=subprocess.PIPE, text=True)
-    sys.stderr.write(proc.stderr)
-    proc.check_returncode()
+    command = [binary, "--ignored", "--exact", "corpus", "--nocapture"]
+    notes = []
+    with subprocess.Popen(command, env=env, stderr=subprocess.PIPE, text=True) as proc:
+        for line in proc.stderr:
+            sys.stderr.write(line)
+            if line.startswith("bench_bitz "):
+                notes.append(line)
+        if proc.wait():
+            raise subprocess.CalledProcessError(proc.returncode, command)
     doc = json.loads(report.read_text())
     proof = doc["i1"]
     if proof["verdict"] != "proved":
@@ -133,7 +138,7 @@ def run(binary, directory, backend, log, kind, expected_m, replay=None):
     elif proof["n"] != log or proof["m_rows"] - proof["m_padding_rows"] != expected_m:
         raise ValueError(f"unexpected benchmark shape: {doc}")
     sample = {key: proof[key] for key in ("n", "steps", "prove_ms", "verify_ms", "proof_bytes", "prove_peak_bytes", "verify_peak_bytes", "narg_sha256")}
-    sample["bitz"] = bitz_samples(proc.stderr)
+    sample["bitz"] = bitz_samples("".join(notes))
     return sample
 
 
