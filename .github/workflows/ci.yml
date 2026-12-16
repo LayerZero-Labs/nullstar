@@ -24,7 +24,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   RUST_BACKTRACE: "1"
-  # RUSTFLAGS stays unset: crates/magnetar/.cargo/config.toml builds for the host CPU (target-cpu=native).
+  # RUSTFLAGS stays unset: .cargo/config.toml builds for the host CPU (target-cpu=native).
   # Every x86-64 rust-cache key therefore carries the runner's CPU fingerprint, in `shared-key`: rust-cache ignores its
   # `key` input whenever `shared-key` is set.
 
@@ -42,7 +42,7 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: crates/magnetar
+        working-directory: .
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -54,9 +54,11 @@ jobs:
         run: echo "fp=$( (grep -m1 '^flags' /proc/cpuinfo 2>/dev/null || sysctl -n machdep.cpu.brand_string) | cksum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: crates/magnetar -> target
+          workspaces: . -> target
           shared-key: lint-${{ steps.cpu.outputs.fp }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Workspace dependency rules
+        run: python3 tools/ci/check_workspace.py
       - name: rustfmt (report only until the crate is formatted)
         run: |
           if ! cargo fmt --check > /tmp/rustfmt.diff 2>&1; then
@@ -66,7 +68,7 @@ jobs:
       # imports unused intrinsics. Show that diagnostic and reject all others.
       - name: Check default and reduced builds with and without testkit
         run: |
-          package=$(cargo pkgid --locked)
+          package=$(cargo pkgid --locked -p nullstar-sdk)
           artifacts="$RUNNER_TEMP/check.jsonl"
           cargo_log="$RUNNER_TEMP/check.log"
           check_targets() {
@@ -101,9 +103,9 @@ jobs:
             | if (map(.profile.test) | sort) == [false, true] and all(.[]; .features | index("testkit") == null)
               then true else error("expected one library and one unit test harness without testkit") end' "$artifacts"
 
-          for features in "" pcs-akita pcs-whir pcs-flock; do
-            check_targets --lib --bins --no-default-features --features "$features"
-            check_targets --all-targets --no-default-features --features "testkit${features:+,$features}"
+          for features in "" pcs-akita pcs-whir pcs-flock keccak; do
+            check_targets -p nullstar-sdk -p nullstar-cli --lib --bins --no-default-features --features "$features"
+            check_targets -p nullstar-sdk -p nullstar-cli --all-targets --no-default-features --features "testkit${features:+,$features}"
           done
       - name: Clippy for the shipped library and binaries, then all test targets
         run: |
@@ -139,7 +141,7 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: crates/magnetar
+        working-directory: .
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -155,7 +157,7 @@ jobs:
         run: echo "fp=$( (grep -m1 '^flags' /proc/cpuinfo 2>/dev/null || sysctl -n machdep.cpu.brand_string) | cksum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: crates/magnetar -> target
+          workspaces: . -> target
           shared-key: portability-ubuntu-${{ steps.cpu.outputs.fp }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: cargo build --release (as the README says)
@@ -169,7 +171,7 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: crates/magnetar
+        working-directory: .
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -182,7 +184,7 @@ jobs:
         run: rustup toolchain install && rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: crates/magnetar -> target
+          workspaces: . -> target
           shared-key: portability-macos
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: cargo build --release (as the README says)

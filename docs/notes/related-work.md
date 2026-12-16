@@ -77,15 +77,15 @@ power of two looks good.
 ## Which bridges to keep
 
 [BitZ](https://eprint.iacr.org/2026/2141) proves linear relations over other rings against bits
-committed in a binary field. Nullstar’s [prime lane](../../crates/magnetar/src/mldsa/prime.rs)
+committed in a binary field. Nullstar’s [prime lane](../../crates/arguments/mldsa/src/mldsa/prime.rs)
 shares call challenges across linear constraints and the zerocheck to give one rank-one claim.
-[Reshape](../../crates/magnetar/src/mldsa/reshape.rs) reduces that claim before BitZ. Keep this
+[Reshape](../../crates/arguments/mldsa/src/mldsa/reshape.rs) reduces that claim before BitZ. Keep this
 path in the first design. Record the cost of BitZ separately from the other prime computations
 before considering a second commitment and a new equality argument. A sparse parity bridge
 would need its own encoding, randomness order and soundness accounting.
 
 [Hotwire](https://eprint.iacr.org/2026/3226) replaces tuple fingerprints between unordered tables
-with one-hot pointers. Our [linked ML-DSA lane](../../crates/magnetar/src/mldsa/link.rs) already
+with one-hot pointers. Our [linked ML-DSA lane](../../crates/arguments/mldsa/src/mldsa/link.rs) already
 knows the exact record index of every verdict. Keep the direct evaluation link. Hotwire is more
 relevant if a future [SLH](signature-aggregation.md#slh-dsa-shake-128s) circuit compacts variable-length WOTS+ chains into
 an unordered pool. Compare it with a deterministic prefix layout that proves chain lengths,
@@ -138,8 +138,8 @@ for the root package.
 The harness, measurements and tile calculation are original work in this repository.
 No third-party implementation, test vectors, figures or snippets were copied or adapted from the
 reviewed projects or papers. No dependencies were added. The tile calculation uses Nullstar’s
-existing [transpose](../../crates/magnetar/src/zkvm/witness.rs) and
-[weighted bit sums](../../crates/magnetar/src/field/bit_sums.rs). The input generator already
+existing [transpose](../../crates/vm/witness/src/witness.rs) and
+[weighted bit sums](../../crates/primitives/polynomial/src/bit_sums.rs). The input generator already
 uses RustCrypto. The vendored WHIR change is recorded below.
 
 | Reviewed source revision | License evidence at that revision |

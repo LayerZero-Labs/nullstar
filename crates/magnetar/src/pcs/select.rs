@@ -133,72 +133,16 @@ macro_rules! with_default_pcs {
     }};
 }
 
-impl BackendId {
-    pub const ALL: [BackendId; 3] = [BackendId::Akita, BackendId::BinaryWhir, BackendId::Ligerito];
-
-    /// Whether this build includes the backend (its Cargo feature).
-    pub const fn is_built(self) -> bool {
-        match self {
-            BackendId::Akita => cfg!(feature = "pcs-akita"),
-            BackendId::BinaryWhir => cfg!(feature = "pcs-whir"),
-            BackendId::Ligerito => cfg!(feature = "pcs-flock"),
-        }
-    }
-
-    /// The backends this build includes, in [`BackendId::ALL`]'s order.
-    pub fn built() -> impl Iterator<Item = BackendId> {
-        BackendId::ALL.into_iter().filter(|id| id.is_built())
-    }
-
-    /// `self`, or an error naming the feature that would build it.
-    pub fn require_built(self) -> Result<BackendId> {
-        if self.is_built() {
-            return Ok(self);
-        }
-        let feature = match self {
-            BackendId::Akita => "pcs-akita",
-            BackendId::BinaryWhir => "pcs-whir",
-            BackendId::Ligerito => "pcs-flock",
-        };
-        Err(format!("PCS backend `{self}` is not in this build (feature {feature})").into())
-    }
-
-    /// The backend's name on a command line: `akita`, `whir`, `flock`.
-    pub fn name(self) -> &'static str {
-        match self {
-            BackendId::Akita => "akita",
-            BackendId::Ligerito => "flock",
-            BackendId::BinaryWhir => "whir",
-        }
-    }
-
-    /// The backend a command-line choice names: `akita`, `whir` or `flock`.
-    pub fn from_name(name: &str) -> Result<BackendId> {
-        match name {
-            "akita" => Ok(BackendId::Akita),
-            "whir" => Ok(BackendId::BinaryWhir),
-            "flock" => Ok(BackendId::Ligerito),
-            _ => Err(format!("unknown PCS backend `{name}` (akita, whir or flock)").into()),
-        }
-    }
-}
-
-impl fmt::Display for BackendId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
-    }
-}
-
-impl std::str::FromStr for BackendId {
-    type Err = Error;
-    fn from_str(name: &str) -> Result<BackendId> {
-        BackendId::from_name(name)
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::super::conformance::{self, Keys};
+    use super::super::conformance::Keys;
+    /// A Jolt guest that fits every registered backend's trace slot.
+pub(crate) fn frontend_fixture<B: Pcs>() -> crate::zkvm::prover::inputs::ProverInputs {
+    let guest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/jolt-guests/fibonacci");
+    crate::zkvm::prover::inputs::guest_parts::<B>(&guest, None).expect("assemble fibonacci")
+}
+
+
     use super::*;
 
     /// The WHIR rate set is parsed fail-closed and selects the backend type binary WHIR's id runs.
@@ -233,7 +177,7 @@ mod tests {
     impl WithBackend for EndToEnd<'_> {
         type Output = Vec<u8>;
         fn run<B: Pcs>(self) -> Vec<u8> {
-            let mut parts = conformance::frontend_fixture::<B>();
+            let mut parts = frontend_fixture::<B>();
             let keys = Keys::<B>::new(parts.slots.pcs.clone(), self.0);
             let g = parts.take_g();
             let narg = crate::runtime::workers::pins::on_the_pool(&["prover::e2e::prove"], || {

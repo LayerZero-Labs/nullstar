@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fiat-Shamir ledger of the ML-DSA batch lane (specs/nullstar/mldsa.md V8; crates/magnetar/src/mldsa/).
+"""Fiat-Shamir ledger of the ML-DSA batch lane (specs/nullstar/mldsa.md V8; crates/arguments/mldsa/src/mldsa/).
 
 Enumerates every challenge site of `batch::prove` (and `batch::verify`, which draws the same sites in the same order)
 in transcript order, from the code:
@@ -54,9 +54,9 @@ from fractions import Fraction
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
-SRC = os.path.join(ROOT, "crates", "magnetar", "src")
-MLDSA = os.path.join(SRC, "mldsa")
-BITZ = os.path.join(SRC, "subprotocols", "bitz")
+SRC = os.path.join(ROOT, "crates")
+MLDSA = os.path.join(SRC, "arguments", "mldsa", "src", "mldsa")
+BITZ = os.path.join(SRC, "protocols", "bitz", "src", "bitz")
 sys.path.insert(0, HERE)
 import ledger_bitz as lb  # noqa: E402  (round1_params, grind_fp: the BitZ ledger's own transcriptions)
 import ledger_jolt as lj  # noqa: E402  (load_backends: the backends' exported site tables, every row checked)
@@ -83,80 +83,80 @@ def const(path, name, ty="usize"):
 
 # (file, exact substring): the sites' grinding and shapes as the code has them. A missing anchor is a violation.
 ANCHORS = [
-    ("mldsa/batch.rs", "grind_bits((STMT_LOG + b) as u64)"),
-    ("mldsa/batch.rs", "let rho = tr.challenges(STMT_LOG + b);"),
-    ("mldsa/batch.rs", "let mut points = vec![f2c.point, prime_point(&pc.point), kc.out_point, kc.in_point];"),
-    ("mldsa/batch.rs", "let kc = super::keccak_gkr::verify(tr, com, b)?;\n    let (fp, fv) = super::expand_filter::verify(tr, com, b)?;\n    let pc = prime::verify("),
-    ("mldsa/batch.rs", "points.extend(fp);"),
+    ("arguments/mldsa/src/mldsa/batch.rs", "grind_bits((STMT_LOG + b) as u64)"),
+    ("arguments/mldsa/src/mldsa/batch.rs", "let rho = tr.challenges(STMT_LOG + b);"),
+    ("arguments/mldsa/src/mldsa/batch.rs", "let mut points = vec![f2c.point, prime_point(&pc.point), kc.out_point, kc.in_point];"),
+    ("arguments/mldsa/src/mldsa/batch.rs", "let kc = super::keccak_gkr::verify(tr, com, b)?;\n    let (fp, fv) = super::expand_filter::verify(tr, com, b)?;\n    let pc = prime::verify("),
+    ("arguments/mldsa/src/mldsa/batch.rs", "points.extend(fp);"),
     # The ExpandA filter (expand_filter.rs, V14).
-    ("mldsa/expand_filter.rs", "(b + EPS + 8 + F_LOG) as u64"),
-    ("mldsa/expand_filter.rs", "tr.check_grind(grind_bits(point_loss(b)))?;\n    let z = tr.challenges(8 + F_LOG + EPS + b);"),
-    ("mldsa/expand_filter.rs", "pub const DEG: usize = 11;"),
-    ("mldsa/expand_filter.rs", "let g = grind_bits(DEG as u64);\n    let mut claim = r_val;\n    let mut pt = Vec::with_capacity(lt + b);\n    for _ in 0..lt + b {\n        let (r, c) = verify_round(tr, claim, DEG, g)?;"),
-    ("mldsa/expand_filter.rs", "let vals = tr.recv(10)?;"),
-    ("mldsa/expand_filter.rs", "tr.check_grind(grind_bits(3))?;\n    let xi = tr.challenges(3);"),
-    ("mldsa/expand_filter.rs", "let (px, u1, fin) = gather_verify(tr, PRIME_LOG, r_val)?;"),
-    ("mldsa/expand_filter.rs", "let (kx, u2, fin) = gather_verify(tr, KECCAK_LOG, s_v)?;"),
-    ("mldsa/expand_filter.rs", "    let g = grind_bits(2);\n    let mut pt = Vec::with_capacity(vars);\n    for _ in 0..vars {\n        let (r, c) = verify_round(tr, claim, 2, g)?;"),
-    ("mldsa/expand_filter.rs", "pub const EPS: usize = ENTRIES.next_power_of_two().trailing_zeros() as usize;"),
-    ("mldsa/f2.rs", "pub const SAMPLES_LOG: usize = SAMPLES.next_power_of_two().trailing_zeros() as usize;"),
-    ("mldsa/batch.rs", "points.insert(2, statement_point(rho_y, rho_c));"),
-    ("mldsa/pcs.rs", "grind_bits((m as u64 - 1).max(1))"),
-    ("mldsa/pcs.rs", "fn round_grind() -> u32 {\n    grind_bits(2)\n}"),
-    ("mldsa/pcs.rs", "self.n.max(LOG_PACK)"),
-    ("mldsa/pcs.rs", "verify_rounds(tr, claim, d, 2, round_grind())"),
-    ("mldsa/f2lane.rs", "fn g_tau(l: usize) -> u32 {\n    grind_bits(l as u64)\n}"),
-    ("mldsa/f2lane.rs", "let m = circ.log_rows().max(6);"),
-    ("mldsa/f2lane.rs", "let g3 = grind_bits(3);"),
-    ("mldsa/f2lane.rs", "tr.check_grind(grind_bits(2))?;\n    let gamma = tr.challenge();"),
-    ("mldsa/f2lane.rs", "let n = u.len().trailing_zeros() as usize;\n    let g = grind_bits(2);"),
-    ("mldsa/keccak_gkr.rs", "gkr::verify(tr, log + b)?;"),
-    ("mldsa/keccak_gkr.rs", "const _: () = assert!(STATE_LOG == gkr::STATE_LOG);"),
-    ("subprotocols/keccak_gkr.rs", "let l1 = STATE_LOG + lc;"),
-    ("mldsa/keccak_gkr.rs", "for &(slot0, log) in &KECCAK_GKR[1..] {"),
-    ("mldsa/keccak_gkr.rs", "KECCAK_ZERO.iter().map(|&(_, l)| 2 * (STATE_LOG + l + b) as u64).sum()"),
-    ("mldsa/keccak_gkr.rs", "tr.check_grind(grind_bits(zero_loss(b)))?;"),
-    ("subprotocols/keccak_gkr.rs", "tr.check_grind(grind_bits(l1 as u64))?;"),
-    ("subprotocols/keccak_gkr.rs", "let (g3, g2) = (grind_bits(3), grind_bits(2));"),
-    ("subprotocols/keccak_gkr.rs", "for r in (0..24).rev() {"),
-    ("subprotocols/keccak_gkr.rs", "for _ in 0..STATE_LOG {"),
-    ("mldsa/prime.rs", "grind_bits_fp(l as u64 + 1)"),
-    ("mldsa/prime.rs", "grind_bits_fp(if v < LOG_ROWS { 3 } else { 4 })"),
-    ("mldsa/prime.rs", "grind_bits_fp(LOG_ROWS as u64 + 1)"),
-    ("mldsa/prime.rs", "tr.challenges_fp(1 + l)"),
-    ("mldsa/prime.rs", "MATRICES.get_or_init(families)"),
-    ("mldsa/prime.rs", "tr.challenges_fp(LOG_ROWS + INPUTS + transforms().len() - 1)"),
-    ("mldsa/prime.rs", "let t = bitz::Profile { r1: self.r1 }.t_for(log_bits);"),
-    ("mldsa/reshape.rs", "grind_bits_fp(2)"),
-    ("mldsa/link.rs", "grind_bits((STMT_LOG + WORD_LOG + 2 * b) as u64)"),
-    ("mldsa/link.rs", "let rho = tr.challenges(STMT_LOG + b + WORD_LOG);"),
-    ("mldsa/link.rs", "tr.send(&[t, o]);"),
-    ("mldsa/link.rs", "let to = tr.recv(2)?;"),
-    ("mldsa/link.rs", "tr.label(jt::MLDSA_LANE_DIGEST);\n    let digest = tr.challenges(DIGEST_ELEMENTS);\n    let narg = tr.narg().to_vec();"),
-    ("mldsa/link.rs", "tr.label(jt::MLDSA_LANE_DIGEST);\n    let digest = tr.challenges(DIGEST_ELEMENTS);\n    tr.finish()?;"),
+    ("arguments/mldsa/src/mldsa/expand_filter.rs", "(b + EPS + 8 + F_LOG) as u64"),
+    ("arguments/mldsa/src/mldsa/expand_filter.rs", "tr.check_grind(grind_bits(point_loss(b)))?;\n    let z = tr.challenges(8 + F_LOG + EPS + b);"),
+    ("arguments/mldsa/src/mldsa/expand_filter.rs", "pub const DEG: usize = 11;"),
+    ("arguments/mldsa/src/mldsa/expand_filter.rs", "let g = grind_bits(DEG as u64);\n    let mut claim = r_val;\n    let mut pt = Vec::with_capacity(lt + b);\n    for _ in 0..lt + b {\n        let (r, c) = verify_round(tr, claim, DEG, g)?;"),
+    ("arguments/mldsa/src/mldsa/expand_filter.rs", "let vals = tr.recv(10)?;"),
+    ("arguments/mldsa/src/mldsa/expand_filter.rs", "tr.check_grind(grind_bits(3))?;\n    let xi = tr.challenges(3);"),
+    ("arguments/mldsa/src/mldsa/expand_filter.rs", "let (px, u1, fin) = gather_verify(tr, PRIME_LOG, r_val)?;"),
+    ("arguments/mldsa/src/mldsa/expand_filter.rs", "let (kx, u2, fin) = gather_verify(tr, KECCAK_LOG, s_v)?;"),
+    ("arguments/mldsa/src/mldsa/expand_filter.rs", "    let g = grind_bits(2);\n    let mut pt = Vec::with_capacity(vars);\n    for _ in 0..vars {\n        let (r, c) = verify_round(tr, claim, 2, g)?;"),
+    ("arguments/mldsa/src/mldsa/expand_filter.rs", "pub const EPS: usize = ENTRIES.next_power_of_two().trailing_zeros() as usize;"),
+    ("arguments/mldsa/src/mldsa/f2.rs", "pub const SAMPLES_LOG: usize = SAMPLES.next_power_of_two().trailing_zeros() as usize;"),
+    ("arguments/mldsa/src/mldsa/batch.rs", "points.insert(2, statement_point(rho_y, rho_c));"),
+    ("arguments/mldsa/src/mldsa/pcs.rs", "grind_bits((m as u64 - 1).max(1))"),
+    ("arguments/mldsa/src/mldsa/pcs.rs", "fn round_grind() -> u32 {\n    grind_bits(2)\n}"),
+    ("arguments/mldsa/src/mldsa/pcs.rs", "self.n.max(LOG_PACK)"),
+    ("arguments/mldsa/src/mldsa/pcs.rs", "verify_rounds(tr, claim, d, 2, round_grind())"),
+    ("arguments/mldsa/src/mldsa/f2lane.rs", "fn g_tau(l: usize) -> u32 {\n    grind_bits(l as u64)\n}"),
+    ("arguments/mldsa/src/mldsa/f2lane.rs", "let m = circ.log_rows().max(6);"),
+    ("arguments/mldsa/src/mldsa/f2lane.rs", "let g3 = grind_bits(3);"),
+    ("arguments/mldsa/src/mldsa/f2lane.rs", "tr.check_grind(grind_bits(2))?;\n    let gamma = tr.challenge();"),
+    ("arguments/mldsa/src/mldsa/f2lane.rs", "let n = u.len().trailing_zeros() as usize;\n    let g = grind_bits(2);"),
+    ("arguments/mldsa/src/mldsa/keccak_gkr.rs", "gkr::verify(tr, log + b)?;"),
+    ("arguments/mldsa/src/mldsa/keccak_gkr.rs", "const _: () = assert!(STATE_LOG == gkr::STATE_LOG);"),
+    ("arguments/keccak/src/keccak_gkr.rs", "let l1 = STATE_LOG + lc;"),
+    ("arguments/mldsa/src/mldsa/keccak_gkr.rs", "for &(slot0, log) in &KECCAK_GKR[1..] {"),
+    ("arguments/mldsa/src/mldsa/keccak_gkr.rs", "KECCAK_ZERO.iter().map(|&(_, l)| 2 * (STATE_LOG + l + b) as u64).sum()"),
+    ("arguments/mldsa/src/mldsa/keccak_gkr.rs", "tr.check_grind(grind_bits(zero_loss(b)))?;"),
+    ("arguments/keccak/src/keccak_gkr.rs", "tr.check_grind(grind_bits(l1 as u64))?;"),
+    ("arguments/keccak/src/keccak_gkr.rs", "let (g3, g2) = (grind_bits(3), grind_bits(2));"),
+    ("arguments/keccak/src/keccak_gkr.rs", "for r in (0..24).rev() {"),
+    ("arguments/keccak/src/keccak_gkr.rs", "for _ in 0..STATE_LOG {"),
+    ("arguments/mldsa/src/mldsa/prime.rs", "grind_bits_fp(l as u64 + 1)"),
+    ("arguments/mldsa/src/mldsa/prime.rs", "grind_bits_fp(if v < LOG_ROWS { 3 } else { 4 })"),
+    ("arguments/mldsa/src/mldsa/prime.rs", "grind_bits_fp(LOG_ROWS as u64 + 1)"),
+    ("arguments/mldsa/src/mldsa/prime.rs", "tr.challenges_fp(1 + l)"),
+    ("arguments/mldsa/src/mldsa/prime.rs", "MATRICES.get_or_init(families)"),
+    ("arguments/mldsa/src/mldsa/prime.rs", "tr.challenges_fp(LOG_ROWS + INPUTS + transforms().len() - 1)"),
+    ("arguments/mldsa/src/mldsa/prime.rs", "let t = bitz::Profile { r1: self.r1 }.t_for(log_bits);"),
+    ("arguments/mldsa/src/mldsa/reshape.rs", "grind_bits_fp(2)"),
+    ("arguments/mldsa/src/mldsa/link.rs", "grind_bits((STMT_LOG + WORD_LOG + 2 * b) as u64)"),
+    ("arguments/mldsa/src/mldsa/link.rs", "let rho = tr.challenges(STMT_LOG + b + WORD_LOG);"),
+    ("arguments/mldsa/src/mldsa/link.rs", "tr.send(&[t, o]);"),
+    ("arguments/mldsa/src/mldsa/link.rs", "let to = tr.recv(2)?;"),
+    ("arguments/mldsa/src/mldsa/link.rs", "tr.label(jt::MLDSA_LANE_DIGEST);\n    let digest = tr.challenges(DIGEST_ELEMENTS);\n    let narg = tr.narg().to_vec();"),
+    ("arguments/mldsa/src/mldsa/link.rs", "tr.label(jt::MLDSA_LANE_DIGEST);\n    let digest = tr.challenges(DIGEST_ELEMENTS);\n    tr.finish()?;"),
     # The shape formulas the ledger restates (`constants`), and the set reaching the main transcript's fork.
-    ("mldsa/prime.rs", "pub const LOG_LOCAL: usize = super::params::PRIME_LOG;"),
-    ("mldsa/prime.rs", "pub const LOG_ROWS: usize = (K * N).trailing_zeros() as usize;"),
-    ("mldsa/prime.rs", "pub const INPUTS: usize = 2 * L + 7;"),
-    ("mldsa/prime.rs", "pub const B_MAX: usize = 39 - LOG_LOCAL;"),
-    ("mldsa/f2.rs", "pub use super::params::{CALL_LOG, PERMS_LOG, PRIME_LOG, STMT_LOG};"),
-    ("zkvm/prover/frontend.rs", "tr.label(jt::MLDSA_LANE_FORK);\n    tr.label(&lane.digest_bytes());"),
-    ("mldsa/link.rs", "let w = [Claim { point: statement_point(rho_y, rho_c), value: vw }, Claim { point: statement_point(&yo, rho_c), value: o }];"),
-    ("mldsa/link.rs", "let (points, values) = verify_lanes(tr, W_IN_MAIN, b, super::circuit::canonical())?;"),
-    ("zkvm/columns.rs", "comps.push((Component::W, n_w));"),
-    ("zkvm/prover/frontend.rs", "claims.push(Claim { poly: Poly::Committed(Component::W), point: w.point.clone(), value: w.value });"),
+    ("arguments/mldsa/src/mldsa/prime.rs", "pub const LOG_LOCAL: usize = super::params::PRIME_LOG;"),
+    ("arguments/mldsa/src/mldsa/prime.rs", "pub const LOG_ROWS: usize = (K * N).trailing_zeros() as usize;"),
+    ("arguments/mldsa/src/mldsa/prime.rs", "pub const INPUTS: usize = 2 * L + 7;"),
+    ("arguments/mldsa/src/mldsa/prime.rs", "pub const B_MAX: usize = 39 - LOG_LOCAL;"),
+    ("arguments/mldsa/src/mldsa/f2.rs", "pub use super::params::{CALL_LOG, PERMS_LOG, PRIME_LOG, STMT_LOG};"),
+    ("composition/src/zkvm/prover/frontend.rs", "tr.label(jt::MLDSA_LANE_FORK);\n    tr.label(&lane.digest_bytes());"),
+    ("arguments/mldsa/src/mldsa/link.rs", "let w = [Claim { point: statement_point(rho_y, rho_c), value: vw }, Claim { point: statement_point(&yo, rho_c), value: o }];"),
+    ("arguments/mldsa/src/mldsa/link.rs", "let (points, values) = verify_lanes(tr, W_IN_MAIN, b, super::circuit::canonical())?;"),
+    ("vm/circuit/src/columns.rs", "comps.push((Component::W, n_w));"),
+    ("composition/src/zkvm/prover/frontend.rs", "claims.push(Claim { poly: Poly::Committed(Component::W), point: w.point.clone(), value: w.value });"),
     # The prime lane's relations, which `prime_ranges` restates by hand: a change to either breaks the anchor, so the
     # restated ranges cannot drift from the code silently.
-    ("mldsa/prime.rs", "let mut c0 = x[I_WH] + x[I_CH] * x[I_TH] - q * x[I_G] + q * fp(G_OFF);\n    for j in 0..L {\n        c0 -= x[I_AH + j] * x[I_ZH + j];\n    }\n    let c1 = x[I_W] - fp(2 * GAMMA2 as u64) * x[I_U] - x[I_R0] + fp(GAMMA2 as u64 - 1);"),
-    ("mldsa/prime.rs", "Family { out: Grp::Zh, inputs: vec![(Grp::Ze, neg(&fwd))], cst: gamma1_rows, f: Grp::Fz, polys: L },\n        Family { out: Grp::Ch, inputs: vec![(Grp::Cp, fwd.clone()), (Grp::Cn, neg(&fwd))], cst: [0; N], f: Grp::Fc, polys: 1 },\n        Family { out: Grp::Th, inputs: vec![(Grp::T1, scaled(&fwd, 1 << D))], cst: [0; N], f: Grp::Ft, polys: K },\n        Family { out: Grp::W, inputs: vec![(Grp::Wh, inv_m)], cst: [0; N], f: Grp::Fw, polys: K },"),
-    ("subprotocols/bitz/mod.rs", "grind_bits(self.s as u64)"),
-    ("subprotocols/bitz/mod.rs", "Params { t, s, mat_log: gkr::MAT_LOG, post_grind: reduce::G_POST }"),
-    ("subprotocols/bitz/mod.rs", "prime::round1_params(self.t, self.t + self.s, 128 - (Q - 1).leading_zeros())"),
-    ("subprotocols/bitz/mod.rs", "log_bits.saturating_sub(Self::S_MAX).clamp(self.r1, Self::T_MAX).min(log_bits)"),
-    ("subprotocols/bitz/gkr.rs", "pub const G_ROUND: u32 = 2;"),
-    ("subprotocols/bitz/gkr.rs", "pub const G_BETA: u32 = 0;"),
-    ("subprotocols/bitz/gkr.rs", "let y_vars = t - level - 1;"),
-    ("subprotocols/bitz/reduce.rs", "pub const G_POST: u32 = 1;"),
+    ("arguments/mldsa/src/mldsa/prime.rs", "let mut c0 = x[I_WH] + x[I_CH] * x[I_TH] - q * x[I_G] + q * fp(G_OFF);\n    for j in 0..L {\n        c0 -= x[I_AH + j] * x[I_ZH + j];\n    }\n    let c1 = x[I_W] - fp(2 * GAMMA2 as u64) * x[I_U] - x[I_R0] + fp(GAMMA2 as u64 - 1);"),
+    ("arguments/mldsa/src/mldsa/prime.rs", "Family { out: Grp::Zh, inputs: vec![(Grp::Ze, neg(&fwd))], cst: gamma1_rows, f: Grp::Fz, polys: L },\n        Family { out: Grp::Ch, inputs: vec![(Grp::Cp, fwd.clone()), (Grp::Cn, neg(&fwd))], cst: [0; N], f: Grp::Fc, polys: 1 },\n        Family { out: Grp::Th, inputs: vec![(Grp::T1, scaled(&fwd, 1 << D))], cst: [0; N], f: Grp::Ft, polys: K },\n        Family { out: Grp::W, inputs: vec![(Grp::Wh, inv_m)], cst: [0; N], f: Grp::Fw, polys: K },"),
+    ("protocols/bitz/src/bitz/mod.rs", "grind_bits(self.s as u64)"),
+    ("protocols/bitz/src/bitz/mod.rs", "Params { t, s, mat_log: gkr::MAT_LOG, post_grind: reduce::G_POST }"),
+    ("protocols/bitz/src/bitz/mod.rs", "prime::round1_params(self.t, self.t + self.s, 128 - (Q - 1).leading_zeros())"),
+    ("protocols/bitz/src/bitz/mod.rs", "log_bits.saturating_sub(Self::S_MAX).clamp(self.r1, Self::T_MAX).min(log_bits)"),
+    ("protocols/bitz/src/bitz/gkr.rs", "pub const G_ROUND: u32 = 2;"),
+    ("protocols/bitz/src/bitz/gkr.rs", "pub const G_BETA: u32 = 0;"),
+    ("protocols/bitz/src/bitz/gkr.rs", "let y_vars = t - level - 1;"),
+    ("protocols/bitz/src/bitz/reduce.rs", "pub const G_POST: u32 = 1;"),
 ]
 
 
@@ -213,7 +213,7 @@ def constants(pset=44, call_log=None, pfile=None):
     c["FILTER_DEG"] = 11
     # Linked mode (link.rs): rho_nu's WORD_LOG coordinates and the digest's elements (jt::M_LANE_ELEMENTS).
     c["WORD_LOG"] = const(os.path.join(MLDSA, "link.rs"), "WORD_LOG")
-    c["DIGEST"] = int(re.search(r"pub const M_LANE_ELEMENTS: usize = (\d+);", read(os.path.join(SRC, "protocol.rs"))).group(1))
+    c["DIGEST"] = int(re.search(r"pub const M_LANE_ELEMENTS: usize = (\d+);", read(os.path.join(SRC, "primitives", "transcript", "src", "protocol.rs"))).group(1))
     if call_log is not None:
         c["CALL_LOG"] = call_log
     return c

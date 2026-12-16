@@ -108,9 +108,9 @@ the wrong polynomial. Ordinary columns never alias each other. Their only
 overlap with W is in positions outside every local constraint. This
 projection works even when the prover chooses all the unused bits maliciously.
 
-The reusable placement and [Mosaic lift](../../crates/magnetar/src/subprotocols/mosaic.rs)
+The reusable placement and [Mosaic lift](../../crates/protocols/mosaic/src/mosaic.rs)
 deal with components and coordinates. Application constants live in
-[the lane](../../crates/magnetar/src/mldsa/lane.rs). The verifier never
+[the lane](../../crates/arguments/mldsa/src/mldsa/lane.rs). The verifier never
 loads a circuit or chooses an opening plan from prover data. The number
 of calls and the public dimensions remain visible. Trace-dependent prover
 work can affect timing. There is no constant-time or zero-knowledge claim.

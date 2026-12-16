@@ -81,7 +81,7 @@ jobs:
             that rules out each violation. Prover assertions and honest round trips alone
             establish no such guarantee. Distinguish false acceptance from honest rejection.
 
-            Follow affected claims through crates/magnetar/src/zkvm/prover (e2e.rs,
+            Follow affected claims through crates/composition/src/zkvm/prover (e2e.rs,
             frontend.rs, stage/mosaic.rs) and pcs/seam.rs into Pcs::verify. Compare with
             specs/nullstar/jolt/J10-slots.md and J13-fs.md. Check the following invariants.
             - Every constraint and lane claim is discharged or reduced to a bound claim.

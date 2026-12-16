@@ -1,0 +1,20 @@
+[package]
+name = "nullstar-keccak"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flock-core = { workspace = true, optional = true }
+nullstar-field = { workspace = true }
+nullstar-polynomial = { workspace = true }
+nullstar-runtime = { workspace = true }
+nullstar-spartan = { workspace = true }
+nullstar-sumcheck = { workspace = true }
+nullstar-transcript = { workspace = true }
+nullstar-witness = { workspace = true }
+rayon = { workspace = true }
+
+[features]
+compact = ["dep:flock-core", "nullstar-field/flock"]

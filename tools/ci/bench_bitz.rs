@@ -7,7 +7,7 @@ thread_local! {
     static BITZ: Cell<bool> = const { Cell::new(false) };
 }
 
-pub(crate) fn measure(grind: impl FnOnce()) {
+pub fn measure(grind: impl FnOnce()) {
     assert!(!BITZ.replace(true));
     grind();
     assert!(!BITZ.get(), "BitZ did not use the instrumented search");

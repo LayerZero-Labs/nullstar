@@ -1,0 +1,25 @@
+[package]
+name = "nullstar-pcs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+jolt-transcript = { workspace = true }
+nullstar-polynomial = { workspace = true }
+nullstar-runtime = { workspace = true }
+nullstar-transcript = { workspace = true }
+rayon = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+nullstar-runtime = { workspace = true, features = ["test-support"] }
+
+[features]
+default = []
+pcs-akita = []
+pcs-flock = []
+pcs-whir = []
+test-support = ["nullstar-runtime/test-support"]

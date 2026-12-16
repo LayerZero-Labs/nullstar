@@ -1,0 +1,18 @@
+[package]
+name = "nullstar-field"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "../../build.rs"
+
+[features]
+flock = ["dep:flock-core"]
+
+[dependencies]
+flock-core = { workspace = true, optional = true }
+jolt-algebra = { workspace = true }
+jolt-transcript = { workspace = true }
+
+[dev-dependencies]
+nullstar-transcript = { workspace = true }

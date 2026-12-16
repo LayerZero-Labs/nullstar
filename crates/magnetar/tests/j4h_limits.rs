@@ -298,10 +298,24 @@ fn line_bounds(line: &str) -> Vec<String> {
 
 fn scan() -> Found {
     let mut files = Vec::new();
-    rs_files(&root().join("src/zkvm/prover"), &mut files);
+    let crates = root().parent().unwrap().to_path_buf();
+    rs_files(&crates.join("composition/src/zkvm/prover"), &mut files);
+    // Keep checking every extracted part of the guest protocol.
+    files.extend([
+        "protocols/shout/src/shout_sparse.rs",
+        "primitives/transcript/src/sites.rs",
+        "vm/riscv/src/wvec.rs",
+        "vm/riscv/src/limits.rs",
+        "vm/riscv/src/trace.rs",
+        "pcs/core/src/precommit.rs",
+        "testkit/src/lib.rs",
+        "vm/executor/src/exec.rs",
+        "vm/executor/src/glv.rs",
+        "vm/executor/src/advice_source.rs",
+    ].map(|path| crates.join(path)));
     let mut found = Found::default();
     for f in files {
-        let rel = f.strip_prefix(root()).unwrap().to_string_lossy().replace('\\', "/");
+        let rel = f.strip_prefix(&crates).unwrap().to_string_lossy().replace('\\', "/");
         let src = std::fs::read_to_string(&f).unwrap();
         let (code, bare) = strip(&src);
         let (code_l, bare_l): (Vec<&str>, Vec<&str>) = (code.lines().collect(), bare.lines().collect());

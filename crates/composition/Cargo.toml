@@ -1,0 +1,63 @@
+[package]
+name = "nullstar-composition"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "../build.rs"
+
+[dependencies]
+jolt-algebra = { workspace = true }
+jolt-common = { workspace = true }
+jolt-inlines-fixtures = { workspace = true }
+jolt-program = { workspace = true }
+jolt-riscv = { workspace = true }
+jolt-tracer = { workspace = true }
+jolt-transcript = { workspace = true }
+nullstar-bitz = { workspace = true }
+nullstar-circuit = { workspace = true }
+nullstar-cpu = { workspace = true }
+nullstar-executor = { workspace = true }
+nullstar-field = { workspace = true }
+nullstar-fpcheck = { workspace = true }
+nullstar-keccak = { workspace = true }
+nullstar-mldsa = { workspace = true }
+nullstar-mosaic = { workspace = true }
+nullstar-multiplication = { workspace = true }
+nullstar-pcs = { workspace = true }
+nullstar-polynomial = { workspace = true }
+nullstar-riscv = { workspace = true }
+nullstar-runtime = { workspace = true }
+nullstar-shout = { workspace = true }
+nullstar-spartan = { workspace = true }
+nullstar-sumcheck = { workspace = true }
+nullstar-testkit = { workspace = true, optional = true }
+nullstar-transcript = { workspace = true }
+nullstar-twist = { workspace = true }
+nullstar-witness = { workspace = true }
+rayon = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sha3 = { workspace = true }
+tempfile = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+nullstar-mldsa = { workspace = true, features = ["test-support"] }
+nullstar-pcs = { workspace = true, features = ["test-support"] }
+nullstar-pcs-akita = { workspace = true }
+nullstar-pcs-flock = { workspace = true }
+nullstar-pcs-whir = { workspace = true }
+nullstar-runtime = { workspace = true, features = ["test-support"] }
+nullstar-sdk = { workspace = true }
+nullstar-testkit = { workspace = true }
+nullstar-witness = { workspace = true, features = ["test-support"] }
+
+[features]
+default = ["pcs-akita", "pcs-whir", "pcs-flock"]
+keccak = ["nullstar-keccak/compact"]
+pcs-akita = ["nullstar-sdk/pcs-akita", "nullstar-mldsa/pcs-akita"]
+pcs-flock = ["nullstar-sdk/pcs-flock", "nullstar-mldsa/pcs-flock", "keccak"]
+pcs-whir = ["nullstar-sdk/pcs-whir", "nullstar-mldsa/pcs-whir"]
+testkit = ["dep:nullstar-testkit"]

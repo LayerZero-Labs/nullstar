@@ -13,8 +13,8 @@ Repeat the comparison against the final merged tree before publication.
 
 **Keep full-program admission closed.** The evidence supports continued
 experimental work with a frozen reference verifier. It does not establish
-a deployment security level. The [public verifier](../../crates/magnetar/src/zkvm/prover/e2e.rs)
-checks the [admission switch](../../crates/magnetar/src/zkvm/prover/mod.rs).
+a deployment security level. The [public verifier](../../crates/composition/src/zkvm/prover/e2e.rs)
+checks the [admission switch](../../crates/composition/src/zkvm/prover/mod.rs).
 The measurement harness calls the experimental entry point.
 
 The [security supplement](sections/optional-circuits.tex) derives the
@@ -184,8 +184,8 @@ the experimental verifier. Admission stays closed.
 | Question | Evidence on this branch | Limit |
 |---|---|---|
 | Are the previous guest ledgers reproducible? | The standard grid covers 330,801 configurations, 533,217,263 squeeze runs and 533,372,309 physical addresses. The worst modeled rate is 2⁻¹²⁸. | The public grid predates the optional signature and Keccak compositions. |
-| Do the new Keccak site formulas describe the verifier? | The [live test](../../crates/magnetar/src/zkvm/prover/keccak_shout/census.rs) checks a table of eight entries, the input lookup and their boundary messages. Binary elimination verifies rank 128 for the fixed equality weights. The formula checks 3,200 lookup shapes and 25 compact sizes. | The grid checks arithmetic. One recorded fixture cannot certify every layout, every program key or the correctness of the underlying reduction. |
-| Does ML-DSA use the modeled transcript? | All [four live lane tests](../../crates/magnetar/src/mldsa/link/tests.rs) at b = 0, 1, 2 and the four-way main transcript comparison passed. The [ledger](mldsa-ledger.md) checks 82 linked shapes and reproduces all 20 stored cases. | Larger b values use the source-anchored model. Some exceed backend limits. |
+| Do the new Keccak site formulas describe the verifier? | The [live test](../../crates/composition/src/zkvm/prover/keccak_shout/census.rs) checks a table of eight entries, the input lookup and their boundary messages. Binary elimination verifies rank 128 for the fixed equality weights. The formula checks 3,200 lookup shapes and 25 compact sizes. | The grid checks arithmetic. One recorded fixture cannot certify every layout, every program key or the correctness of the underlying reduction. |
+| Does ML-DSA use the modeled transcript? | All [four live lane tests](../../crates/arguments/mldsa/src/mldsa/link/tests.rs) at b = 0, 1, 2 and the four-way main transcript comparison passed. The [ledger](mldsa-ledger.md) checks 82 linked shapes and reproduces all 20 stored cases. | Larger b values use the source-anchored model. Some exceed backend limits. |
 | What was measured? | The [layout example](../../crates/magnetar/examples/security/guest_layout.rs) assembled the two Reth workloads, the 16,384-record set 44 fixed-message guest and the 486-record SLH guest. The largest ML-DSA corpus reproduced the recorded SHA-256. | Slot sizes are public input to a projection. Proving these sizes with every backend was outside this review. |
 | Do live PCS schedules match? | The [workload checker](artifacts/ledger_workloads.py) compares 15 Akita rows, 162 WHIR rows and recomputes 102 flock rows. All 28 workload/profile projections reproduced the [inventory](artifacts/ledger-workloads.json). | Akita uses the catalog and existing SIS evidence. WHIR uses the saved reference schedules. Flock uses fresh combined runs. These checks assume each backend's extraction conditions. |
 | Did the optimized prover change the examples? | All 43 [paired comparisons](../notes/measurements/optional-circuits.csv) have identical proof lengths and SHA-256 digests. The branch passed 510 default library tests, with 33 ignored by default, and seven additional selected tests. | The pairs compare the revisions named in the CSV. Identical honest proofs cannot rule out a dishonest proof. |
@@ -270,7 +270,7 @@ Compare a batched permutation relation, a smaller committed arithmetic
 witness and a cheaper shared binary-to-prime conversion under this contract.
 For SLH, keep the complete address and chain constraints if moving work out
 of RV64. For ML-DSA, preserve the canonical comparisons across the same
-witness bits. The [prime-only tests](../../crates/magnetar/src/mldsa/prime/attacks.rs)
+witness bits. The [prime-only tests](../../crates/arguments/mldsa/src/mldsa/prime/attacks.rs)
 show why residue agreement alone is insufficient. For Reth, keep block
 proving independent of signature workloads and test reusable changes on both
 blocks and unrelated guests. Report prover time, total time, verification,
