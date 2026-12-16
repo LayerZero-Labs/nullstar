@@ -85,7 +85,7 @@ jobs:
             if ! jq -es '
               def flock_avx512:
                 .code.code == "unused_imports" and
-                (.spans[0].file_name | endswith("/third-party/flock-d5050a6b/crates/flock-field/src/gf2_128/x86_64.rs")) and
+                ("/" + .spans[0].file_name | endswith("/third-party/flock-d5050a6b/crates/flock-field/src/gf2_128/x86_64.rs")) and
                 .message == ("unused imports: `__m512i`, `_mm512_bslli_epi128`, `_mm512_clmulepi64_epi128`, " +
                   "`_mm512_extracti32x4_epi32`, `_mm512_loadu_si512`, `_mm512_set_epi64`, `_mm512_setzero_si512`, and `_mm512_xor_si512`");
               all(.[] | select(.reason == "compiler-message" and .message.level == "warning"); .message | flock_avx512)
