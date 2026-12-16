@@ -68,13 +68,19 @@ fn a_run_with_m_cycles_has_no_assembly_without_an_m_table() {
 
 /// The violated F2 rows of a witness (row indices of `c.f2`, over every cycle).
 fn violated_f2_rows(c: &Circuit, p: &Planes) -> BTreeSet<usize> {
+    use crate::zkvm::circuit::gates;
     let mut rows = BTreeSet::new();
+    let selector = gates::selector(c);
+    let carry = gates::carries(c);
     let mut buf = p.buf();
     for w in 0..p.words {
         let cw = p.chunk_into(w, &mut buf);
+        let ev = |v: &[usize]| v.iter().fold(0u64, |acc, &y| acc ^ cw[y]);
+        let logic = if c.gates.alu() { ev(&selector) } else { 0 };
         for (i, [a, b, cc]) in c.f2.iter().enumerate() {
-            let ev = |v: &Vec<usize>| v.iter().fold(0u64, |acc, &y| acc ^ cw[y]);
-            if (ev(a) & ev(b)) ^ ev(cc) != 0 {
+            // On logic cycles the adder drops the incoming carry in rows 1..63.
+            let mask = if (1..64).contains(&i) { logic & cw[carry[i - 1]] } else { 0 };
+            if (ev(a) & (ev(b) ^ mask)) ^ ev(cc) != 0 {
                 rows.insert(i);
             }
         }
@@ -103,7 +109,7 @@ fn m_cover_row(c: &Circuit) -> usize {
 /// verifier on the proof. Returns the verifier's verdict and the violated CPU F2 rows of the witness.
 fn forged_without_m_table(parts: &ProverInputs, cycles: &[CycleJ], mcov: Option<&[u64]>) -> (crate::protocol::Result<()>, BTreeSet<usize>) {
     let params = ProofParams { l: NO_TABLE, lp: NO_TABLE, l_g: NO_TABLE, ..parts.params };
-    let circuits = CircuitsJ::new(params.n, params.l_ram, parts.table.w_pc(), parts.table.ops, false).unwrap();
+    let circuits = CircuitsJ::with_gates(params.n, params.l_ram, parts.table.w_pc(), parts.table.ops, false, parts.key.gates.mode()).unwrap();
     let slots = SlotLayout::for_program::<B>(&parts.key, &params, &parts.statement).unwrap();
     let cpu = CpuWitness::new(planes(&circuits.cpu, cycles, &parts.table, mcov), TraceJ::new(cycles));
     let violated = violated_f2_rows(&circuits.cpu, &cpu.planes());
@@ -163,7 +169,7 @@ fn proofs_with_and_without_an_m_table_do_not_cross_verify() {
     assert_eq!((f8.l, f0.l, f8.lp, f0.lp), (L_MIN, NO_TABLE, NO_TABLE, NO_TABLE));
     // The general-row prefix follows the table: the least prefix beside the padding rows, none without a table.
     assert_eq!((f8.l_g, f0.l_g), (crate::subprotocols::mtable::L_G_MIN, NO_TABLE));
-    assert_eq!((with.circuits.claims.list("shout").unwrap().len(), without.circuits.claims.list("shout").unwrap().len()), (16, 15));
+    assert_eq!((with.circuits.claims.list("shout").unwrap().len(), without.circuits.claims.list("shout").unwrap().len()), (13, 12));
     let (k8, k0) = (Keys::of(&with, "with"), Keys::of(&without, "without"));
     let (n8, n0) = (prove_verify(&with, &k8), prove_verify(&without, &k0));
     eprintln!(
@@ -182,9 +188,9 @@ fn proofs_with_and_without_an_m_table_do_not_cross_verify() {
     }
 }
 
-/// Shout takes four register selectors in either mode and 11 decoded fields without an M table or 12 with one for the same P ≠ 0
-/// (fibonacci's). A pool of 12 Shout claims under ℓ = 0 is rejected by the claim-count check, fed to the Shout
-/// verifier directly; 11 claims pass it (and fail later on the empty proof), and under ℓ = 8 the reverse.
+/// The default gates need four register selectors plus eight decoded fields
+/// without an M table or nine with one. Only the matching count should reach
+/// the proof reader.
 #[test]
 fn shout_claim_count_follows_the_m_table() {
     let (elf, config, fixture) = corpus_guest("fibonacci");
@@ -193,19 +199,17 @@ fn shout_claim_count_follows_the_m_table() {
     assert_eq!(without.key.ops, with.key.ops);
     assert_ne!(without.key.ops, 0);
     let n = without.params.n;
-    // Spartan's rom0, rom1, rom3, the boundary's rom0, the three selectors, DL-A's and DL-B's rom0, [the M Router's
-    // rom3,] DL-C's rom0 and rom3: the claims' segments in production order.
+    // Spartan's rom0, rom1, rom3, the boundary's rom0, the three selectors,
+    // DL-B's rom0 and the optional M Router's rom3, in production order.
     let segments = |m_table: bool| {
         let mut s = vec![
             (tag::SPARTAN, Segment::Rom0), (tag::SPARTAN, Segment::Rom1), (tag::SPARTAN, Segment::Rom3),
             (tag::NEXT, Segment::Rom0), (tag::ROUTERS, Segment::QKind), (tag::ROUTERS, Segment::QLd),
-            (tag::STORE, Segment::QSt), (tag::DL_A, Segment::Rom0), (tag::DL_B, Segment::Rom0),
+            (tag::STORE, Segment::QSt), (tag::DL_B, Segment::Rom0),
         ];
         if m_table {
             s.push((tag::DL_B, Segment::Rom3));
         }
-        s.extend([(tag::DL_C, Segment::Rom0), (tag::DL_C, Segment::Rom3)]);
-        s.retain(|(by, _)| *by != tag::DL_A && *by != tag::DL_C);
         s
     };
     let verify = |public: &PublicJ, segs: &[(&'static str, Segment)]| {
@@ -225,10 +229,10 @@ fn shout_claim_count_follows_the_m_table() {
         shout::verify(&mut v, public, &mut pool)
     };
     for (what, public, m_table, refused) in [
-        ("12 claims, ℓ = 0", without.public(), true, true),
-        ("11 claims, ℓ = 0", without.public(), false, false),
-        ("12 claims, ℓ = 8", with.public(), true, false),
-        ("11 claims, ℓ = 8", with.public(), false, true),
+        ("9 claims, ℓ = 0", without.public(), true, true),
+        ("8 claims, ℓ = 0", without.public(), false, false),
+        ("9 claims, ℓ = 8", with.public(), true, false),
+        ("8 claims, ℓ = 8", with.public(), false, true),
     ] {
         let segs = segments(m_table);
         assert_eq!(segs.len(), 8 + m_table as usize);

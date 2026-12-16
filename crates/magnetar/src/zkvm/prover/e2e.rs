@@ -492,11 +492,19 @@ mod tests {
         parts.slots_w.trusted = Some(carriers);
     }
 
+    // These fixtures change the lane after assembly to allow forged verdicts.
+    // Recheck the ROM against each new key so the lane checks are exercised.
+    fn key_with_lane(parts: &ProverInputs, lane: crate::mldsa::lane::Lane) -> ProgramKey {
+        let mut key = ProgramKey { mldsa: Some(lane), ..parts.key.clone() };
+        key.gates = super::super::params::CheckedGates::bind(&key, &parts.table, key.gates.mode()).unwrap();
+        key
+    }
+
     /// Linked ML-DSA mode on `parts` (V12): the set declared in the program key (whose s_T must give the lane's b),
     /// the lane in the parameter set, G's layout recomputed with its component W, G packed again with W's words, and
     /// the lane's public input and witness.
     fn attach_lane<B: Pcs>(parts: &mut ProverInputs, lane: crate::mldsa::lane::LanePublic, wit: crate::mldsa::lane::LaneWitness) {
-        parts.key.mldsa = Some(lane.lane);
+        parts.key = key_with_lane(parts, lane.lane);
         parts.params.mldsa = Some(lane.lane);
         parts.slots = SlotLayout::for_program::<B>(&parts.key, &parts.params, &parts.statement).unwrap();
         let u = parts.statement.d_u.map(|d| super::super::advice::UntrustedAdvice::new(&parts.advice_w.untrusted, d).unwrap().words().to_vec());
@@ -942,7 +950,7 @@ mod tests {
             let (dp, dw) = (dropped.public(), dropped.witness());
             let d_narg = prove::<B>(&d_pair.0, &dp, &dw, dw.slots.words.clone(), c_t()).unwrap().0;
             verify_unadmitted::<B>(&d_pair.1, &dp, Some(&d_encoding), &d_narg).expect("without the lane U is plain advice");
-            let required = ProgramKey { mldsa: Some(crate::mldsa::lane::Lane::new(Set::Mldsa44, 0)), ..dropped.key.clone() };
+            let required = key_with_lane(&dropped, Lane::new(Set::Mldsa44, 0));
             refused(
                 "the lane dropped for a program that declares it",
                 verify_unadmitted::<B>(&d_pair.1, &PublicJ { key: &required, ..dp }, Some(&d_encoding), &d_narg),
@@ -1160,7 +1168,7 @@ mod tests {
         // Reset every public selector and rebuild the old PCS key. Replaying
         // the shared proof against the original program must fail.
         let old = crate::mldsa::lane::Lane::new(crate::mldsa::Set::Mldsa44Msg, 7);
-        parts.key.mldsa = Some(old);
+        parts.key = key_with_lane(&parts, old);
         parts.params.mldsa = Some(old);
         parts.mldsa.as_mut().unwrap().0.lane = old;
         parts.slots = SlotLayout::for_program::<B>(&parts.key, &parts.params, &parts.statement).unwrap();
@@ -1419,7 +1427,7 @@ mod tests {
         let (pk, vk) = &pair;
         // A program key declaring ML-DSA-44 (its 8192-byte trusted region holds two 44 records: b = 1): refused before
         // the transcript (row V12).
-        let k44 = ProgramKey { mldsa: Some(Lane::new(Set::Mldsa44, 1)), ..parts.key.clone() };
+        let k44 = key_with_lane(&parts, Lane::new(Set::Mldsa44, 1));
         refused("an ML-DSA-87 proof for a program declaring ML-DSA-44", verify_unadmitted::<B>(vk, &PublicJ { key: &k44, ..parts.public() }, Some(&encoding), &narg), "(V12)");
         // ML-DSA-44 everywhere (key, parameters and the lane's public input): another key digest, identity and fork.
         let p44 = ProofParams { mldsa: Some(Lane::new(Set::Mldsa44, 1)), ..parts.params };

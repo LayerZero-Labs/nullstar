@@ -325,19 +325,42 @@ mod tests {
     use crate::pcs::flock::FlockSlim;
     use crate::zkvm::prover::inputs::guest_parts;
 
-    fn residual(a: [K; 6], lambda: K) -> K {
-        lambda * (a[0] * a[1] + a[2]) + a[3] * a[4] + a[5]
+    use crate::zkvm::circuit::gates;
+    use crate::zkvm::prover::{
+        assemble::Preprocessed, inputs::load_guest, params::GateMode, templates::STANDARD_PROVIDERS,
+    };
+
+    // Six matrix values followed by the incoming carry and the logic selector.
+    type Values = [K; 8];
+
+    fn residual(a: Values, lambda: K) -> K {
+        lambda * (a[0] * (a[1] + a[6] * a[7]) + a[2]) + a[3] * a[4] + a[5]
     }
 
-    fn infinity(a: [K; 6], b: [K; 6], lambda: K) -> K {
-        lambda * (a[0] + b[0]) * (a[1] + b[1]) + (a[3] + b[3]) * (a[4] + b[4])
+    // Coefficients of t^2 and t^3 after substituting a + t (a + b).
+    // The selector is constant in the row variables, so row rounds have no cubic term.
+    fn higher(a: Values, b: Values, lambda: K) -> [K; 2] {
+        let d: Values = std::array::from_fn(|i| a[i] + b[i]);
+        let square = d[0] * (d[1] + a[6] * d[7] + d[6] * a[7]) + a[0] * d[6] * d[7];
+        [lambda * square + d[3] * d[4], lambda * d[0] * d[6] * d[7]]
     }
 
     #[test]
     fn every_joint_round_matches_dense_field_arithmetic() {
+        for mode in [GateMode::Original, GateMode::Alu] {
+            check_joint_rounds(mode);
+        }
+    }
+
+    fn check_joint_rounds(mode: GateMode) {
         let guest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/jolt-guests/fibonacci");
-        let parts = guest_parts::<FlockSlim>(&guest, None).unwrap();
+        let (elf, config, input) = load_guest(&guest, None).unwrap();
+        let pre = Preprocessed::<FlockSlim>::full(&elf, config, STANDARD_PROVIDERS)
+            .unwrap()
+            .with_gates(mode)
+            .unwrap();
+        let parts = pre.parts(&input).unwrap().0;
         let c = &parts.circuits.cpu;
         let planes = parts.cpu.planes();
         let n = parts.params.n;
@@ -355,12 +378,23 @@ mod tests {
         let tau = tr.challenges(n + h - 1);
         let lambda = tau[n + h - 2];
         let trace_weights = eq_table(&tau[..n]);
+        let carries = gates::carries(c);
+        let selector = gates::selector(c);
         let mut buf = planes.buf();
         let mut cycles = (0..1 << n)
             .map(|t| {
                 let cw = planes.chunk_into(t / 64, &mut buf);
                 let bit = |y: usize| (cw[y] >> (t % 64)) & 1;
-                let mut rows = vec![[zero(); 6]; 1 << h];
+                let mut rows = vec![[zero(); 8]; 1 << h];
+                if mode.alu() {
+                    let g = selector.iter().fold(zero(), |s, &y| s + K::from_raw(bit(y) as u128));
+                    for row in &mut rows {
+                        row[7] = g;
+                    }
+                    for i in 1..64 {
+                        rows[i][6] = K::from_raw(bit(carries[i - 1]) as u128);
+                    }
+                }
                 for (dst, r) in rows.iter_mut().zip(&c.f2) {
                     for side in 0..3 {
                         dst[side] = K::from_raw(r[side].iter().fold(0, |s, &y| s ^ bit(y)) as u128);
@@ -379,7 +413,7 @@ mod tests {
                 rows
             })
             .collect::<Vec<_>>();
-        let fold = |values: &mut Vec<[K; 6]>, r: K| {
+        let fold = |values: &mut Vec<Values>, r: K| {
             for i in 0..values.len() / 2 {
                 let a = values[2 * i];
                 let b = values[2 * i + 1];
@@ -412,7 +446,7 @@ mod tests {
             for (&e, rows) in trace_weights.iter().zip(&cycles) {
                 for (&w, pair) in ew.iter().zip(rows.chunks_exact(2)) {
                     q[0] += e * w * residual(pair[0], lambda);
-                    q[1] += e * w * infinity(pair[0], pair[1], lambda);
+                    q[1] += e * w * higher(pair[0], pair[1], lambda)[0];
                 }
             }
             assert_eq!(tr.recv(2).unwrap(), q, "row round {k}");
@@ -425,16 +459,39 @@ mod tests {
         let mut table = cycles.into_iter().map(|row| row[0]).collect::<Vec<_>>();
         for k in 0..n {
             let ew = eq_table(&tau[k + 1..n]);
-            let mut q = [zero(); 2];
+            let mut q = [zero(); 3];
             for (&w, pair) in ew.iter().zip(table.chunks_exact(2)) {
                 q[0] += w * residual(pair[0], lambda);
-                q[1] += w * infinity(pair[0], pair[1], lambda);
+                let [q2, q3] = higher(pair[0], pair[1], lambda);
+                q[1] += w * q2;
+                q[2] += w * q3;
             }
-            assert_eq!(tr.recv(2).unwrap(), q, "cycle round {k}");
+            let width = if mode.alu() { 3 } else { 2 };
+            assert_eq!(tr.recv(width).unwrap(), q[..width], "cycle round {k}");
             tr.check_grind(G_CYCLE).unwrap();
             fold(&mut table, tr.challenge());
         }
-        assert_eq!(tr.recv(6).unwrap(), table[0]);
+        let width = if mode.alu() { 8 } else { 6 };
+        assert_eq!(tr.recv(width).unwrap(), table[0][..width]);
+    }
+
+    #[test]
+    fn padded_alu_proof_matches_dense_passes() {
+        let guest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/jolt-guests/fibonacci");
+        let parts = guest_parts::<FlockSlim>(&guest, None).unwrap();
+        let c = &parts.circuits.cpu;
+        let planes = parts.cpu.planes();
+        assert!(c.gates.alu());
+        if !crate::zkvm::witness::dense_passes() {
+            assert!(hole_blocks(planes.words / 16, 16, &planes.tail_chunks()).len() >= 2);
+        }
+        let run = || {
+            let mut p = jt::prover(b"padded-alu");
+            let claims = prove(&mut p, c, &planes, parts.params.n).unwrap();
+            (p.narg().to_vec(), claims)
+        };
+        assert_eq!(run(), crate::zkvm::witness::inherit_dense_passes(true, run));
     }
 
     #[test]

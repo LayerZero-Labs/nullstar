@@ -1,10 +1,12 @@
 \section{Review draft for PR 95. Custom CPU gates}\label{app:gates}
-This supplement covers \texttt{6d39cbe5c74b} with the local review fixes of
-2026-12-16. It leaves the merged implementation pin and its security claims unchanged.
+This supplement covers \texttt{6da1051c5793} and the padding optimization
+of 2026-12-16. It leaves the merged implementation pin and its security claims unchanged.
 
 \paragraph{Selection.}
 Key generation selects the cumulative \texttt{Alu} mode by default and checks its ROM premises.
-The caller can select another mode with \texttt{Preprocessed::with\_gates} before assembling a run.
+A failed check stops full or committed key generation with \texttt{gate.ram}
+or \texttt{gate.alu}. There is no automatic fallback.
+After successful key generation the caller can select another mode with \texttt{Preprocessed::with\_gates} before assembling a run.
 \texttt{Original} preserves the existing key digest and schedule.
 Preprocessing checks the selected mode against the program table. The verifier derives
 the CPU circuit and the transcript schedule from the trusted program key.
@@ -91,11 +93,18 @@ After the first cycle challenge the prover must fold the two factors
 separately. A tile covers up to 1,024 cycles. Each group of four cycles
 uses 19 words of 128 bits. Two words hold the four carry masks, each with
 63 carries and one selector bit. After the first fold the two resulting
-seven-field rows reuse the same storage. The buffer takes $76\cdot 2^n$
+seven-field rows reuse the same storage. The dense buffer takes $76\cdot 2^n$
 bytes, or 2.375 GiB at $n=25$. This figure excludes the witness, other
 buffers, thread-local storage and the PCS.
 
+If the witness has a constant tail, the prover keeps one of the $k>0$ complete
+tiles in that tail. It assigns this tile the sum of their high equality weights.
+All $k$ tiles have the same polynomial in each low round. The prover restores
+the $k$ copies of the folded row before the first high round. It processes
+partial tiles and a distinct final tile separately. For 1,024-cycle tiles
+this saves $76\cdot 1024\cdot(k-1)$ bytes of packed storage.
+
 \paragraph{Evidence.}
 The security report's PR 95 supplement gives the assumptions, loss
-calculation and scope of the verifier tests. These experimental modes
-remain outside production admission.
+calculation and scope of the verifier tests. The default selects the proof relation.
+Production admission still requires a separate security decision.

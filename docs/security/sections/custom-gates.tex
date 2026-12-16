@@ -1,5 +1,5 @@
 \section{Review draft for PR 95. Custom CPU gates}\label{app:gates}
-This analysis covers \texttt{6d39cbe5c74b} with local fixes dated 2026-12-16.
+This analysis covers \texttt{6da1051c5793} and the padding optimization of 2026-12-16.
 It assumes the guest execution contract, a trusted program key, the original
 binding and extraction hypotheses, and the original reductions for all unchanged
 stages. It gives a conditional argument for the three cumulative modes.
@@ -9,7 +9,10 @@ It does not admit a parameter set or extend a production security claim.
 \paragraph{Binding.}
 The verifier must obtain the expected key independently of the proof.
 In full and committed mode, key generation selects Alu by default and checks
-the ROM premises on the table used for the key. For a nonzero mode $m$ the program digest is the
+the ROM premises on the table used for the key. A failure returns
+\texttt{gate.ram} or \texttt{gate.alu} and stops key generation. Neither
+path automatically selects a weaker mode. The default does not change
+the production admission policy. For a nonzero mode $m$ the program digest is the
 framed hash of the original key digest, the one-byte mode and the checked table
 digest under \path{nullstar/gates/program/v1}. The original digest includes
 the program commitment in committed mode. A key check rejects a binding
@@ -164,5 +167,9 @@ RAM leaves, cycle messages, terminal values and cross-mode replay.
 The complete proof checks use binary WHIR and the research verifier.
 The forged logic assignment satisfies all ordinary binary and packed rows.
 The joint verifier rejects the proof.
+For a constant tail, equal complete tiles have identical low-round messages.
+Summing their equality weights and restoring their folded rows before the high
+rounds preserves the transcript. The padded proof test compares the proof
+bytes and claims with those of the dense prover.
 These tests do not establish extraction, cover optional guest extensions,
 or provide an independent audit.

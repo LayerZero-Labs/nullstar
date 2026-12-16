@@ -1,6 +1,12 @@
 //! The Jolt instance binds the PCS identity, circuit, program and public I/O.
 
-use magnetar::zkvm::prover::{e2e, frontend, inputs::guest_parts, types::PublicJ};
+use magnetar::zkvm::prover::{
+    assemble::Preprocessed, e2e, frontend,
+    inputs::{guest_parts, load_guest, ProverInputs},
+    params::{GateMode, Refusal},
+    templates::STANDARD_PROVIDERS,
+    types::PublicJ,
+};
 use magnetar::pcs::{Layout, Pcs, PcsIdentity, PcsKey};
 use magnetar::protocol::jt;
 
@@ -28,7 +34,20 @@ fn every_statement_field_is_bound_before_the_first_challenge() {
 fn bound<B: Pcs>() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures/jolt-guests/fibonacci");
-    let mut parts = guest_parts::<B>(&dir, None).unwrap();
+    let parts = guest_parts::<B>(&dir, None).unwrap();
+    assert_eq!(parts.key.gates.mode(), GateMode::Alu);
+    check_binding(parts);
+
+    // Keep testing transcript binding for keys without gate checks.
+    let (elf, config, input) = load_guest(&dir, None).unwrap();
+    let original = Preprocessed::<B>::full(&elf, config, STANDARD_PROVIDERS)
+        .unwrap()
+        .with_gates(GateMode::Original)
+        .unwrap();
+    check_binding(original.parts(&input).unwrap().0);
+}
+
+fn check_binding(mut parts: ProverInputs) {
     let id = PcsIdentity {
         protocol: [1; 32],
         geometry: [2; 32],
@@ -55,12 +74,22 @@ fn bound<B: Pcs>() {
     parts.circuits.manifest[0] ^= 1;
     assert!(!accepts(&parts.public(), &key, narg, lane));
     parts.circuits.manifest[0] ^= 1;
+    // A changed program invalidates the gate checks before the first challenge.
+    // With the original relation, the changed digest must invalidate the proof.
+    let reject_changed_key = |public: &PublicJ| {
+        if public.key.gates.mode() == GateMode::Original {
+            assert!(!accepts(public, &key, narg, lane));
+        } else {
+            let err = e2e::instance(&key, public).unwrap_err();
+            assert_eq!(err.downcast_ref::<Refusal>().unwrap().row, "gate.key");
+        }
+    };
     parts.key.image_digest.as_mut().unwrap()[0] ^= 1;
-    assert!(!accepts(&parts.public(), &key, narg, lane));
+    reject_changed_key(&parts.public());
     parts.key.image_digest.as_mut().unwrap()[0] ^= 1;
-    // A key that declares the ML-DSA lane (specs/nullstar/mldsa.md V12.5): another key digest, and the proof has no lane.
+    // The proof has no ML-DSA lane (specs/nullstar/mldsa.md V12.5).
     parts.key.mldsa = Some(magnetar::mldsa::lane::Lane::new(magnetar::mldsa::lane::Set::Mldsa44, 0));
-    assert!(!accepts(&parts.public(), &key, narg, lane));
+    reject_changed_key(&parts.public());
     parts.key.mldsa = None;
 
     let mutations: [fn(&mut magnetar::zkvm::statement::JoltStatement); 5] = [

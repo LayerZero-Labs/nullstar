@@ -133,7 +133,16 @@ pub(super) fn prove<P: ProverTr>(
     let tile_bits = TILE_BITS.min(tu.len());
     let groups = 1usize << (tile_bits - 2);
     let stride = RECORD * groups;
-    let hi = eq_table_par(&tu[tile_bits..]);
+    let mut hi = eq_table_par(&tu[tile_bits..]);
+    // Whole tiles in the constant tail have identical low-round polynomials.
+    // Keep one tile with their combined weight. A partial or exceptional
+    // last tile still reads its own witness at the original offset.
+    let hole = hole_blocks(hi.len(), (1 << tile_bits) / 64, &planes.tail_chunks());
+    let skipped = hole.len().saturating_sub(1);
+    if skipped != 0 {
+        hi[hole.start] = hole_mass(&hi, hole.clone());
+        hi.drain(hole.start + 1..hole.end);
+    }
     let mut data = crate::runtime::pool::take::<u128>(hi.len() * stride);
     let mut point = Vec::with_capacity(tu.len());
     // Split the equality polynomial at the tile boundary. All low rounds
@@ -148,7 +157,8 @@ pub(super) fn prove<P: ProverTr>(
                 || planes.buf(),
                 |buf, (block, tile)| {
                     if k == 0 {
-                        let start = block << tile_bits;
+                        let source = if block > hole.start { block + skipped } else { block };
+                        let start = source << tile_bits;
                         let (raw, flags) = tile.split_at_mut(17 * groups);
                         fill(start, raw);
                         for (w, dst) in flags.chunks_exact_mut(32).enumerate() {
@@ -208,6 +218,11 @@ pub(super) fn prove<P: ProverTr>(
         .map(|tile| fold(&m, load(tile, 0), load(tile, 1)))
         .collect();
     crate::runtime::pool::give(data);
+    // Restore every high coordinate before binding any of them.
+    if skipped != 0 {
+        let row = rows[hole.start];
+        rows.splice(hole.start..hole.start, std::iter::repeat_n(row, skipped));
+    }
     for (k, &tau) in tu.iter().enumerate().skip(tile_bits) {
         let e = eq_table_par(&tu[k + 1..]);
         let msg = rows
