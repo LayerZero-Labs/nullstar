@@ -213,14 +213,15 @@ jobs:
           build "$out"
           # When the driver changes, compile it once against the exact target
           # sources too. Never compare a new workload with an older driver's default.
+          module_sources=(src/bin/module_bench.rs tools/bench_rss.rs)
           if [[ "$DRIVER" == module_bench && -n "$TARGET" ]]; then
             if ! git cat-file -e "$TARGET^{commit}" 2>/dev/null; then
               git fetch --no-tags --depth=1 origin "$TARGET"
             fi
-            if ! git diff --quiet "$TARGET" "$REVISION" -- src/bin/module_bench.rs; then
+            if ! git diff --quiet "$TARGET" "$REVISION" -- "${module_sources[@]}"; then
               git worktree add --detach "$RUNNER_TEMP/module-base" "$TARGET"
               root="$RUNNER_TEMP/module-base/crates/magnetar"
-              cp src/bin/module_bench.rs "$root/src/bin/module_bench.rs"
+              cp --parents "${module_sources[@]}" "$root/"
               mkdir -p "$RUNNER_TEMP/module-base-bin"
               (cd "$root" && build "$RUNNER_TEMP/module-base-bin")
               cp "$RUNNER_TEMP/module-base-bin/module_bench" "$out/base-module_bench"
@@ -232,9 +233,10 @@ jobs:
           if [[ -n "$INSTRUMENT" ]]; then
             [[ "$INSTRUMENT" =~ ^[0-9a-f]{40}$ ]]
             test "$(git rev-parse HEAD^)" = "$INSTRUMENT"
-            git diff --exit-code "$INSTRUMENT" HEAD -- . ':(exclude)tests/corpus.rs'
+            git diff --exit-code "$INSTRUMENT" HEAD -- . ':(exclude)tests/corpus.rs' \
+              ':(exclude)src/bin/module_bench.rs' ':(exclude)tools/bench_rss.rs'
             git worktree add --detach "$RUNNER_TEMP/base-source" "$INSTRUMENT"
-            cp tests/corpus.rs "$RUNNER_TEMP/base-source/crates/magnetar/tests/corpus.rs"
+            cp --parents tests/corpus.rs "${module_sources[@]}" "$RUNNER_TEMP/base-source/crates/magnetar/"
             mkdir -p "$RUNNER_TEMP/trace-instrumented"
             (cd "$RUNNER_TEMP/base-source/crates/magnetar" && build "$RUNNER_TEMP/trace-instrumented")
           fi

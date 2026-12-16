@@ -109,6 +109,11 @@ def render(directory, base, head):
                      f"{row['branches']:,} | {row['mul']:,} | {row['paired_cycles']//2:,} | {row['div_rem']:,} |")
     blocks = [(log, f"reth-{n}") for log, n in RETH]
     table(lines, results, blocks, (*TIMES, TOTAL, PROOF))
+    lines.extend(("", "<details>", "<summary>Ethereum peak RSS in MiB</summary>", "",
+                  "Each phase measures process memory separately. Before verification the driver releases the "
+                  "prover key and witness and resets the peak. End-to-end timing excludes this cleanup."))
+    table(lines, results, blocks, RSS)
+    lines.extend(("", "</details>"))
     lines.extend(("", "<details>", "<summary>Ethereum prover phase timings in ms</summary>", "",
                   "Repeated spans are summed per proof before taking medians. Phases can overlap. "
                   "A dash means a timer was unavailable."))

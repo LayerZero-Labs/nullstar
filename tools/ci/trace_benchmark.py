@@ -21,6 +21,7 @@ from gen_keccak_shout import generate as generate_keccak
 
 
 CORPUS_BACKENDS = {"whir": "BinaryWhir", "flock": "Ligerito", "akita": "Akita"}
+RSS = (("prove_peak_bytes", "Prover peak RSS (bytes)"), ("verify_peak_bytes", "Verifier peak RSS (bytes)"))
 DENSE_SHA256 = "235bbb3124518535cf6622a3ad24afae7264c003acf0e6afaf97c3fd11598e62"
 MUL_CHAIN_SHA256 = "70a508f83199235a8895e34403b8be36f8bd8fb1d4bfdaa4ec953a0f689686bb"
 
@@ -161,6 +162,8 @@ def run_application(binary, directory, args, prepared):
         env["BINARY_SOURCE_CATALOG_CACHE"] = str(directory)
     if args.kind.startswith("reth-"):
         env["MAGNETAR_TIMING"] = "1"
+        if sys.platform == "linux":
+            env["MAGNETAR_BENCH_RSS"] = "1"
     run = subprocess.run([binary, *command], env=env, capture_output=True, text=True)
     sys.stderr.write(run.stderr)
     run.check_returncode()
@@ -181,6 +184,12 @@ def run_application(binary, directory, args, prepared):
                   narg_sha256=hashlib.sha256(proof.read_bytes()).hexdigest())
     if args.kind.startswith("reth-"):
         sample.update({k: int(fields[k]) for k in PROFILE})
+        if "MAGNETAR_BENCH_RSS" in env:
+            for key, _ in RSS:
+                value = int(fields.get(key, 0))
+                if not 0 < value < 2**63:
+                    raise ValueError(f"missing or invalid {key}")
+                sample[key] = value
         sample["phases_ms"] = phase_times(run.stderr)
         if not all(sample[k] > 0 for k in ("loads", "stores", "branches", "mul", "div_rem")):
             raise ValueError("Reth block did not exercise the expected CPU, RAM, and M operations")
@@ -218,6 +227,14 @@ def compare(args, work):
     return dict(backend=args.backend, log=args.log, guest=args.kind, **results)
 
 
+def comparison(result, metrics):
+    lines = ["| Metric | Target | PR | Change |", "|---|---:|---:|---:|"]
+    for key, name in metrics:
+        base, head = (statistics.median(s[key] for s in result[v]["samples"]) for v in ("base", "head"))
+        lines.append(f"| {name} | {base:,} | {head:,} | {(head / base - 1) * 100:+.1f}% |")
+    return lines
+
+
 def summary(result):
     if (result["log"], result["guest"]) in APPLICATIONS:
         lines = [f"### {result['backend']} · {result['guest']} · 2^{result['log']}", "",
@@ -228,16 +245,15 @@ def summary(result):
                 return statistics.median(x[key] for x in result[side]["samples"])
             lines.append(f"| {side} | {med('active_rows'):,} | {med('prove_ms'):,.1f} | "
                          f"{med('verify_ms'):,.2f} | {med('end_to_end_ms'):,.1f} | {med('proof_bytes'):,} |")
+        if "prove_peak_bytes" in result["head"]["samples"][0]:
+            lines.extend(("", *comparison(result, RSS)))
         return "\n".join(lines) + "\n"
     lines = [f"### {result['backend']} · {result['guest']} · 2^{result['log']}",
              "", f"{result['head']['samples'][0]['steps']:,} guest steps, "
              f"{result['head']['mul_cycles']:,} multiplications. Median of "
-             f"{len(result['head']['samples'])} verified proofs per revision.", "",
-             "| Metric | Target | PR | Change |", "|---|---:|---:|---:|"]
-    for key, name in (("prove_ms", "Prove (ms)"), ("verify_ms", "Verify (ms)"), ("proof_bytes", "Proof (bytes)"),
-                      ("prove_peak_bytes", "Prover peak RSS (bytes)"), ("verify_peak_bytes", "Verifier peak RSS (bytes)")):
-        base, head = (statistics.median(s[key] for s in result[v]["samples"]) for v in ("base", "head"))
-        lines.append(f"| {name} | {base:,} | {head:,} | {(head / base - 1) * 100:+.1f}% |")
+             f"{len(result['head']['samples'])} verified proofs per revision.", ""]
+    lines.extend(comparison(result, (("prove_ms", "Prove (ms)"), ("verify_ms", "Verify (ms)"),
+                                     ("proof_bytes", "Proof (bytes)"), *RSS)))
     if result["guest"] == "mul-chain":
         base_n, head_n = (result[side]["samples"][0]["n"] for side in ("base", "head"))
         lines.extend(("", f"Padded proof rows were 2^{base_n} on the target and 2^{head_n} on the PR."))

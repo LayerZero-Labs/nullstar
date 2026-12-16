@@ -6,6 +6,9 @@ use magnetar::{
 use sha3::{Digest, Keccak256, Sha3_256};
 use std::{path::Path, time::Instant};
 
+#[path = "../../tools/bench_rss.rs"]
+mod bench_rss;
+
 #[global_allocator]
 static ALLOCATOR: magnetar::runtime::pool::RoomAllocator = magnetar::runtime::pool::RoomAllocator;
 
@@ -40,6 +43,7 @@ fn hex(bytes: &[u8]) -> String {
 
 fn run<B: Pcs>(dir: &Path, arg: &str, mode: &str) -> pcs::Result<()> {
     let input = (mode == "--reth").then(|| Path::new(arg));
+    let rss = input.is_some() && std::env::var_os("MAGNETAR_BENCH_RSS").is_some();
     let (elf, config, mut fixture) = load_guest(dir, input)?;
     let env = pcs::KeyEnv {
         scratch: &std::env::temp_dir(),
@@ -130,30 +134,49 @@ fn run<B: Pcs>(dir: &Path, arg: &str, mode: &str) -> pcs::Result<()> {
     let vk = B::verifier_key(&params, &env)?;
     parts.cpu.allow_release();
     let g = parts.take_g();
+    let setup = start.elapsed() - census_time;
+    if rss {
+        bench_rss::reset_peak_rss()?;
+    }
     let t = Instant::now();
     let (proof, _) = e2e::prove::<B>(&pk, &parts.public(), &parts.witness(), g, pre)?;
-    let proving = t.elapsed().as_secs_f64();
-    let t = Instant::now();
-    e2e::verify_unadmitted::<B>(&vk, &parts.public(), trusted.as_deref(), &proof)?;
-    let verification = t.elapsed().as_secs_f64();
-    let total = (start.elapsed() - census_time).as_secs_f64();
+    let proving = t.elapsed();
+    let (verification, total, outputs) = if rss {
+        let prove_peak = bench_rss::peak_rss()?;
+        drop((pk, params, elf));
+        let outputs = hex(&parts.statement.outputs);
+        let (elapsed, verify_peak) =
+            bench_rss::verify_without_witness::<B>(parts, &vk, trusted.as_deref(), &proof)?;
+        details.push_str(&format!(
+            " prove_peak_bytes={prove_peak} verify_peak_bytes={verify_peak}"
+        ));
+        // Exclude RSS bookkeeping and allocator cleanup from end-to-end time.
+        (elapsed, setup + proving + elapsed, outputs)
+    } else {
+        let t = Instant::now();
+        e2e::verify_unadmitted::<B>(&vk, &parts.public(), trusted.as_deref(), &proof)?;
+        let elapsed = t.elapsed();
+        let total = start.elapsed() - census_time;
+        if matches!(mode, "--checked-stores" | "--shout") {
+            let mut inputs = Sha3_256::new();
+            for entry in parts
+                .advice_w
+                .untrusted
+                .chunks_exact(512)
+                .take(arg.parse()?)
+            {
+                inputs.update(&entry[..200]);
+            }
+            details.push_str(&format!(" inputs_sha3_256={}", hex(&inputs.finalize())));
+        }
+        (elapsed, total, hex(&parts.statement.outputs))
+    };
     if let Some(path) = std::env::var_os("MAGNETAR_BENCH_PROOF_OUT") {
         std::fs::write(path, &proof)?;
     }
-    if matches!(mode, "--checked-stores" | "--shout") {
-        let mut inputs = Sha3_256::new();
-        for entry in parts
-            .advice_w
-            .untrusted
-            .chunks_exact(512)
-            .take(arg.parse()?)
-        {
-            inputs.update(&entry[..200]);
-        }
-        details.push_str(&format!(" inputs_sha3_256={}", hex(&inputs.finalize())));
-    }
-    println!("backend={:?} steps={} active_rows={} padded_rows={} proof_bytes={} prove_s={proving:.6} verify_s={verification:.6} end_to_end_s={total:.6} outputs={} {details}",
-        B::ID, facts.steps, facts.halt_cycle + 1, 1usize << facts.n, proof.len(), hex(&parts.statement.outputs));
+    println!("backend={:?} steps={} active_rows={} padded_rows={} proof_bytes={} prove_s={:.6} verify_s={:.6} end_to_end_s={:.6} outputs={outputs} {details}",
+        B::ID, facts.steps, facts.halt_cycle + 1, 1usize << facts.n, proof.len(),
+        proving.as_secs_f64(), verification.as_secs_f64(), total.as_secs_f64());
     Ok(())
 }
 
