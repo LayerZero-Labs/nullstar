@@ -23,10 +23,11 @@ impl AddrHist {
     /// at address a (`bs`). Portable/NEON form: unreduced products (one reduction per address for
     /// the rest sums, one per task for the weighted sums); the values are those of `K` arithmetic.
     #[cfg(not(zmm))]
-    pub(super) fn isum(&self, bs: &ByteSlots, nrest: usize) -> (K, K) {
+    pub(super) fn isum_direct(&self, bs: &ByteSlots, nrest: usize) -> (K, K) {
         use crate::field::simd::{Mul, Wide, V};
         assert!(4 * nrest <= 32);
         let addr = |k: usize| self.addrs.as_ref().map_or(k as u32, |a| a[k]);
+        // Reduce the two carryless dot products once per worker chunk.
         self.single
             .par_iter()
             .enumerate()
@@ -51,6 +52,29 @@ impl AddrHist {
             )
             .map(|(a, b)| (a.get(), b.get()))
             .reduce(|| (zero(), zero()), |x, y| (x.0 + y.0, x.1 + y.1))
+    }
+
+    /// Sum the two products returned per address, weighted by the histogram.
+    #[cfg(not(zmm))]
+    pub(super) fn sum2(&self, f: impl Fn(u32) -> (K, K) + Sync) -> (K, K) {
+        use crate::field::simd::{Wide, V};
+        let addr = |k: usize| self.addrs.as_ref().map_or(k as u32, |a| a[k]);
+        // Reduce the two carryless dot products once per worker chunk.
+        self.single
+            .par_iter()
+            .enumerate()
+            .with_min_len(1 << 10)
+            .fold(
+                || (Wide::zero(), Wide::zero()),
+                |(mut a, mut b), (k, &w)| {
+                    let (x, y) = f(addr(k));
+                    a.madd2(V::of(w), V::of(x));
+                    b.madd2(V::of(w), V::of(y));
+                    (a, b)
+                },
+            )
+            .map(|(a, b)| (a.get(), b.get()))
+            .reduce(|| (zero(), zero()), |a, b| (a.0 + b.0, a.1 + b.1))
     }
 }
 
@@ -251,8 +275,6 @@ impl AddrGroups {
         let mask = (1usize << split) - 1;
         #[cfg(zmm)]
         let w = |u: u32| lo[u as usize & mask] * hi[u as usize >> split];
-        // Segmented sums over fixed chunks of `order` (groups may be very unequal), outside the
-        // largest group.
         const CHUNK: usize = 1 << 14;
         let (b0, b1) = (if self.big == 0 { 0 } else { self.groups[self.big - 1].1 as usize }, self.groups[self.big].1 as usize);
         let chunks: Vec<(usize, usize)> =
@@ -613,6 +635,7 @@ mod tests {
         out.push(("sorted, zeros and empty chunks", sorted));
         out.push(("all zeros", vec![0; n]));
         out.push(("one address", vec![9; n]));
+        out.push(("skewed", (0..n).map(|i| if i < n / 2 { 1 } else if i < 3 * n / 4 { 2 } else { i as u32 + 3 }).collect()));
         let mut runs: Vec<u32> = (0..n as u32).map(|u| 1 + u / 4096).collect();
         runs[n - 1] = 0;
         out.push(("sorted runs across chunks, zero last", runs));
@@ -636,7 +659,11 @@ mod tests {
                 let tau = TestRng(n as u64).ks(n.trailing_zeros() as usize);
                 let e = eq_table(&tau);
                 let h = pool.install(|| g.hist(&tau));
-                let direct: Vec<K> = groups.iter().map(|&(a, _)| (0..n).filter(|&u| addr[u] == a).fold(zero(), |s, u| s + e[u])).collect();
+                let mut sums = std::collections::BTreeMap::new();
+                for (&a, weight) in addr.iter().zip(e) {
+                    *sums.entry(a).or_insert_with(zero) += weight;
+                }
+                let direct: Vec<_> = sums.into_values().collect();
                 assert_eq!(h.single, direct, "{name}, n {n}: histogram");
             }
         }

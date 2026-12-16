@@ -345,6 +345,15 @@ mod imp {
         #[inline]
         pub fn sums_at(&self, first: usize, words: &[u64; 8]) -> [F128; 8] {
             let t = &self.tabs.tables[first..(first + 8).min(self.groups())];
+            // A full tile always has eight tables. Give the compiler
+            // constant offsets and byte shifts in the dense inner loop.
+            if let Ok(full) = <&[_; 8]>::try_from(t) {
+                return words.map(|w| {
+                    if w == 0 { return F128::from_raw(0); }
+                    let at = |k: usize| V::at(&full[k], (w >> (8 * k)) as u8 as usize);
+                    at(0).add3(at(1), at(2)).add3(at(3), at(4)).add3(at(5), at(6)).add(at(7)).get()
+                });
+            }
             // Zero words (sparse columns) add the tables' zero entries.
             words.map(|w| if w == 0 { F128::from_raw(0) } else { t.iter().enumerate().fold(V::zero(), |s, (k, t)| s.add(V::at(t, ((w >> (8 * k)) & 0xff) as usize))).get() })
         }

@@ -24,6 +24,12 @@
 \date{}
 \begin{document}
 \maketitle
+\ifdefined\OptionalReview
+\begin{center}\small\bfseries
+Review draft. The supplement on optional circuits covers the experimental branch at
+\texttt{dfd06b92cdaf}. The publication pins and claims below remain unchanged.
+\end{center}
+\fi
 \begin{center}\small Work in progress. Version \docversion. This report describes \nullstar{} at
 commit \href{https://github.com/LayerZero-Labs/nullstar/commit/\sourcepin}{\texttt{\shortpin}}
 (\pindate), including the optional Keccak guest in Section~\ref{sec:keccak-guest}. Appendix~\ref{app:revisions} records revisions to this report as the implementation evolves.\end{center}
@@ -40,6 +46,10 @@ A common interface for authenticating these claims allows users to select a poly
 \input{sections/reductions}
 \input{sections/backends}
 \input{sections/security}
+\ifdefined\OptionalReview
+\clearpage
+\input{sections/optional-circuits.tex}
+\fi
 \input{sections/literature}
 \bibliographystyle{alpha}
 \bibliography{references}

@@ -11,6 +11,7 @@ prover-only ones, each as one patch against the upstream commit. All other inclu
 
 | File | Change |
 | --- | --- |
+| `binary-dft/src/butterfly/poly64/neon.rs` | Prover optimization in `local-prover.diff`. Explicit NEON lane loops avoid array helper calls in Poly64 butterflies on AArch64. The radix, twiddles, forward and inverse results and Merkle inputs remain identical. |
 | `binary-dft/src/lch/mod.rs`, `binary-dft/src/lch/schedule.rs` | prover-only (`local-prover.diff`): `LchNtt::shifted_ntt_batch_rows`, a forward transform that finishes only the contiguous tiles holding the rows asked for, and `LchNtt::coset_ntt_borrowed_with`, one coset of the encoding read from a borrowed message with its rows handed to a sink tile by tile (those rows are the transform's; no transcript, proof or verifier change) |
 | `binary-pcs/src/lib.rs` | exports `BitChallengeField` |
 | `binary-pcs/src/whir/boolean.rs` | `verify_weighted_deferred` fails closed when the deferred closing weight refuses a point (it returned a zero weight); prover-only (`local-prover.diff`): adds `open_weighted_deferred_rows` (no transcript, proof or verifier change) |

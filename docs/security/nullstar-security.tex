@@ -31,6 +31,12 @@ concrete security report}
 \date{}
 \begin{document}
 \maketitle
+\ifdefined\OptionalReview
+\begin{center}\small\bfseries
+Review draft. The supplement on optional circuits covers the experimental branch at
+\texttt{dfd06b92cdaf}. The publication pins and claims below remain unchanged.
+\end{center}
+\fi
 \begin{center}\small Guest execution baseline at
 \href{https://github.com/LayerZero-Labs/nullstar/commit/bfedf5e03705f70411c1ce945df288b7a509e800}{\texttt{bfedf5e03705}}
 (2026-12-03). This report also covers the batched guest reductions in
@@ -90,6 +96,10 @@ and flock backends are not part of this report: the binary-WHIR backend's analys
 \input{sections/eei.tex}
 \input{sections/binding.tex}
 \input{sections/changes.tex}
+\ifdefined\OptionalReview
+\clearpage
+\input{sections/optional-circuits.tex}
+\fi
 
 \begin{thebibliography}{9}
 \bibitem{magnetar} Srinath Setty. \emph{Magnetar: High-speed post-quantum RV64 zkVM

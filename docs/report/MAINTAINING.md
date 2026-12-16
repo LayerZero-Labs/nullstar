@@ -64,3 +64,132 @@ From `docs/security`, rebuild the security report after regenerating the evidenc
 ```sh
 latexmk -pdf -interaction=nonstopmode -halt-on-error nullstar-security.tex
 ```
+
+## Pre-merge review of optional circuits
+
+The optional supplements in the two `sections/optional-circuits.tex` files
+describe the candidate identified there. Normal builds retain the published
+scope. For a preview in a clean working copy, create a wrapper in each
+report directory and run latexmk there.
+
+```sh
+(cd docs/report && printf '%s\n' '\def\OptionalReview{1}\input{nullstar}' > nullstar-review.tex &&
+  latexmk -pdf -interaction=nonstopmode -halt-on-error nullstar-review.tex)
+(cd docs/security && printf '%s\n' '\def\OptionalReview{1}\input{nullstar-security}' > nullstar-security-review.tex &&
+  latexmk -pdf -interaction=nonstopmode -halt-on-error nullstar-security-review.tex)
+```
+
+After a merge, compare the previous public pin with the merged implementation.
+Integrate the supplements into the relevant sections, reconcile the existing
+scope statements and remove the preview switches. Recheck the combined
+diff, increment the revision history and publish both rebuilt reports in a
+subsequent documentation commit. The pre-merge evidence SHA identifies the
+review target only.
+
+### Check the optional circuit ledgers
+
+After the standard evidence chain, use the same fresh flock exports as above.
+The [layout exporter](../../crates/magnetar/examples/security/guest_layout.rs)
+uses `pcs-flock` and the [WHIR schedule exporter](../../crates/magnetar/examples/security/whir_sites.rs)
+uses `pcs-whir`. Build with the default features for the combined checks.
+The Akita export can
+reuse the verified catalog cache. If the base catalog cache is already
+available, populate a temporary copy with the large and block catalogs from
+the artifacts directory as well. The exporter checks the pins. Run these
+commands at the repository root with `report_build` set as above.
+
+```sh
+set -e
+(cd crates/magnetar && cargo build --locked --profile build-fast --target-dir "$report_build" \
+  --bin e2e_bench --example guest_layout --example whir_sites)
+bin="$report_build/build-fast"
+"$bin/e2e_bench" --pcs-sites --pcs akita --logs 18,19,20,21,22,23,24,25,26,27,28,29,30,31,32 > "$report_build/akita.json"
+"$bin/examples/whir_sites" > "$report_build/whir.json"
+python3 docs/security/artifacts/ledger_keccak.py
+python3 docs/security/artifacts/ledger_workloads.py --sites-dir "$report_build"
+(cd crates/magnetar && cargo test --locked --profile build-fast --target-dir "$report_build" --lib -- \
+  keccak_shout::census keccak_shout::endpoint transpose_matches_literal_wiring fixed_equality_coordinates \
+  the_lane_transcript_is_the_ledgers_census the_linked_lane_changes_the_main_transcript_only_at_its_fork_and_join \
+  shared_trace repeated_blocks_merge scaled_children_match_gate_products replayed_intervals_match_every_layer \
+  cyclic_sumcheck_matches_literal_tables grouped_filter_matches_dense_transcript subset_folds_match_scalar_prime_sums \
+  trailing_states_match_literal_replay deferred_pages_match_literal_address_messages)
+```
+
+Run the generic guest census as well. The large cases are ignored by
+default and can run one at a time to limit peak memory.
+
+```sh
+(cd crates/magnetar && cargo test --locked --profile build-fast --target-dir "$report_build" \
+  --test fs_census_jolt -- --include-ignored --test-threads=1)
+```
+
+The first Python script checks the small recorded fixture and an arithmetic
+grid. The second uses the recorded guest dimensions, checks ML-DSA's four
+linked variants and compares the current PCS schedules with the evidence.
+The 15 Akita trace exports use the pinned rows. WHIR checks three roles at
+18 sizes for three profiles. Flock checks trace and precommitted roles at
+17 sizes for three profiles. The first run uses the recorded guest dimensions.
+Supply `--layout-dir` to compare the model with all eight guest exports.
+This comparison is required when updating the inventory with `--write`.
+For this check, set `reth` to the directory containing
+`program.elf`, `program.json` and the block fixtures from PR 93, and
+`ml` and `slh` to the V17 and SHAKE-128s fixture directories. Use the
+16,384-record fresh batch at index zero and the same 486-record SLH prefix
+as the [measurement](../notes/signature-aggregation.md#capacity). A new random SLH batch
+can need a different table size. Check its permutation count before comparing.
+
+```sh
+set -e
+layout="$bin/examples/guest_layout"
+for block in 26439257 26447715
+do
+  "$layout" reth "$reth" "$reth/$block" > "$report_build/reth-$block.json"
+done
+"$layout" ml "$ml" > "$report_build/ml44m-16384.json"
+python3 - "$ml" "$report_build/shared-guest" <<'PYTHON'
+import json, pathlib, shutil, sys
+path = shutil.copytree(sys.argv[1], pathlib.Path(sys.argv[2]), dirs_exist_ok=True) / "program.json"
+program = json.loads(path.read_text())
+program["mldsa_lane"]["trace_layout"] = "shared-v1"
+path.write_text(json.dumps(program))
+PYTHON
+"$layout" ml "$report_build/shared-guest" > "$report_build/ml44m-16384-shared.json"
+ml_medium="$report_build/ml-medium"
+python3 - "$ml_medium" <<'PYTHON'
+import json, pathlib, sys
+sys.path.insert(0, "tools/fixture-guests/mldsa-linked")
+import fresh
+out = pathlib.Path(sys.argv[1])
+records = fresh.generate(out, 44, 8192)
+fresh.build(out, 44, 8192, records)
+path = out / "program.json"
+program = json.loads(path.read_text())
+program["mldsa_lane"]["trace_layout"] = "shared-v1"
+path.write_text(json.dumps(program))
+PYTHON
+"$layout" ml "$ml_medium" > "$report_build/ml44m-8192-shared.json"
+ml_large="$report_build/ml-large"
+python3 - "$ml_large" <<'PYTHON'
+import json, pathlib, sys
+sys.path.insert(0, "tools/fixture-guests/mldsa-linked")
+import fresh
+out = pathlib.Path(sys.argv[1])
+records = fresh.generate(out, 44, 32768)
+fresh.build(out, 44, 32768, records)
+path = out / "program.json"
+program = json.loads(path.read_text())
+program["mldsa_lane"]["trace_layout"] = "shared-v1"
+path.write_text(json.dumps(program))
+PYTHON
+"$layout" ml "$ml_large" > "$report_build/ml44m-32768-shared.json"
+"$layout" slh "$slh" > "$report_build/slh-shake-128s-486.json"
+python3 tools/fixture-guests/slhdsa/build.py "$slh/trusted_advice.bin" \
+  "$report_build/slh-endpoint-guest" --count 486 --shake-blocks
+"$layout" shake "$report_build/slh-endpoint-guest" > "$report_build/slh-endpoint-486.json"
+python3 docs/security/artifacts/ledger_workloads.py --sites-dir "$report_build" --layout-dir "$report_build"
+```
+
+Use `--write` on the two Python scripts only when deliberately revising the
+checked-in census or workload inventory. Compare the output with the previous
+revision and re-run the live tests. A changed challenge, field, proof shape,
+commitment schedule or gate needs a fresh derivation.

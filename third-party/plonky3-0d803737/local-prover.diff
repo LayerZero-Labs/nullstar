@@ -1,3 +1,119 @@
+diff --git a/binary-dft/src/butterfly/poly64/neon.rs b/binary-dft/src/butterfly/poly64/neon.rs
+--- a/binary-dft/src/butterfly/poly64/neon.rs
++++ b/binary-dft/src/butterfly/poly64/neon.rs
+@@ -1,4 +1,6 @@
+ //! Paired polynomial-field butterflies without extracting scalar lanes.
++//! NULLSTAR FORK (prover-only). Use explicit lane loops in the
++//! forward and inverse kernels to avoid out-of-line array combinators.
+
+ use core::arch::aarch64::*;
+
+@@ -18,22 +20,19 @@
+         let twiddle = vdupq_n_u64(t.to_bits());
+         let bulk = covered / 8 * 8;
+         for start in (0..bulk).step_by(8) {
+-            // Constant bounds let all four pairs stay in registers, without initializing tail slots.
+-            let mut low: [uint64x2_t; 4] =
+-                core::array::from_fn(|pair| vld1q_u64(lo.as_ptr().add(start + 2 * pair).cast()));
+-            let mut high: [uint64x2_t; 4] =
+-                core::array::from_fn(|pair| vld1q_u64(hi.as_ptr().add(start + 2 * pair).cast()));
+-            if INVERSE {
+-                high = core::array::from_fn(|pair| veorq_u64(high[pair], low[pair]));
+-            }
+-            let products: [uint64x2_t; 4] = high.map(|value| multiply(value, twiddle));
+-            low = core::array::from_fn(|pair| veorq_u64(low[pair], products[pair]));
+-            if !INVERSE {
+-                high = core::array::from_fn(|pair| veorq_u64(high[pair], low[pair]));
+-            }
+-            for pair in 0..4 {
+-                vst1q_u64(lo.as_mut_ptr().add(start + 2 * pair).cast(), low[pair]);
+-                vst1q_u64(hi.as_mut_ptr().add(start + 2 * pair).cast(), high[pair]);
++            // Independent pairs let the multiply chains overlap. Array
++            // map/from_fn can turn into calls in downstream monomorphizations.
++            for offset in [0, 2, 4, 6] {
++                let i = start + offset;
++                let x = vld1q_u64(lo.as_ptr().add(i).cast());
++                let y = vld1q_u64(hi.as_ptr().add(i).cast());
++                let rhs = if INVERSE { veorq_u64(y, x) } else { y };
++                let out = veorq_u64(x, multiply(rhs, twiddle));
++                vst1q_u64(lo.as_mut_ptr().add(i).cast(), out);
++                vst1q_u64(
++                    hi.as_mut_ptr().add(i).cast(),
++                    if INVERSE { rhs } else { veorq_u64(rhs, out) },
++                );
+             }
+         }
+         for start in (bulk..covered).step_by(2) {
+@@ -69,28 +68,35 @@
+     // SAFETY: the caller checked equal row lengths. Every load/store covers one valid
+     // pair in a disjoint row, and this module requires the carryless-multiply feature.
+     unsafe {
+-        let twiddles = t.map(|t| vdupq_n_u64(t.to_bits()));
++        let mut twiddles = [vdupq_n_u64(0); 7];
++        for j in 0..7 {
++            twiddles[j] = vdupq_n_u64(t[j].to_bits());
++        }
+         for start in range.step_by(2 * PAIRS) {
+-            let mut values: [[uint64x2_t; PAIRS]; 8] = core::array::from_fn(|row| {
+-                core::array::from_fn(|pair| {
+-                    vld1q_u64(rows[row].as_ptr().add(start + 2 * pair).cast())
+-                })
+-            });
++            let mut values = [[vdupq_n_u64(0); PAIRS]; 8];
++            for row in 0..8 {
++                for pair in 0..PAIRS {
++                    values[row][pair] =
++                        vld1q_u64(rows[row].as_ptr().add(start + 2 * pair).cast());
++                }
++            }
+             macro_rules! step {
+                 ($lo:literal, $hi:literal, $t:literal) => {{
+-                    let (mut lo, mut hi) = (values[$lo], values[$hi]);
+-                    if INVERSE {
+-                        hi = core::array::from_fn(|pair| veorq_u64(hi[pair], lo[pair]));
++                    for pair in 0..PAIRS {
++                        let mut lo = values[$lo][pair];
++                        let mut hi = values[$hi][pair];
++                        if INVERSE {
++                            hi = veorq_u64(hi, lo);
++                        }
++                        if t[$t].to_bits() != 0 {
++                            lo = veorq_u64(lo, multiply(hi, twiddles[$t]));
++                        }
++                        if !INVERSE {
++                            hi = veorq_u64(hi, lo);
++                        }
++                        values[$lo][pair] = lo;
++                        values[$hi][pair] = hi;
+                     }
+-                    if t[$t].to_bits() != 0 {
+-                        let products = hi.map(|value| multiply(value, twiddles[$t]));
+-                        lo = core::array::from_fn(|pair| veorq_u64(lo[pair], products[pair]));
+-                    }
+-                    if !INVERSE {
+-                        hi = core::array::from_fn(|pair| veorq_u64(hi[pair], lo[pair]));
+-                    }
+-                    values[$lo] = lo;
+-                    values[$hi] = hi;
+                 }};
+             }
+             if INVERSE {
+@@ -120,9 +126,12 @@
+                 step!(4, 5, 5);
+                 step!(6, 7, 6);
+             }
+-            for (row, pairs) in rows.iter_mut().zip(values) {
+-                for (pair, value) in pairs.into_iter().enumerate() {
+-                    vst1q_u64(row.as_mut_ptr().add(start + 2 * pair).cast(), value);
++            for row in 0..8 {
++                for pair in 0..PAIRS {
++                    vst1q_u64(
++                        rows[row].as_mut_ptr().add(start + 2 * pair).cast(),
++                        values[row][pair],
++                    );
+                 }
+             }
+         }
 diff --git a/binary-dft/src/lch/mod.rs b/binary-dft/src/lch/mod.rs
 --- a/binary-dft/src/lch/mod.rs
 +++ b/binary-dft/src/lch/mod.rs

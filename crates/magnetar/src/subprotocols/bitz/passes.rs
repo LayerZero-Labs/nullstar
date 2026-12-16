@@ -53,6 +53,11 @@ pub(super) trait Units: Sync {
     /// The columns before the trailing zero ones: every column from it on is zero in every word row.
     fn live(&self) -> usize;
 
+    /// Optional reduction when each pair fits entirely in one pattern word.
+    fn word_message(&self, _b: usize, _factors: &[K], _rows: &[K], _cols: &[K]) -> Option<[K; 2]> {
+        None
+    }
+
     /// The byte tables of word row `wr`'s units (256 entries each, indexed by a pattern byte), unit k's first tables
     /// scaled by f[k] (`None`: by 1), written into `scratch` (8 × 256 entries) from the units' compact tables.
     fn tables(&self, wr: usize, f: &[Option<K>; 4], scratch: &mut [u128]) -> RowTables;
@@ -140,11 +145,54 @@ pub(super) fn pattern<const L: usize>(x: u64) -> u64 {
     }
 }
 
+// A word holds four (E,O) pairs. With one bound bit each adjacent
+// pair is already scaled in the tables and we add it before multiplying.
+fn chunk_message<const PAIRS: usize, const L: usize>(words: &[u64], tabs: &[u128], rows: &[K], cols: &[K]) -> [K; 2] {
+    use crate::field::simd::{mul, Mul, Wide};
+    let mut sums = [[Wide::zero(); 2]; PAIRS];
+    for (&word, &weight) in words.iter().zip(cols) {
+        let x = pattern::<L>(word);
+        let v = |i: usize| V::at_raw(tabs, (i << 8) + (x >> (8*i)) as u8 as usize);
+        let w = Mul::new(weight);
+        for (p, pair) in sums.iter_mut().enumerate() {
+            let [e, o, eh, oh] = if PAIRS == 2 {
+                std::array::from_fn(|j| v(4*p+j))
+            } else {
+                [v(0).add(v(2)), v(1).add(v(3)), v(4).add(v(6)), v(5).add(v(7))]
+            };
+            pair[0].madd(&w, mul(e,o));
+            pair[1].madd(&w, mul(e.add(eh), o.add(oh)));
+        }
+    }
+    std::array::from_fn(|k| (0..PAIRS).fold(zero(), |s,p| s + rows[p]*sums[p][k].get()))
+}
+
 impl<const L: usize> Units for Chunks<'_, L> {
     const LOG_PER_WORD: usize = 2;
 
     fn live(&self) -> usize {
         self.live
+    }
+
+    fn word_message(&self, b: usize, factors: &[K], rows: &[K], cols: &[K]) -> Option<[K; 2]> {
+        // The tiled pass handles zero-column padding and the four-way AVX-512 kernel.
+        if cfg!(zmm) || self.live < cols.len() || b > 1 || factors.len() != 1 << b || cols.len() != 1 << self.s {
+            return None;
+        }
+        let per = 2 >> b;
+        assert_eq!(self.words.len() / cols.len() * per, rows.len());
+        let f = std::array::from_fn(|k| (b != 0).then(|| factors[k & 1]));
+        let sums = self.words.par_chunks_exact(cols.len()).enumerate().map(|(wr, words)| {
+            with_scratch(TABS, |tabs| {
+                self.tables(wr, &f, tabs);
+                if b == 0 {
+                    chunk_message::<2, L>(words, tabs, &rows[wr*2..wr*2+2], cols)
+                } else {
+                    chunk_message::<1, L>(words, tabs, &rows[wr..wr+1], cols)
+                }
+            })
+        }).reduce(|| [zero(); 2], |a,b| [a[0]+b[0], a[1]+b[1]]);
+        Some(sums)
     }
 
     #[inline(always)]
@@ -438,6 +486,9 @@ const TABS: usize = 8 * 256;
 /// v scaled by factors[v mod factors.len()].
 #[allow(clippy::too_many_arguments)]
 pub(super) fn message<U: Units>(u: &U, units_log: usize, b: usize, s: usize, factors: &[K], eq_r: &[K], eq_c: &[K]) -> [K; 2] {
+    if let Some(sums) = u.word_message(b, factors, eq_r, eq_c) {
+        return sums;
+    }
     pass(u, units_log, b, s, factors, Some((eq_r, eq_c)), None)
 }
 
@@ -611,5 +662,35 @@ impl Shared {
     #[inline(always)]
     pub(super) fn ptr(self) -> *mut u128 {
         self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::{one, TestRng};
+
+    fn compare<const L: usize>(s: usize) {
+        let mut rng = TestRng(7343);
+        let g: Vec<_> = rng.ks(8 * 32 * 8).into_iter().map(|k| k.to_raw()).collect();
+        let words: Vec<_> = (0..8 << s).map(|_| rng.next_u64()).collect();
+        let u = Chunks::<L> { words: &words, g: &g, s, live: 1 << s };
+        let cols = rng.ks(1 << s);
+        for b in 0..=1 {
+            let f = if b == 0 { vec![one()] } else { rng.ks(2) };
+            let rows = rng.ks(16 >> b);
+            assert_eq!(message(&u, 5, b, s, &f, &rows, &cols),
+                pass(&u, 5, b, s, &f, Some((&rows, &cols)), None));
+        }
+    }
+
+    #[test]
+    fn word_messages_match_separate_passes() {
+        for s in [0, 4, 12] {
+            compare::<0>(s);
+            compare::<1>(s);
+            compare::<2>(s);
+            compare::<3>(s);
+        }
     }
 }

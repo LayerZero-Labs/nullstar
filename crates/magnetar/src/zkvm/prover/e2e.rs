@@ -125,8 +125,8 @@ fn check_before_transcript(pcs: &impl PcsKey, pub_: &PublicJ, slots: &SlotLayout
 /// mode a table whose header (w_f, J_G, R_pool, P) is the key's (J9.3: P is recomputed from the table), in committed
 /// mode no table; and the circuit manifest of (n, L, w_pc, P) (J4.1 item 6).
 ///
-/// Not covered (the caller's obligation, J9.3): in full mode the table's rows and Img′ are bound to the key's image
-/// digest only through the ELF they are built from (`keygen::program_key`), which `PublicJ` does not carry.
+/// Full mode checks the ELF-derived binding kept with the immutable rows, including the module profile and
+/// every word of Img′. The caller still selects the expected program key and trusted template providers.
 fn check_derived(pub_: &PublicJ) -> Result<CircuitsJ> {
     let (key, params, statement) = (pub_.key, pub_.params, pub_.statement);
     // The key's own ranges first (w_f, the mode's fields, the advice capacities): the derivations below index by them.
@@ -153,6 +153,9 @@ fn check_derived(pub_: &PublicJ) -> Result<CircuitsJ> {
             let image = ImageTerm::new(n_image, ram_w, params.l_ram, false)?;
             if program.image != image || program.w_f != key.w_f || program.img.as_ref().map(Vec::len) != Some(1usize << image.m) {
                 return refuse("program part (image block)");
+            }
+            if !table.matches_full_image(key, program.img.as_deref().unwrap(), (ram_w - image.a0) as usize) {
+                return refuse("full-mode ROM or initial image");
             }
         }
         ProgramMode::Committed => {
@@ -798,6 +801,20 @@ mod tests {
         let mut table = parts.table.clone();
         table.ops ^= 1;
         refused("a table of another operation set", verify_unadmitted::<B>(&vk, &PublicJ { table: Some(&table), ..parts.public() }, None, &narg), "table header");
+        // Matching lengths and public table headers are insufficient.
+        let mut image = public.program.clone();
+        let words = image.img.as_mut().unwrap();
+        let i = words.iter().position(|&x| x != 0).unwrap();
+        words[i] ^= 1;
+        let forged = PublicJ { program: &image, ..parts.public() };
+        refused("changed initial image", verify_unadmitted::<B>(&vk, &forged, None, &narg), "full-mode ROM");
+        assert!(prove::<B>(&pk, &forged, &witness, witness.slots.words.clone(), Vec::new()).is_err());
+        let mut key = parts.key.clone();
+        key.image_digest.as_mut().unwrap()[0] ^= 1;
+        refused("changed ELF digest", verify_unadmitted::<B>(&vk, &PublicJ { key: &key, ..parts.public() }, None, &narg), "full-mode ROM");
+        let mut table = parts.table.clone();
+        table.digest[0] ^= 1;
+        refused("changed table digest", verify_unadmitted::<B>(&vk, &PublicJ { table: Some(&table), ..parts.public() }, None, &narg), "full-mode ROM");
         // Circuits whose rows are not the instance's under the same manifest digests: the M circuit of n + 1 (the digest
         // does not bind n; finding E-13: with it, prover and verifier accepted the honest run), refused first by the M
         // block's own check of n (`check_parameters`), and CPU rows dropped.
@@ -943,52 +960,68 @@ mod tests {
     }
 
     /// The lane's footprint on the main transcript (V12.5, the census's method J13.3): the main verifier recorded on
-    /// fibonacci with one linked record, against the same proof without the lane, differs by exactly: σ_V, one draw of
+    /// Compare one linked record with the identical guest without a lane. The fork adds one draw of
     /// 4 elements first, with no grinding and loss 0 (no bad event); Mosaic's α, with δ_V's 4 words received before it
-    /// and seven more coefficients (the claim on U and the six on G's component W); and the trusted-advice slot's α,
+    /// and 11 or 17 more coefficients (U and 10 or 16 on W); and the trusted-advice slot's α,
     /// one more coefficient (the claim on T). Both α draw independent coefficients, loss 1 for any count (the
-    /// ledger's), so the main census's losses are unchanged; every other draw is equal in elements, grinding,
+    /// ledger's). Each additional G dimension adds one Mosaic round. Other draws agree in elements, grinding,
     /// freshness, challenge set and words received. The lane's own draws are `mldsa::link`'s census.
     #[test]
     fn the_linked_lane_changes_the_main_transcript_only_at_its_fork_and_join() {
         use crate::mldsa::lane::{LanePublic, LaneWitness, Set};
-        use crate::mldsa::v44::link;
         use crate::zkvm::prover::sites::{Draw, Field};
         use crate::zkvm::prover::testkit::census::record;
         type B = crate::pcs::hash::DefaultHash;
-        let (elf, config, fixture) = corpus_guest("fibonacci");
-        let (pk, mu, sig) = crate::mldsa::v44::tests::signed(0x5eed);
-        let trusted = link::trusted_advice(&[crate::mldsa::v44::batch::Call::new(pk, mu, sig, false)]);
-        let lane_w = LaneWitness::from_advice(Set::Mldsa44, &trusted, 0).unwrap();
-        let fixture = Fixture { trusted_advice: trusted.clone(), untrusted_advice: lane_w.verdict_words(), ..fixture };
-        let dir = scratch::<B>("mldsa-census");
-        let env = KeyEnv { scratch: &dir };
-        let build = || {
-            let (mut parts, _) = parts_from_elf::<B>(&elf, config, &fixture, STANDARD_PROVIDERS).unwrap();
-            let (_, encoding, carriers) = commit_trusted::<B>(&config, &trusted, &env);
-            add_trusted_advice::<B>(&mut parts, &trusted, &encoding, carriers);
-            parts
-        };
-        let plain = build();
-        let n_g = plain.slots.g.n_g;
-        let without = record(&plain).expect("the proof without the lane");
-        let mut parts = build();
-        attach_lane::<B>(&mut parts, LanePublic::new(Set::Mldsa44, 0), lane_w);
-        // W (2^21 bits) fits G's padding here: n_G, hence Mosaic's round count, is unchanged. A W that grows G adds
-        // n_G rounds of Mosaic's existing site, which the main census prices per n_G.
-        assert_eq!(parts.slots.g.n_g, n_g, "W within G's padding");
-        let with = record(&parts).expect("the proof with the lane");
-        let (with, without) = (with.main, without.main);
-        assert_eq!(with.len(), without.len() + 1, "one more draw on main: σ_V");
-        assert_eq!(with[0], Draw { elements: 4, field: Field::K, grind_bits: 0, fresh: false, received: 0 }, "σ_V first, after labels only");
-        let differ: Vec<usize> = (0..without.len()).filter(|&k| with[k + 1] != without[k]).collect();
-        // Mosaic's α (one independent coefficient per claim, loss 1 for any count: the ledger's) has eleven more
-        // elements, the claims on U and the ten on W (the ExpandA filter's four included), with δ_V's 4 words before
-        // it; the trusted-advice slot's α one more, the claim on T.
-        assert_eq!(differ.len(), 2, "two draws after σ_V differ: Mosaic's α and the trusted-advice slot's α");
-        let (a, t) = (differ[0], differ[1]);
-        assert_eq!(with[a + 1], Draw { elements: without[a].elements + 11, received: without[a].received + 4, ..without[a] }, "Mosaic's α");
-        assert_eq!(with[t + 1], Draw { elements: without[t].elements + 1, ..without[t] }, "the trusted-advice slot's α");
+        for set in Set::ALL {
+            // Keep the ELF's compiled memory map. The larger records need a guest
+            // with an 8192-byte T allocation. This test compares transcript shapes.
+            let (elf, config, fixture) = if set == Set::Mldsa44 {
+                corpus_guest("fibonacci")
+            } else {
+                let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../tests/fixtures/mldsa87-linked-guests/mldsa87-linked-m512-1");
+                crate::zkvm::prover::inputs::load_guest(&dir, None).unwrap()
+            };
+            // Preserve the positive control. A zero record is a negative case in each other variant.
+            let trusted = if set == Set::Mldsa44 {
+                let (pk, mu, sig) = crate::mldsa::v44::tests::signed(0x5eed);
+                crate::mldsa::v44::link::trusted_advice(&[crate::mldsa::v44::batch::Call::new(pk, mu, sig, false)])
+            } else {
+                vec![0u8; set.record_bytes()]
+            };
+            let lane_w = LaneWitness::from_advice(set, &trusted, 0).unwrap();
+            let fixture = Fixture { trusted_advice: trusted.clone(), untrusted_advice: lane_w.verdict_words(), ..fixture };
+            let dir = scratch::<B>("mldsa-census");
+            let env = KeyEnv { scratch: &dir };
+            let build = || {
+                let (mut parts, _) = parts_from_elf::<B>(&elf, config, &fixture, STANDARD_PROVIDERS).unwrap();
+                let (_, encoding, carriers) = commit_trusted::<B>(&config, &trusted, &env);
+                add_trusted_advice::<B>(&mut parts, &trusted, &encoding, carriers);
+                parts
+            };
+            let plain = build();
+            let n_g = plain.slots.g.n_g;
+            let without = record(&plain).expect("the proof without the lane");
+            let mut parts = build();
+            attach_lane::<B>(&mut parts, LanePublic::new(set, 0), lane_w);
+            let extra = parts.slots.g.n_g.checked_sub(n_g).unwrap();
+            let with = record(&parts).expect("the proof with the lane");
+            let (mut with, without) = (with.main, without.main);
+            assert_eq!(with.len(), without.len() + 1 + extra);
+            let alpha = without.iter().zip(&with[1..]).position(|(x, y)| x != y).unwrap();
+            // Skip only the extra degree-two rounds after G's original rounds.
+            for _ in 0..extra {
+                let d = with.remove(alpha + 2 + n_g);
+                assert_eq!(d, Draw { elements: 1, field: Field::K, grind_bits: 1, fresh: true, received: 2 });
+            }
+            assert_eq!(with[0], Draw { elements: 4, field: Field::K, grind_bits: 0, fresh: false, received: 0 }, "σ_V first, after labels only");
+            let differ: Vec<usize> = (0..without.len()).filter(|&k| with[k + 1] != without[k]).collect();
+            let added = if set.id() == 44 { 11 } else { 17 };
+            assert_eq!(differ.len(), 2, "two draws after σ_V differ: Mosaic's α and the trusted-advice slot's α");
+            let (a, t) = (differ[0], differ[1]);
+            assert_eq!(with[a + 1], Draw { elements: without[a].elements + added, received: without[a].received + 4, ..without[a] }, "Mosaic's α");
+            assert_eq!(with[t + 1], Draw { elements: without[t].elements + 1, ..without[t] }, "the trusted-advice slot's α");
+        }
     }
 
     /// Verify time with and without the lane on the same guest, repeated (warm): `PROFILE_REPS=60 cargo test --release
@@ -1091,6 +1124,49 @@ mod tests {
             lane as f64 / 1024.0
         );
         (witness_s, p, v, size, lane)
+    }
+
+    #[test]
+    fn shared_trace_proof_binds_layout_and_ordinary_columns() {
+        use crate::zkvm::prover::assemble;
+        type B = crate::pcs::flock::FlockSlim;
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/mldsa-linked-guests/mldsa-linked-m512-128");
+        let (elf, config, fixture) = crate::zkvm::prover::inputs::load_guest(&dir, None).unwrap();
+        let scratch_dir = scratch::<B>("shared-trace");
+        let env = KeyEnv { scratch: &scratch_dir };
+        let trusted = assemble::TrustedCommitment::<B>::new(&config, &fixture.trusted_advice, &env).unwrap();
+        let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("program.json")).unwrap()).unwrap();
+        let prepare = |v: &serde_json::Value| assemble::Preprocessed::<B>::full_from_json(&elf, &serde_json::to_vec(v).unwrap(), STANDARD_PROVIDERS);
+        json["mldsa_lane"]["trace_layout"] = "shared-v2".into();
+        assert!(prepare(&json).is_err());
+        json["mldsa_lane"]["trace_layout"] = "shared-v1".into();
+        let (mut parts, _, _) = prepare(&json).unwrap().parts_trusted(&fixture, &trusted).unwrap();
+        assert_eq!(parts.slots.g.n_g, 28);
+        let (pk, vk) = keys::<B>(&parts.slots.pcs, &env);
+        let g = parts.take_g();
+        let proof = prove::<B>(&pk, &parts.public(), &parts.witness(), g, vec![trusted.pre(&env).unwrap()]).unwrap().0;
+        let check = |p: &ProverInputs| verify_unadmitted::<B>(&vk, &p.public(), Some(&trusted.encoding), &proof);
+        check(&parts).unwrap();
+        let mut damaged = proof.clone();
+        *damaged.last_mut().unwrap() ^= 1;
+        assert!(verify_unadmitted::<B>(&vk, &parts.public(), Some(&trusted.encoding), &damaged).is_err());
+        // A forged offset still has the same dimensions and backend rows.
+        let shared = parts.slots.clone();
+        parts.slots.g.placed[1].1 ^= 128;
+        assert!(check(&parts).is_err());
+        parts.slots = shared;
+        parts.slots.g.shared.as_mut().unwrap().index ^= 1;
+        assert!(check(&parts).is_err());
+        // Reset every public selector and rebuild the old PCS key. Replaying
+        // the shared proof against the original program must fail.
+        let old = crate::mldsa::lane::Lane::new(crate::mldsa::Set::Mldsa44Msg, 7);
+        parts.key.mldsa = Some(old);
+        parts.params.mldsa = Some(old);
+        parts.mldsa.as_mut().unwrap().0.lane = old;
+        parts.slots = SlotLayout::for_program::<B>(&parts.key, &parts.params, &parts.statement).unwrap();
+        assert_eq!(parts.slots.g.n_g, 29);
+        let (_, old_vk) = keys::<B>(&parts.slots.pcs, &env);
+        assert!(verify_unadmitted::<B>(&old_vk, &parts.public(), Some(&trusted.encoding), &proof).is_err());
     }
 
     /// The production assembly of a linked guest (V12.8): the key from program.json declares the lane, and the
