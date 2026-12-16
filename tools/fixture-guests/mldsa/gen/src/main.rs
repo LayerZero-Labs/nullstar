@@ -159,12 +159,14 @@ fn main() {
     }
     let out = PathBuf::from(&args[1]);
     let n: usize = args[2].parse().expect("N");
+    // The fresh-key linked guest checks one verdict per slot. The older
+    // mldsa-batch guest still has a 256-bit output bitmap.
+    assert!((1..=32_768).contains(&n), "N must be in 1..=32768 (at most 256 for mldsa-batch)");
     let fixed = args.get(3).is_some_and(|a| a.starts_with('='));
     let avg: Option<usize> = args.get(3).map(|a| a.trim_start_matches('=').parse().expect("average message bytes"));
     FIXED.with(|f| f.set(fixed));
     let mut messages = (n as u32).to_le_bytes().to_vec();
     let mut trs = Vec::with_capacity(64 * n);
-    assert!((1..=8192).contains(&n), "N must be in 1..=8192 (the mldsa-batch guest's bitmap has 256 bits, so N <= 256 there)");
     std::fs::create_dir_all(&out).expect("out dir");
 
     let mut batch = Vec::with_capacity(4 + n * (PK + MU + SIG));

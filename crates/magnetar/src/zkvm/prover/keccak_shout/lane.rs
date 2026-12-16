@@ -8,6 +8,8 @@ use crate::zkvm::prover::{
 };
 
 const SESSION: [u8; 32] = jolt_transcript::protocol_tag(b"nullstar/compact-keccak/lane/v1");
+const ENDPOINT_SESSION: [u8; 32] = jolt_transcript::protocol_tag(b"nullstar/keccak-gkr/lane/v1");
+const ENDPOINT_FORK: &[u8] = b"nullstar/keccak-endpoints/fork/v1";
 const FORK: &[u8] = b"nullstar/compact-keccak/fork/v1";
 const DIGEST: &[u8] = b"nullstar/compact-keccak/digest/v1";
 const JOIN: &[u8] = b"nullstar/compact-keccak/join/v1";
@@ -19,12 +21,17 @@ pub(in crate::zkvm::prover) fn prove<P: ProverJ>(
     g: &[u128],
     cpu: impl FnOnce(&mut P) -> Result<(Pool, LaneNargs)> + Send,
 ) -> Result<(Pool, LaneNargs)> {
-    tr.label(FORK);
+    let (fork, session) = if table.module.gkr() {
+        (ENDPOINT_FORK, &ENDPOINT_SESSION)
+    } else {
+        (FORK, &SESSION)
+    };
+    tr.label(fork);
     let seed = jt::m_lane_bytes(&tr.challenges(jt::M_LANE_ELEMENTS));
     let depth = crate::runtime::measure::depth();
     let run = || {
         crate::runtime::measure::with_depth(depth, || {
-            let mut lane = jt::lane_prover(&SESSION, &seed);
+            let mut lane = jt::lane_prover(session, &seed);
             let claims = prove_table(&mut lane, public, table, g)?;
             lane.label(DIGEST);
             let digest = lane.challenges(jt::M_LANE_ELEMENTS);
@@ -91,9 +98,14 @@ pub(in crate::zkvm::prover) fn fork_verifier(
             ))
         }
     };
-    tr.label(FORK);
+    let (fork, session) = if table.module.gkr() {
+        (ENDPOINT_FORK, &ENDPOINT_SESSION)
+    } else {
+        (FORK, &SESSION)
+    };
+    tr.label(fork);
     let seed = jt::m_lane_bytes(&tr.challenges(jt::M_LANE_ELEMENTS));
-    let mut lane = jt::lane_verifier(&SESSION, &seed, section);
+    let mut lane = jt::lane_verifier(session, &seed, section);
     let d = public
         .statement
         .d_u

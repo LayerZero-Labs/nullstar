@@ -2,6 +2,10 @@
 
 mod batch;
 mod dense;
+pub(crate) mod packed;
+pub(crate) mod cycle;
+pub(crate) mod bits;
+pub(crate) mod lines;
 mod passes;
 pub(crate) mod product;
 mod rows;

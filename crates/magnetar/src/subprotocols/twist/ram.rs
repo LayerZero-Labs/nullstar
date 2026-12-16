@@ -490,15 +490,34 @@ pub(crate) struct AddressTerms<'a> {
 /// point and every slot there (the verifier evaluates the masks itself).
 pub(crate) fn address_rounds<P: ProverTr + ?Sized, const S: usize>(
     tr: &mut P,
-    mut entries: Vec<(u64, [K; S])>,
+    entries: Vec<(u64, [K; S])>,
     l: usize,
     terms: &AddressTerms,
     grind: u32,
 ) -> (Vec<K>, [K; S]) {
+    address_rounds_with(tr, entries, l, terms, grind, l, |_, _| {})
+}
+
+/// At the start of a designated round include delayed rows, already
+/// folded at the exact low point. This is only valid when they contribute
+/// zero to every earlier message, including the leading coefficients.
+pub(super) fn address_rounds_with<P: ProverTr + ?Sized, const S: usize>(
+    tr: &mut P,
+    mut entries: Vec<(u64, [K; S])>,
+    l: usize,
+    terms: &AddressTerms,
+    grind: u32,
+    after: usize,
+    restore: impl FnOnce(&[K], &mut Vec<(u64, [K; S])>),
+) -> (Vec<K>, [K; S]) {
+    let mut restore = Some(restore);
     let mut point = Vec::with_capacity(l);
     let (np, nl, nm) = (terms.prods.len(), terms.lins.len(), terms.masks.len());
     let width = 3 * np + 2 * nl + 3 * nm;
-    for _ in 0..l {
+    for j in 0..l {
+        if j == after {
+            restore.take().unwrap()(&point, &mut entries);
+        }
         // Split at pair boundaries for the parallel passes (one part for small supports).
         let parts = if entries.len() < 1 << 14 { 1 } else { rayon::current_num_threads() * 4 };
         let mut cuts = vec![0];

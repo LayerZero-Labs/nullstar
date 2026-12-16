@@ -101,6 +101,7 @@ const	src/zkvm/prover/testkit.rs	C_HALT	0x9002	test	test kit (J4x honest part, J
 const	src/zkvm/prover/testkit.rs	HALT	jolt_riscv::JOLT_SUCCESS_WORD	test	test kit (J4x honest part, J4.0): encoders and the kit's statement
 const	src/zkvm/prover/testkit.rs	MAP	[(flag::LIVE,kflag::LIVE),(flag::STRAP,kflag::STRAP),(flag::EBREAK,kflag::EBREAK),(flag::LAST,kflag::LAST),(flag::USE_IMM,kflag::USE_IMM),(flag::SUB,kflag::SUB),(flag::SGN,kflag::SGN),(flag::JUMP,kflag::JUMP),(flag::JALR,kflag::JALR),(flag::BR_EQ,kflag::BR_EQ),(flag::BR_LT,kflag::BR_LT),(flag::BR_INV,kflag::BR_INV),(flag::MEM,kflag::MEM),(flag::STORE,kflag::STORE),(flag::M1,kflag::M1),(flag::M2,kflag::M2),]	test	test kit (J4x honest part, J4.0): encoders and the kit's statement
 const	src/zkvm/prover/testkit.rs	STATEMENT	b"magnetar/jolt/testkit"	test	test kit (J4x honest part, J4.0): encoders and the kit's statement
+const	src/zkvm/prover/testkit/census.rs	DENSE	30	test	census.rs: MULs per iteration of the census guest's dense loop at ℓ = n (a test fixture)
 const	src/zkvm/prover/types.rs	DL_A	"dl_a"	label	J4 plan §2.15 interface 16: the frozen pool tags and their order (J13.2 stage order)
 const	src/zkvm/prover/types.rs	DL_B	"dl_b"	label	J4 plan §2.15 interface 16: the frozen pool tags and their order (J13.2 stage order)
 const	src/zkvm/prover/types.rs	DL_C	"dl_c"	label	J4 plan §2.15 interface 16: the frozen pool tags and their order (J13.2 stage order)

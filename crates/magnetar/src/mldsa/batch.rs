@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The end-to-end batch proof (specs/nullstar/mldsa.md V5, V7): one commitment to W, the F2 lane, the Keccak GKR,
-//! the prime lane, the statement binding, and one batched opening of W for all five claims.
+//! the prime lane, the statement binding, and one batched opening of W for all 9 or 15 claims.
 //!
-//! **W.** 2^b calls × 2^21 bits ([`super::f2`]'s call layout), flat index x + 2^21·c. Calls beyond the statement's N′
+//! **W.** 2^b calls × 2^CALL_LOG bits ([`super::f2`]'s call layout), flat index x + 2^CALL_LOG·c. Calls beyond the statement's N′
 //! repeat call 0, in the statement as well (both sides pad the same way).
 //!
-//! **Transcript** (one jolt-transcript, prover and verifier): the statement digest (initial state) → W's commitment
-//! (`pcs::commit`) → the F2 lane → the Keccak GKR (`keccak_gkr`: out = Keccak-f(in) on every slot) → the prime lane → ρ (the statement point, after grinding for loss 15 + b) → W's
-//! batched opening at the F2 claim, the prime claim (BitZ's point with the region's CALL_LOG − 19 = 2 zero coordinates
-//! inserted) and the statement claim (ρ_y, region selector bits, ρ_c), whose value the verifier computes from the
-//! public statement. The opening is last: the backend checks the end of the proof.
+//! The transcript binds the statement and W commitment, then runs F2, Keccak GKR, the ExpandA filter
+//! and the prime lane. It samples ρ after grinding for loss STMT_LOG + b. The final opening includes the
+//! shared claims of [`verify_lanes`] and the statement claim at ρ, computed from public records. The backend
+//! checks the end of the proof.
 //!
-//! **What an accepted proof means.** On the extracted W, every call's statement region is the statement's bytes,
-//! the F2 circuit and the prime relations hold, so each call's out byte is FIPS 204's verdict on (pk, μ, σ)
-//! (V1, with the fixed-stream exception).
+//! The intended relation is the bounded-stream verification of V1 with V15's tr check. The fixed-length
+//! variant also checks μ from the message (V17). In the default variant μ is supplied by the caller.
 
 use super::f2::{Circuit, CALL_LOG, STMT_BASE, STMT_BYTES, STMT_LOG, STMT_MU, STMT_OUT, STMT_PK, STMT_SIG, STMT_TR, STMT_MSG};
 use super::params::*;
@@ -134,7 +132,7 @@ fn g_rho(b: usize) -> u32 {
 pub use crate::mldsa::lane::Report;
 
 /// W's commitment and the claims every mode opens it at: the F2 lane's, the prime lane's (full-W point) and the
-/// Keccak GKR's output and input claims, in that order.
+/// first Keccak GKR's output and input, followed by the filter and any remaining Keccak claims.
 pub(crate) struct Core<B: Pcs> {
     pub committer: WCommitter<B>,
     pub data: pcs::WProverData<B>,
@@ -171,7 +169,7 @@ pub(crate) fn prove_core<B: Pcs>(
 }
 
 /// The part of [`prove_core`] after W's commitment `com` (bound by its bytes, or by the label of a W committed
-/// elsewhere): the F2 lane, the Keccak GKR and the prime lane. Returns W's four claims, as [`verify_lanes`].
+/// elsewhere): the F2 lane, the Keccak GKR and the prime lane. Returns the shared W claims, as [`verify_lanes`].
 pub(crate) fn prove_lanes(
     tr: &mut crate::pcs::ProverChannel,
     com: &[u8],
@@ -183,12 +181,22 @@ pub(crate) fn prove_lanes(
     // Measurement scopes (`crate::runtime::measure`, off unless enabled): the lane's phases, by time and memory.
     let t0 = std::time::Instant::now();
     let m = crate::runtime::measure::scope("mldsa.f2", None);
-    let f2c = super::f2lane::prove(tr, com, circ, bits)?;
+    // Only this branch has a channel. The other can read W, but
+    // cannot draw challenges or affect which instances get verified.
+    // Limit the overlapping scratch to the first 2^17 permutations.
+    let mut prove_f2 = || super::f2lane::prove(tr, com, circ, bits);
+    let (f2c, prepared) = if bits.len() <= (1 << 17) >> super::keccak_gkr::LOG0 {
+        rayon::join(prove_f2, || Some(super::keccak_gkr::prepare(bits)))
+    } else {
+        ((prove_f2)(), None)
+    };
+    let f2c = f2c?;
     m.end(None);
     rep.f2 = t0.elapsed().as_secs_f64();
     let t0 = std::time::Instant::now();
     let m = crate::runtime::measure::scope("mldsa.keccak_gkr", None);
-    let kc = super::keccak_gkr::prove(tr, com, bits)?;
+    let prepared = prepared.unwrap_or_else(|| super::keccak_gkr::prepare(bits));
+    let kc = super::keccak_gkr::prove_prepared(tr, com, prepared, super::f2lane::Prover::Fast)?;
     m.end(None);
     let m = crate::runtime::measure::scope("mldsa.expand_filter", None);
     let (fp, fv) = super::expand_filter::prove(tr, com, bits)?;
@@ -219,7 +227,7 @@ pub(crate) fn verify_core<B: Pcs>(tr: &mut crate::pcs::VerifierChannel<'_>, b: u
 }
 
 /// The part of [`verify_core`] after W's commitment `com`, on any transcript: the F2 lane, the Keccak GKR and the
-/// prime lane. Returns W's four claims (points, values): F2, prime, Keccak out, Keccak in.
+/// prime lane. Returns 8 or 14 W claims including the filter and every Keccak region.
 pub(crate) fn verify_lanes<V>(tr: &mut V, com: &[u8], b: usize, circ: &Circuit) -> Result<(Vec<Vec<K>>, Vec<K>)>
 where
     V: crate::protocol::VerifierTr + crate::protocol::Labeled,
@@ -375,14 +383,35 @@ mod tests {
 
 /// The honest witness of a padded statement: every call's 2^21 bits (circuit::call_bits) and prime words.
 pub fn witness(calls: &[Call]) -> (Vec<Vec<u64>>, Vec<prime::Words>) {
-    let pad = padded(calls);
-    pad.par_iter()
-        .map(|c| {
-            let t = super::reference::verify_record(&c.pk, &c.mu, &c.tr, &c.msg, &c.sig).expect("the fixed streams suffice");
-            let w = prime::witness(&t);
-            (super::circuit::call_bits(&c.pk, &c.mu, &c.sig, &t, &w, c.out), w)
-        })
-        .unzip()
+    witness_padded(&mut padded(calls), false).expect("the fixed streams suffice")
+}
+
+/// For linked records, derive the verdict and the witness from the same reference
+/// execution. Standalone callers keep their supplied verdict, including false claims.
+pub(super) fn witness_padded(pad: &mut [Call], derive_verdict: bool) -> Result<(Vec<Vec<u64>>, Vec<prime::Words>)> {
+    assert!(pad.len().is_power_of_two());
+    let tiled = pad.len() >= 256;
+    let prepared = pad.par_iter_mut().map(|c| {
+        let t = super::reference::verify_record(&c.pk, &c.mu, &c.tr, &c.msg, &c.sig)
+            .ok_or(Error::Witness("mldsa link: the fixed streams do not suffice"))?;
+        if derive_verdict {
+            c.out = t.out;
+        }
+        let w = prime::witness(&t);
+        let (bits, inputs) = if tiled {
+            (super::circuit::initial_bits(&c.pk, &c.mu, &c.sig, Some(&t), &w, c.out), t.perms)
+        } else {
+            (super::circuit::call_bits(&c.pk, &c.mu, &c.sig, &t, &w, c.out), Vec::new())
+        };
+        Ok(((bits, inputs), w))
+    }).collect::<Result<Vec<_>>>()?;
+    let ((mut bits, inputs), words): ((Vec<_>, Vec<_>), Vec<_>) = prepared.into_iter().unzip();
+    if tiled {
+        bits.par_chunks_mut(64).zip_eq(inputs.par_chunks(64)).for_each(|(tile, trace)| {
+            super::circuit::replay::generate64(tile, trace)
+        });
+    }
+    Ok((bits, words))
 }
 
 #[cfg(all(test, feature = "pcs-whir"))]

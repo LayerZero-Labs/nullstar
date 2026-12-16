@@ -1,0 +1,579 @@
+{
+  "cases": {
+    "ml44m-16384": {
+      "backends": {
+        "akita": {
+          "interactive_log2": -100.792075,
+          "pcs_margin_bits": 0.0,
+          "precommitted": 23,
+          "trace": 29
+        },
+        "flock-fast": {
+          "interactive_log2": -100.789821,
+          "pcs_margin_bits": 1.101168,
+          "precommitted": 23,
+          "trace": 29
+        },
+        "flock-slim": {
+          "interactive_log2": -100.790211,
+          "pcs_margin_bits": 1.192645,
+          "precommitted": 23,
+          "trace": 29
+        },
+        "flock-ud": {
+          "interactive_log2": -100.789496,
+          "pcs_margin_bits": 1.0,
+          "precommitted": 23,
+          "trace": 29
+        },
+        "whir-R": {
+          "interactive_log2": -100.790847,
+          "pcs_margin_bits": 1.169877,
+          "precommitted": 23,
+          "trace": 29
+        },
+        "whir-r2": {
+          "interactive_log2": -100.790317,
+          "pcs_margin_bits": 1.177152,
+          "precommitted": 23,
+          "trace": 29
+        },
+        "whir-r4": {
+          "interactive_log2": -100.791388,
+          "pcs_margin_bits": 1.084939,
+          "precommitted": 23,
+          "trace": 29
+        }
+      },
+      "extra": {
+        "ml_log_kappa0": -100.792234,
+        "ml_sigma_Fp": 160,
+        "ml_sigma_K": 4970
+      },
+      "frontend_log2": -100.792171,
+      "layout": {
+        "L": 26,
+        "b": 14,
+        "n": 17,
+        "n_g": 36,
+        "n_pre": 30,
+        "u": 17,
+        "v": 4,
+        "w": 8
+      }
+    },
+    "ml44m-16384-shared": {
+      "backends": {
+        "akita": {
+          "interactive_log2": -100.792071,
+          "pcs_margin_bits": 0.0,
+          "precommitted": 23,
+          "trace": 28
+        },
+        "flock-fast": {
+          "interactive_log2": -100.789821,
+          "pcs_margin_bits": 1.101168,
+          "precommitted": 23,
+          "trace": 28
+        },
+        "flock-slim": {
+          "interactive_log2": -100.790211,
+          "pcs_margin_bits": 1.192645,
+          "precommitted": 23,
+          "trace": 28
+        },
+        "flock-ud": {
+          "interactive_log2": -100.789468,
+          "pcs_margin_bits": 1.0,
+          "precommitted": 23,
+          "trace": 28
+        },
+        "whir-R": {
+          "interactive_log2": -100.790847,
+          "pcs_margin_bits": 1.169877,
+          "precommitted": 23,
+          "trace": 28
+        },
+        "whir-r2": {
+          "interactive_log2": -100.790317,
+          "pcs_margin_bits": 1.177152,
+          "precommitted": 23,
+          "trace": 28
+        },
+        "whir-r4": {
+          "interactive_log2": -100.791388,
+          "pcs_margin_bits": 1.084939,
+          "precommitted": 23,
+          "trace": 28
+        }
+      },
+      "extra": {
+        "ml_log_kappa0": -100.792234,
+        "ml_sigma_Fp": 160,
+        "ml_sigma_K": 4970,
+        "ordinary_bits": 30801920,
+        "reserved_bits": 4294967296,
+        "seed_grind": 28,
+        "seed_loss": 155007811
+      },
+      "frontend_log2": -100.792171,
+      "layout": {
+        "L": 26,
+        "b": 14,
+        "n": 17,
+        "n_g": 35,
+        "n_pre": 30,
+        "shared_v1": [
+          21,
+          18,
+          6
+        ],
+        "u": 17,
+        "v": 4,
+        "w": 8
+      }
+    },
+    "ml44m-32768-shared": {
+      "backends": {
+        "akita": {
+          "interactive_log2": -99.803444,
+          "pcs_margin_bits": 0.0,
+          "precommitted": 24,
+          "trace": 29
+        },
+        "flock-fast": {
+          "interactive_log2": -99.802239,
+          "pcs_margin_bits": 1.101168,
+          "precommitted": 24,
+          "trace": 29
+        },
+        "flock-slim": {
+          "interactive_log2": -99.802454,
+          "pcs_margin_bits": 1.192645,
+          "precommitted": 24,
+          "trace": 29
+        },
+        "flock-ud": {
+          "interactive_log2": -99.802002,
+          "pcs_margin_bits": 1.0,
+          "precommitted": 24,
+          "trace": 29
+        },
+        "whir-R": {
+          "interactive_log2": -99.802822,
+          "pcs_margin_bits": 1.169877,
+          "precommitted": 24,
+          "trace": 29
+        },
+        "whir-r2": {
+          "interactive_log2": -99.802534,
+          "pcs_margin_bits": 1.177152,
+          "precommitted": 24,
+          "trace": 29
+        },
+        "whir-r4": {
+          "interactive_log2": -99.803095,
+          "pcs_margin_bits": 1.084939,
+          "precommitted": 24,
+          "trace": 29
+        }
+      },
+      "extra": {
+        "ml_log_kappa0": -99.803526,
+        "ml_sigma_Fp": 165,
+        "ml_sigma_K": 5163,
+        "ordinary_bits": 61603840,
+        "reserved_bits": 8589934592,
+        "seed_grind": 29,
+        "seed_loss": 307598771
+      },
+      "frontend_log2": -99.803493,
+      "layout": {
+        "L": 27,
+        "b": 15,
+        "n": 18,
+        "n_g": 36,
+        "n_pre": 31,
+        "shared_v1": [
+          21,
+          18,
+          6
+        ],
+        "u": 18,
+        "v": 4,
+        "w": 8
+      }
+    },
+    "ml44m-8192-shared": {
+      "backends": {
+        "akita": {
+          "interactive_log2": -101.77887,
+          "pcs_margin_bits": 0.0,
+          "precommitted": 22,
+          "trace": 27
+        },
+        "flock-fast": {
+          "interactive_log2": -101.774378,
+          "pcs_margin_bits": 1.101168,
+          "precommitted": 22,
+          "trace": 27
+        },
+        "flock-slim": {
+          "interactive_log2": -101.775151,
+          "pcs_margin_bits": 1.192645,
+          "precommitted": 22,
+          "trace": 27
+        },
+        "flock-ud": {
+          "interactive_log2": -101.773697,
+          "pcs_margin_bits": 1.0,
+          "precommitted": 22,
+          "trace": 27
+        },
+        "whir-R": {
+          "interactive_log2": -101.776419,
+          "pcs_margin_bits": 1.169877,
+          "precommitted": 22,
+          "trace": 27
+        },
+        "whir-r2": {
+          "interactive_log2": -101.775369,
+          "pcs_margin_bits": 1.177152,
+          "precommitted": 22,
+          "trace": 27
+        },
+        "whir-r4": {
+          "interactive_log2": -101.777551,
+          "pcs_margin_bits": 1.169877,
+          "precommitted": 22,
+          "trace": 27
+        }
+      },
+      "extra": {
+        "ml_log_kappa0": -101.779154,
+        "ml_sigma_Fp": 155,
+        "ml_sigma_K": 4780,
+        "ordinary_bits": 30277632,
+        "reserved_bits": 2147483648,
+        "seed_grind": 27,
+        "seed_loss": 78209807
+      },
+      "frontend_log2": -101.779033,
+      "layout": {
+        "L": 25,
+        "b": 13,
+        "n": 17,
+        "n_g": 34,
+        "n_pre": 29,
+        "shared_v1": [
+          21,
+          18,
+          6
+        ],
+        "u": 16,
+        "v": 4,
+        "w": 8
+      }
+    },
+    "reth-26439257": {
+      "backends": {
+        "akita": {
+          "interactive_log2": -102.75241,
+          "pcs_margin_bits": 0.0,
+          "precommitted": 21,
+          "trace": 26
+        },
+        "flock-fast": {
+          "interactive_log2": -102.743863,
+          "pcs_margin_bits": 1.101168,
+          "precommitted": 21,
+          "trace": 26
+        },
+        "flock-slim": {
+          "interactive_log2": -102.746197,
+          "pcs_margin_bits": 1.192645,
+          "precommitted": 21,
+          "trace": 26
+        },
+        "flock-ud": {
+          "interactive_log2": -102.742588,
+          "pcs_margin_bits": 1.0,
+          "precommitted": 21,
+          "trace": 26
+        },
+        "whir-R": {
+          "interactive_log2": -102.747609,
+          "pcs_margin_bits": 1.169877,
+          "precommitted": 21,
+          "trace": 26
+        },
+        "whir-r2": {
+          "interactive_log2": -102.74555,
+          "pcs_margin_bits": 1.177152,
+          "precommitted": 21,
+          "trace": 26
+        },
+        "whir-r4": {
+          "interactive_log2": -102.749828,
+          "pcs_margin_bits": 1.169877,
+          "precommitted": 21,
+          "trace": 26
+        }
+      },
+      "extra": {},
+      "frontend_log2": -102.752737,
+      "layout": {
+        "L": 20,
+        "l_g": 7,
+        "n": 25,
+        "n_g": 33,
+        "n_pre": 28,
+        "u": null,
+        "v": 4,
+        "w": 20
+      }
+    },
+    "reth-26447715": {
+      "backends": {
+        "akita": {
+          "interactive_log2": -102.752397,
+          "pcs_margin_bits": 0.0,
+          "precommitted": 21,
+          "trace": 27
+        },
+        "flock-fast": {
+          "interactive_log2": -102.743606,
+          "pcs_margin_bits": 1.101168,
+          "precommitted": 21,
+          "trace": 27
+        },
+        "flock-slim": {
+          "interactive_log2": -102.74512,
+          "pcs_margin_bits": 1.192645,
+          "precommitted": 21,
+          "trace": 27
+        },
+        "flock-ud": {
+          "interactive_log2": -102.742033,
+          "pcs_margin_bits": 1.0,
+          "precommitted": 21,
+          "trace": 27
+        },
+        "whir-R": {
+          "interactive_log2": -102.747606,
+          "pcs_margin_bits": 1.169877,
+          "precommitted": 21,
+          "trace": 27
+        },
+        "whir-r2": {
+          "interactive_log2": -102.745547,
+          "pcs_margin_bits": 1.177152,
+          "precommitted": 21,
+          "trace": 27
+        },
+        "whir-r4": {
+          "interactive_log2": -102.749825,
+          "pcs_margin_bits": 1.169877,
+          "precommitted": 21,
+          "trace": 27
+        }
+      },
+      "extra": {},
+      "frontend_log2": -102.752734,
+      "layout": {
+        "L": 20,
+        "l_g": 10,
+        "n": 26,
+        "n_g": 34,
+        "n_pre": 28,
+        "u": null,
+        "v": 4,
+        "w": 20
+      }
+    },
+    "slh-endpoint-486": {
+      "backends": {
+        "akita": {
+          "interactive_log2": -114.135905,
+          "pcs_margin_bits": 0.0,
+          "precommitted": 18,
+          "trace": 27
+        },
+        "flock-fast": {
+          "interactive_log2": -110.068747,
+          "pcs_margin_bits": 1.101168,
+          "precommitted": 18,
+          "trace": 27
+        },
+        "flock-slim": {
+          "interactive_log2": -110.322409,
+          "pcs_margin_bits": 1.192645,
+          "precommitted": 18,
+          "trace": 27
+        },
+        "flock-ud": {
+          "interactive_log2": -109.906972,
+          "pcs_margin_bits": 1.0,
+          "precommitted": 18,
+          "trace": 27
+        },
+        "whir-R": {
+          "interactive_log2": -110.830808,
+          "pcs_margin_bits": 1.169877,
+          "precommitted": 18,
+          "trace": 27
+        },
+        "whir-r2": {
+          "interactive_log2": -110.542615,
+          "pcs_margin_bits": 1.177152,
+          "precommitted": 18,
+          "trace": 27
+        },
+        "whir-r4": {
+          "interactive_log2": -111.60894,
+          "pcs_margin_bits": 1.169877,
+          "precommitted": 18,
+          "trace": 27
+        }
+      },
+      "extra": {
+        "keccak_loss": 2923,
+        "lookup_loss": 1045
+      },
+      "frontend_log2": -115.391976,
+      "layout": {
+        "L": 28,
+        "h": 20,
+        "n": 25,
+        "n_g": 34,
+        "n_pre": 25,
+        "shake": true,
+        "u": 29,
+        "v": 9,
+        "w": 12
+      }
+    },
+    "slh-shake-128s-486": {
+      "backends": {
+        "akita": {
+          "interactive_log2": -114.28709,
+          "pcs_margin_bits": 0.0,
+          "precommitted": 18,
+          "trace": 29
+        },
+        "flock-fast": {
+          "interactive_log2": -110.083507,
+          "pcs_margin_bits": 1.101168,
+          "precommitted": 18,
+          "trace": 29
+        },
+        "flock-slim": {
+          "interactive_log2": -110.340023,
+          "pcs_margin_bits": 1.192645,
+          "precommitted": 18,
+          "trace": 29
+        },
+        "flock-ud": {
+          "interactive_log2": -109.879267,
+          "pcs_margin_bits": 1.0,
+          "precommitted": 18,
+          "trace": 29
+        },
+        "whir-R": {
+          "interactive_log2": -110.850637,
+          "pcs_margin_bits": 1.169877,
+          "precommitted": 18,
+          "trace": 29
+        },
+        "whir-r2": {
+          "interactive_log2": -110.558833,
+          "pcs_margin_bits": 1.177152,
+          "precommitted": 18,
+          "trace": 29
+        },
+        "whir-r4": {
+          "interactive_log2": -111.586986,
+          "pcs_margin_bits": 1.084939,
+          "precommitted": 18,
+          "trace": 29
+        }
+      },
+      "extra": {
+        "keccak_loss": 273,
+        "lookup_loss": 1075
+      },
+      "frontend_log2": -116.14708,
+      "layout": {
+        "L": 28,
+        "h": 20,
+        "n": 26,
+        "n_g": 36,
+        "n_pre": 25,
+        "u": 29,
+        "v": 9,
+        "w": 12
+      }
+    }
+  },
+  "live_rows": {
+    "akita": 15,
+    "flock": 102,
+    "whir": 162
+  },
+  "ml": {
+    "44": {
+      "b_max": 20,
+      "m": 20,
+      "statement_bits_log": 15,
+      "w_claims": 10
+    },
+    "44m": {
+      "b_max": 20,
+      "m": 20,
+      "statement_bits_log": 16,
+      "w_claims": 10
+    },
+    "87": {
+      "b_max": 19,
+      "m": 21,
+      "statement_bits_log": 16,
+      "w_claims": 16
+    },
+    "87m": {
+      "b_max": 19,
+      "m": 21,
+      "statement_bits_log": 16,
+      "w_claims": 16
+    }
+  },
+  "profiles": {
+    "akita": {
+      "margin_bits": 0.0,
+      "role_rows": 30
+    },
+    "flock-fast": {
+      "margin_bits": 1.101168,
+      "role_rows": 34
+    },
+    "flock-slim": {
+      "margin_bits": 1.115835,
+      "role_rows": 34
+    },
+    "flock-ud": {
+      "margin_bits": 1.0,
+      "role_rows": 34
+    },
+    "whir-R": {
+      "margin_bits": 1.084939,
+      "role_rows": 36
+    },
+    "whir-r2": {
+      "margin_bits": 1.155328,
+      "role_rows": 36
+    },
+    "whir-r4": {
+      "margin_bits": 1.084939,
+      "role_rows": 36
+    }
+  }
+}

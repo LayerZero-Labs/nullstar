@@ -102,11 +102,29 @@ impl std::fmt::Display for Set {
 pub struct Lane {
     pub set: Set,
     pub b: u8,
+    /// Experimental placement chosen by the program, never the proof.
+    pub shared_trace: bool,
 }
 
 impl Lane {
     pub fn new(set: Set, b: u8) -> Self {
-        Lane { set, b }
+        Lane { set, b, shared_trace: false }
+    }
+
+    pub fn with_shared_trace(mut self) -> Self {
+        self.shared_trace = true;
+        self
+    }
+
+    /// A free aligned block strictly between the Boolean scratch and the
+    /// filter's accepted column. Tests check every canonical matrix entry.
+    pub(crate) fn shared_block(self) -> Option<crate::zkvm::columns::SharedBlock> {
+        use crate::zkvm::columns::{Component, SharedBlock};
+        let (block_log, index) = match self.set {
+            Set::Mldsa44 | Set::Mldsa44Msg => (18, 6),
+            Set::Mldsa87 | Set::Mldsa87Msg => (16, 60),
+        };
+        self.shared_trace.then(|| SharedBlock { owner: Component::W, row_log: self.set.call_log(), block_log, index })
     }
 
     /// The bytes after the digest tag: the set's id, then b, then (only in the fixed-length variant, V17) the message
@@ -115,6 +133,9 @@ impl Lane {
         let mut v = vec![self.set.id(), self.b];
         if self.set.message_bytes() > 0 {
             v.extend_from_slice(&(self.set.message_bytes() as u16).to_le_bytes());
+        }
+        if self.shared_trace {
+            v.extend_from_slice(b"/shared-v1");
         }
         v
     }
@@ -229,6 +250,10 @@ impl LaneWitness {
         of_witness!(self, _v, w => w.bits.concat())
     }
 
+    pub(crate) fn rows_mut(&mut self) -> &mut [Vec<u64>] {
+        of_witness!(self, _v, w => &mut w.bits)
+    }
+
     /// The verdicts, one per record.
     pub fn verdicts(&self) -> Vec<bool> {
         of_witness!(self, _v, w => w.calls.iter().map(|c| c.out).collect())
@@ -261,5 +286,28 @@ impl LanePublic {
     /// claims and δ_V.
     pub fn verify(&self, seed: &[u8; 64], narg: &[u8]) -> Result<(Claims, Vec<K>)> {
         of_set!(self.lane.set, v => v::link::verify_lane(self.b(), seed, narg))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn shared_trace_is_outside_all_canonical_relations() {
+    for set in Set::ALL {
+        let lane = Lane::new(set, 7);
+        let shared = lane.with_shared_trace();
+        assert_ne!(lane.digest_bytes(), shared.digest_bytes());
+        let block = shared.shared_block().unwrap();
+        let free = (block.index << block.block_log)..((block.index + 1) << block.block_log);
+        of_set!(set, v => {
+            // Prime, Keccak, statement, acc and rank are accessed by separate subprotocols.
+            assert!(free.start >= v::f2::F2_REST_BASE && free.end <= v::f2::ACC_BASE);
+            let (circuit, layout) = v::circuit::build();
+            assert!(layout.f2.iter().all(|r| r.end <= free.start));
+            for row in circuit.rows {
+                for form in [row.a, row.b, row.c] {
+                    assert!(form.bits.iter().all(|&i| !free.contains(&(i as usize))));
+                }
+            }
+        });
     }
 }

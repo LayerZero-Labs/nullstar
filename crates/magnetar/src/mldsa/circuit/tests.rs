@@ -456,3 +456,50 @@ fn every_f2_bit_is_determined_by_the_rows() {
     let nt = taint.iter().filter(|&&t| t).count();
     eprintln!("coverage: every Keccak input bit and all {} F2 bits determined in {passes} passes; {nt} bits derived from UseHint's helpers, read only by decompose rows", lay.bits);
 }
+
+#[test]
+fn replay_matches_interpreter() {
+    for seed in [77, 78] {
+        let (pk, mu, mut sig) = signed(seed);
+        for kind in 0..3 {
+            let (pk, mu, tr, msg) = match kind {
+                0 => (pk, mu, reference::tr_of(&pk).0, [0; MSG_BYTES]),
+                1 => {
+                    sig[SIG_BYTES - K] = 255;
+                    (pk, mu, reference::tr_of(&pk).0, [0x33; MSG_BYTES])
+                }
+                _ => {
+                    sig.fill(0);
+                    ([0; PK_BYTES], [0; 64], [0; 64], [0; MSG_BYTES])
+                }
+            };
+            let t = reference::verify_record(&pk, &mu, &tr, &msg, &sig).unwrap();
+            assert_eq!(t.out, kind == 0);
+            let words = prime::witness(&t);
+            let (want, _) = gen(&pk, &mu, &sig, Some(&t), &words, t.out, &Tweak::default());
+            let got = call_bits(&pk, &mu, &sig, &t, &words, t.out);
+            assert!(got == want, "seed {seed}, kind {kind}");
+        }
+    }
+}
+
+#[test]
+fn replay_tile_matches_scalar_on_mixed_calls() {
+    let mut bits = Vec::new();
+    let mut inputs = Vec::new();
+    let mut expected = Vec::new();
+    for i in 0..64 {
+        let (pk, mu, mut sig) = signed(100 + i);
+        if i % 3 == 2 {
+            sig[0] ^= 1;
+        }
+        let x = call(pk, mu, sig);
+        bits.push(initial_bits(&x.pk, &x.mu, &x.sig, Some(&x.t), &x.words, x.t.out));
+        expected.push(call_bits(&x.pk, &x.mu, &x.sig, &x.t, &x.words, x.t.out));
+        inputs.push(x.t.perms);
+    }
+    replay::generate64(&mut bits, &inputs);
+    for (i, (actual, scalar)) in bits.iter().zip(expected).enumerate() {
+        assert!(actual == &scalar, "different witness for call {i}");
+    }
+}

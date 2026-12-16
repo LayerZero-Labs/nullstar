@@ -2,7 +2,8 @@
 //! streamed run, paired proofs verify on both sides of the row merge (ℓ + 3 <= n and not), and forged pair witnesses,
 //! committed consistently and proved by the honest prover's code, are rejected. The single table's general-row prefix
 //! (`mtable::prefix`) on the same runs: the general rows first, in both producers, with and without a pair table, and
-//! a general row forged beyond the prefix is rejected.
+//! a general row forged beyond the prefix is rejected. An M table as large as the trace (ℓ = n) whose general rows
+//! fill it (ℓ_g = ℓ): the proof verifies, and forged M rows and another ℓ or ℓ_g in the statement are rejected.
 
 use super::*;
 use crate::pcs::{hash::DefaultHash, KeyEnv, Pcs, PcsKey};
@@ -102,10 +103,14 @@ struct Keys {
 
 impl Keys {
     fn of(parts: &ProverInputs, tag: &str) -> Keys {
+        Self::for_layout(&parts.slots.pcs, tag)
+    }
+
+    fn for_layout(layout: &crate::pcs::Layout, tag: &str) -> Keys {
         let dir = std::env::temp_dir().join(format!("bj-pair-tests-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let env = KeyEnv { scratch: &dir };
-        let params = B::params(&parts.slots.pcs).unwrap();
+        let params = B::params(layout).unwrap();
         Keys { pk: B::prover_key(&params, &env).unwrap(), vk: B::verifier_key(&params, &env).unwrap(), dir }
     }
 }
@@ -180,15 +185,15 @@ fn paired_proofs_verify_on_both_sides_of_the_row_merge() {
     }
 }
 
-/// A witness built from the run's cycles with the given single τ (padded) and τ′, committed consistently: mcov the
-/// parity of the multiset τ ∪ τ′ (as the honest coverage is), the CPU planes, the single table's rows at τ, P.T from
-/// τ′, and G packed from them.
+/// A witness built from the run's cycles with the given single τ (padded) and τ′ (empty: no pair table), committed
+/// consistently: mcov the parity of the multiset τ ∪ τ′ (as the honest coverage is), the CPU planes, the single table's
+/// rows at τ, P.T from τ′, and G packed from them.
 struct Forged {
     cpu: CpuWitness,
     mplanes: Planes,
     tau: Vec<u32>,
-    ptau: Vec<u32>,
-    pplanes: Planes,
+    /// τ′ and P.T; none without a pair table.
+    pair: Option<(Vec<u32>, Planes)>,
     slots: SlotWitness,
 }
 
@@ -206,15 +211,18 @@ impl Forged {
         let mut m = m_table_of(&parts.circuits, &cpu.planes(), tau, l_g, |_, t| cycles[t]).unwrap();
         edit(&mut m);
         let mplanes = m.planes(&parts.circuits.m);
-        let pplanes = planes_of(&ptau);
-        let mw = MWitness { mplanes: &mplanes, tau: &m.tau, pair: Some(PairWitness { tau: &ptau, planes: &pplanes }) };
+        let pair = (!ptau.is_empty()).then(|| {
+            let pplanes = planes_of(&ptau);
+            (ptau, pplanes)
+        });
+        let mw = MWitness { mplanes: &mplanes, tau: &m.tau, pair: pair.as_ref().map(|(tau, planes)| PairWitness { tau, planes }) };
         let slots = SlotWitness::for_program(&parts.slots.g, &parts.circuits, &cpu, &mw, None, None);
-        Forged { cpu, mplanes, tau: m.tau, ptau, pplanes, slots }
+        Forged { cpu, mplanes, tau: m.tau, pair, slots }
     }
 
     /// The honest prover's code on this witness: its NARG, or its refusal (an error or a panic).
     fn prove(&self, parts: &ProverInputs, keys: &Keys) -> Result<Vec<u8>> {
-        let m = MWitness { mplanes: &self.mplanes, tau: &self.tau, pair: Some(PairWitness { tau: &self.ptau, planes: &self.pplanes }) };
+        let m = MWitness { mplanes: &self.mplanes, tau: &self.tau, pair: self.pair.as_ref().map(|(tau, planes)| PairWitness { tau, planes }) };
         let wit = WitnessJ { cpu: &self.cpu, table: &parts.table, m, ram: &parts.ram_w, advice: &parts.advice_w, program: &parts.program_w, slots: &self.slots, mldsa: None };
         match catch_unwind(AssertUnwindSafe(|| e2e::prove::<B>(&keys.pk, &parts.public(), &wit, self.slots.words.clone(), Vec::new()))) {
             Ok(proved) => proved.map(|(narg, _)| narg),
@@ -428,4 +436,87 @@ fn a_general_row_beyond_the_prefix_is_rejected() {
         assert_eq!((z.r, z.c1, z.c2, z.c3, z.c4), (0, 0, 0, 0, 0));
     });
     rejected("a DIVU row beyond the prefix, R and the chains zeroed", &parts, &keys, &forged);
+}
+
+/// ℓ = n with the whole table as the general-row prefix (rv64m.md M4, J10.2: n_G = n + 10, N = 2^(n+3)): 10,240
+/// iterations of eight general M operations (MULH, MULHSU, DIV, DIVU, REM, REMU, DIVW, REMW: rd x10..x17) and a MUL
+/// (rd x18), all on the negative x2 = 0x8765_4321·2^32 and x1 = 1, 2, … (never zero), 12 cycles each: 92,160 M cycles
+/// among about 122,900 at n = N_MIN = 17, so ℓ = 17 = n, and 81,920 general rows (more than T/2), so ℓ_g = 17 = ℓ. No
+/// MULHU: nothing pairs.
+fn whole_prefix_body() -> Vec<u32> {
+    let mut w = vec![i(0x13, 0, 1, 0, 1)];
+    w.extend(load_u32(2, 0x8765_4321));
+    w.push(i(0x13, 1, 2, 2, 32));
+    w.extend(load_u32(5, 10_240));
+    let general = [(0x33, 1), (0x33, 2), (0x33, 4), (0x33, 5), (0x33, 6), (0x33, 7), (0x3b, 4), (0x3b, 6)];
+    for (k, &(opcode, f3)) in general.iter().enumerate() {
+        w.push(r(opcode, f3, 1, 10 + k as u32, 2, 1));
+    }
+    w.extend([mul(18, 2, 1), i(0x13, 0, 1, 1, 1), i(0x13, 0, 5, 5, -1), b(1, 5, 0, -4 * 11)]);
+    w.push(r(0x33, 0, 0, 7, 18, 0)); // x7 = x18
+    w
+}
+
+/// ℓ = n end to end with real M rows and the whole table as the general-row prefix ([`whole_prefix_body`]): the
+/// honest proof verifies. Rejected, each forgery committed consistently and proved by the honest prover's code (or
+/// refused by it), its carries recomputed (the M6 rows still hold, the product relation fails): the first MULH row's
+/// low half Q off by one bit, and the last DIV row's remainder R off by one bit with z_R recomputed (a general row in
+/// the prefix's upper half, rows 2^(n−1) and up, which only ℓ_g = n holds). Rejected by the verifier: the honest
+/// NARG under another ℓ or ℓ_g in the statement's parameter set (ℓ = n − 1 at either prefix; ℓ = n + 1, which the M
+/// block's check refuses; ℓ = n at ℓ_g = n − 1 and at ℓ_g = L_G_MIN), each with the slots of that parameter set, under
+/// the proof's PCS key and under the key of that parameter set's layout. Each of them has n_G = n + 9 or n + 11 here:
+/// ℓ = ℓ_g = n is the only parameter set of this proof's layout, so the commitment binds them all.
+#[test]
+fn an_m_table_as_large_as_the_trace_with_every_row_in_the_prefix() {
+    let (parts, facts, run) = assembled(&whole_prefix_body(), true);
+    let cycles = run.unwrap().cycles;
+    let n = facts.n;
+    assert_eq!((n, facts.l, facts.l_g, facts.lp), (crate::pcs::N_MIN, n, n, NO_TABLE), "ℓ = ℓ_g = n");
+    let m_cycles = cycles.iter().filter(|c| c.mop != 0).count();
+    let general = cycles.iter().filter(|c| is_general_mop(c.mop)).count();
+    assert_eq!((m_cycles, general), (92_160, 81_920));
+    assert!(general > 1 << (n - 1), "more general rows than half the trace");
+    let g = &parts.slots.g;
+    assert_eq!((g.l, g.l_g, g.n_g, g.log_carriers()), (n, n, n + 10, n + 3), "J10.2: n_G = n + 10");
+    let keys = Keys::of(&parts, "l-eq-n");
+    let narg = prove_verify(&parts, &keys);
+    let tau = parts.tau.clone();
+    let cycles_ref = &cycles;
+    let is = |op: MOp| move |&t: &u32| cycles_ref[t as usize].mop == 1 << op.mop_bit();
+    // A row's M6 hints as committed: z_R and ov in the top bits of C1 and C2.
+    let hints = |h: &MRow| (h.c1 >> 63 == 1, h.c2 >> 63 == 1);
+
+    // Control: the honest τ rebuilt here is the parts' witness, and proves the same bytes.
+    let honest = Forged::new(&parts, &cycles, tau.clone(), Vec::new());
+    assert_eq!(honest.slots.words, parts.slots_w.words);
+    assert_eq!(honest.prove(&parts, &keys).unwrap(), narg);
+
+    let at = tau.iter().position(is(MOp::Mulh)).unwrap();
+    let forged = Forged::edited(&parts, &cycles, tau.clone(), Vec::new(), facts.l_g, |m| {
+        let h = m.rows[at];
+        let (zr, ov) = hints(&h);
+        m.rows[at] = complete_row(MOp::Mulh, h.x, h.y, h.w, h.cc, h.q ^ 1, h.r, zr, ov, h.t);
+    });
+    rejected("(ℓ = n) a MULH row's low half off by one bit", &parts, &keys, &forged);
+    let at = tau.iter().rposition(is(MOp::Div)).unwrap();
+    assert!(at >= 1 << (n - 1), "the last DIV row is in the prefix's upper half");
+    let forged = Forged::edited(&parts, &cycles, tau.clone(), Vec::new(), facts.l_g, |m| {
+        let h = m.rows[at];
+        let (_, ov) = hints(&h);
+        m.rows[at] = complete_row(MOp::Div, h.x, h.y, h.w, h.cc, h.q, h.r ^ 1, h.r ^ 1 == 0, ov, h.t);
+    });
+    rejected("(ℓ = n) the last DIV row's R off by one bit", &parts, &keys, &forged);
+
+    for (l, l_g) in [(n - 1, n - 1), (n - 1, L_G_MIN), (n + 1, n + 1), (n, n - 1), (n, L_G_MIN)] {
+        let params = ProofParams { l, l_g, ..parts.params };
+        let slots = SlotLayout::for_program::<B>(&parts.key, &params, &parts.statement).unwrap();
+        assert_ne!(slots.pcs, parts.slots.pcs, "(ℓ, ℓ_g) = ({l}, {l_g}): another layout");
+        let public = PublicJ { params: &params, slots: &slots, ..parts.public() };
+        let own = Keys::for_layout(&slots.pcs, "l-eq-n-other");
+        for (whose, vk) in [("the proof's", &keys.vk), ("its layout's", &own.vk)] {
+            let v = e2e::verify_unadmitted::<B>(vk, &public, None, &narg);
+            assert!(v.is_err(), "(ℓ = n) the statement's (ℓ, ℓ_g) = ({l}, {l_g}) under {whose} PCS key: ACCEPTED");
+            eprintln!("(ℓ = n) the statement's (ℓ, ℓ_g) = ({l}, {l_g}), n_G = {}, under {whose} PCS key: {}", slots.g.n_g, v.unwrap_err());
+        }
+    }
 }

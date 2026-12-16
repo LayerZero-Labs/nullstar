@@ -27,6 +27,19 @@ pub struct TableJ {
     pub digest: [u8; 32],
     pub(crate) modules: Vec<super::modules::Table>,
     rows: Vec<RowJ>,
+    // Only populated by the checked full-mode ELF builder. Neither this
+    // binding nor the rows can be supplied by a proof or edited by a caller.
+    full: Option<Box<FullImage>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FullImage {
+    image_digest: [u8; 32],
+    row_digest: [u8; 32],
+    modules: Vec<super::modules::Table>,
+    words: Vec<u64>,
+    config: crate::zkvm::jolt_eei::layout::MemConfig,
+    text: (u64, u64, u64),
 }
 
 impl TableJ {
@@ -122,18 +135,63 @@ impl TableJ {
             ops,
             digest: [0; 32],
             modules,
+            full: None,
             rows,
         };
         t.digest = t.compute_digest();
         premises::check(&t)?;
         premises::check_placement(&t, &pl, &ctx)?;
         premises::check_entry(&t, image.entry, image.text_start, image.text_end, &starts)?;
+        if record.mode == super::params::ProgramMode::Full {
+            if record.config.program_size != image.program_size()
+                || crate::zkvm::jolt_eei::layout::Layout::new(&record.config).ok() != Some(record.layout)
+            {
+                return Err(Refusal { row: "J9.2", why: "inconsistent full-program image layout".into() });
+            }
+            let starts_digest = starts.digest(t.j_g).map_err(|why| Refusal { row: "J9.2", why })?;
+            let mut digest = crate::zkvm::statement::program_image_digest(
+                &super::keygen::runtime_bytes(record), image.text_start, image.text_end, image.entry, &starts_digest,
+            );
+            if !t.modules.is_empty() {
+                let profile = super::modules::instance(digest, &t.modules);
+                digest = crate::zkvm::statement::digest_framed(b"nullstar/module-program/v1", &[&profile, &t.digest]);
+            }
+            // The full-mode limit above bounds this copy to 8192 words.
+            // Committed programs keep only their existing PCS commitment.
+            t.full = Some(Box::new(FullImage {
+                image_digest: digest,
+                row_digest: t.digest,
+                modules: t.modules.clone(),
+                words: super::program_slot::image_words(image),
+                config: record.config,
+                text: (image.text_start, image.text_end, image.entry),
+            }));
+        }
         Ok((t, starts))
     }
 
+    pub(super) fn full_digest(&self) -> Option<[u8; 32]> {
+        self.full.as_ref().map(|image| image.image_digest)
+    }
+
+    /// Match both sources of the verifier's public program data against
+    /// the same ELF-derived table. Check even the unused Img' padding.
+    pub(super) fn matches_full_image(&self, key: &super::params::ProgramKey, img: &[u64], start: usize) -> bool {
+        let Some(full) = &self.full else { return false };
+        let Some(end) = start.checked_add(full.words.len()).filter(|&end| end <= img.len()) else {
+            return false;
+        };
+        key.image_digest == Some(full.image_digest)
+            && key.config == full.config
+            && (key.text_start, key.text_end, key.entry) == full.text
+            && self.digest == full.row_digest && self.modules == full.modules
+            && img[start..end] == full.words
+            && img[..start].iter().chain(&img[end..]).all(|&word| word == 0)
+    }
+
     /// The table digest: SHA-256 over u64_le(w_f), then every row in index order as its W vector at w_pc (4 × u64 LE)
-    /// and its selectors q_kind, q_ld, q_st (one byte each). Not a transcript input (the full-mode
-    /// key binds the image and the start map, J4.2); pinned per external ELF by `tests/j4b1_table.rs`.
+    /// and its selectors q_kind, q_ld, q_st (one byte each). The optional module profiles bind this
+    /// digest in addition to the image and start map. Pinned per external ELF by `tests/j4b1_table.rs`.
     /// On a pool worker ([`parallel`]) the rows' bytes are laid out in parallel, [`DIGEST_BATCH`] rows at a time into one
     /// buffer, and each batch is hashed in order; elsewhere they are hashed a row at a time. The same bytes either way.
     fn compute_digest(&self) -> [u8; 32] {
@@ -188,6 +246,7 @@ impl TableJ {
             ops,
             digest: [0; 32],
             modules: Vec::new(),
+            full: None,
             rows,
         }
     }
@@ -561,7 +620,7 @@ mod tests {
     }
 
     fn table_of(w_f: u32, rows: Vec<RowJ>, j_g: u64, r_pool: u64) -> TableJ {
-        TableJ { w_f, j_g, r_pool, ops: 0, digest: [0; 32], rows, modules: Vec::new() }
+        TableJ { w_f, j_g, r_pool, ops: 0, digest: [0; 32], rows, modules: Vec::new(), full: None }
     }
 
     /// The batched digest is the streamed one at the batch boundaries (and below the parallel size), on a pool worker

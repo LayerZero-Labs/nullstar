@@ -6,7 +6,7 @@ from pathlib import Path
 from gen_review_elfs import MC, R, make
 
 
-def generate(out, count, duplicate=False, control=False, padding_stores=False):
+def generate(out, count, duplicate=False, control=False, padding_stores=False, shake_words=0):
     calls = count * (2 if duplicate else 1)
     config = dict(MC, max_input_size=0, max_output_size=32,
                   max_untrusted_advice_size=512 << (calls - 1).bit_length())
@@ -29,7 +29,13 @@ def generate(out, count, duplicate=False, control=False, padding_stores=False):
                 a.ld("t1", offset, "a0")
                 a.sd("t1", offset, "a2")
             # Distinct address, repeated input, and rd aliases rs1.
-            a.r(1, 0, R["a2"], 2, R["a2"], 0x0B)
+            if shake_words == 6:
+                # The split form reads the last two words from rs2 before
+                # overwriting that register with the result pointer.
+                a.addi("t2", "a0", 48)
+                a.r(125, R["t2"], R["a2"], 2, R["t2"], 0x0B)
+            else:
+                a.r({0: 1, 8: 126, 10: 127}[shake_words], 0, R["a2"], 2, R["a2"], 0x0B)
         if cpu_only:
             # Match the 30-row call. Read the same 25 RAM words and consume
             # the prefilled output. This control proves only CPU execution.
@@ -72,7 +78,11 @@ if __name__ == "__main__":
     parser.add_argument("--duplicate", action="store_true")
     parser.add_argument("--cpu-control", action="store_true")
     parser.add_argument("--padding-stores", action="store_true")
+    parser.add_argument("--shake-words", type=int, choices=[0, 6, 8, 10], default=0,
+                        help="replace the discarded duplicate by a padded short SHAKE block (6 means 6+2)")
     args = parser.parse_args()
+    if args.shake_words and not args.duplicate:
+        parser.error("--shake-words needs --duplicate")
     if not 1 <= args.hashes * (2 if args.duplicate else 1) <= 2**20:
         parser.error("the guest I/O window fits 1 to 1048576 calls with this layout")
-    generate(args.out, args.hashes, args.duplicate, args.cpu_control, args.padding_stores)
+    generate(args.out, args.hashes, args.duplicate, args.cpu_control, args.padding_stores, args.shake_words)

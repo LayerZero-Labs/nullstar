@@ -10,6 +10,26 @@ use crate::zkvm::statement::digest_framed;
 pub enum Module {
     KeccakShout = 4,
     KeccakCheckedStore = 5,
+    KeccakGkrShout = 6,
+    KeccakGkrCheckedStore = 7,
+    KeccakGkrShake = 8,
+}
+
+impl Module {
+    pub fn shout(self) -> bool {
+        matches!(
+            self,
+            Self::KeccakShout | Self::KeccakGkrShout | Self::KeccakGkrShake
+        )
+    }
+
+    #[cfg(feature = "pcs-flock")]
+    pub(crate) fn gkr(self) -> bool {
+        matches!(
+            self,
+            Self::KeccakGkrShout | Self::KeccakGkrCheckedStore | Self::KeccakGkrShake
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +123,9 @@ pub(crate) fn layout<B: crate::pcs::Pcs>(
     use super::{keccak_shout, params::Refusal, slots::committed_log};
     use crate::pcs::{Layout, Lifetime, Role, TRACE};
     let order = if let Some(t) = keccak_shout::descriptor(p) {
+        if t.module.gkr() {
+            return Ok(slots);
+        }
         let log = t.log_entries as usize;
         vec![
             (keccak_shout::ROUND_TAIL as usize, 6 + log),

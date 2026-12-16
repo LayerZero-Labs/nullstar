@@ -78,6 +78,7 @@
 pub mod design_a;
 pub mod field;
 mod prove;
+pub(crate) mod quadratic;
 mod verify;
 
 pub use field::{Fp, P};
