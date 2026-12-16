@@ -13,10 +13,7 @@ name = "magnetar"
 akita-algebra = { workspace = true, optional = true }
 akita-types = { workspace = true, optional = true }
 nullstar-composition = { workspace = true }
-nullstar-pcs = { workspace = true }
-nullstar-pcs-akita = { workspace = true, optional = true }
-nullstar-pcs-flock = { workspace = true, optional = true }
-nullstar-pcs-whir = { workspace = true, optional = true }
+nullstar-pcs-registry.workspace = true
 nullstar-transcript = { workspace = true }
 
 [dev-dependencies]
@@ -32,9 +29,9 @@ tempfile = { workspace = true }
 [features]
 default = ["pcs-akita", "pcs-whir", "pcs-flock"]
 keccak = ["nullstar-composition/keccak"]
-pcs-akita = ["dep:akita-algebra", "dep:akita-types", "dep:nullstar-pcs-akita", "nullstar-composition/pcs-akita", "nullstar-pcs/pcs-akita"]
-pcs-flock = ["dep:nullstar-pcs-flock", "nullstar-composition/pcs-flock", "nullstar-pcs/pcs-flock", "keccak"]
-pcs-whir = ["dep:nullstar-pcs-whir", "nullstar-composition/pcs-whir", "nullstar-pcs/pcs-whir"]
+pcs-akita = ["dep:akita-algebra", "dep:akita-types", "nullstar-pcs-registry/pcs-akita", "nullstar-composition/pcs-akita"]
+pcs-flock = ["nullstar-pcs-registry/pcs-flock", "nullstar-composition/pcs-flock", "keccak"]
+pcs-whir = ["nullstar-pcs-registry/pcs-whir", "nullstar-composition/pcs-whir"]
 testkit = ["nullstar-composition/testkit"]
 
 [[test]]

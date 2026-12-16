@@ -50,14 +50,14 @@ nullstar-pcs-akita = { workspace = true }
 nullstar-pcs-flock = { workspace = true }
 nullstar-pcs-whir = { workspace = true }
 nullstar-runtime = { workspace = true, features = ["test-support"] }
-nullstar-sdk = { workspace = true }
+nullstar-pcs-registry = { workspace = true }
 nullstar-testkit = { workspace = true }
 nullstar-witness = { workspace = true, features = ["test-support"] }
 
 [features]
 default = ["pcs-akita", "pcs-whir", "pcs-flock"]
 keccak = ["nullstar-keccak/compact"]
-pcs-akita = ["nullstar-sdk/pcs-akita", "nullstar-mldsa/pcs-akita"]
-pcs-flock = ["nullstar-sdk/pcs-flock", "nullstar-mldsa/pcs-flock", "keccak"]
-pcs-whir = ["nullstar-sdk/pcs-whir", "nullstar-mldsa/pcs-whir"]
+pcs-akita = ["nullstar-pcs-registry/pcs-akita", "nullstar-mldsa/pcs-akita"]
+pcs-flock = ["nullstar-pcs-registry/pcs-flock", "nullstar-mldsa/pcs-flock", "keccak"]
+pcs-whir = ["nullstar-pcs-registry/pcs-whir", "nullstar-mldsa/pcs-whir"]
 testkit = ["dep:nullstar-testkit"]

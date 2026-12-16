@@ -1630,11 +1630,11 @@ dependencies = [
  "nullstar-pcs",
  "nullstar-pcs-akita",
  "nullstar-pcs-flock",
+ "nullstar-pcs-registry",
  "nullstar-pcs-whir",
  "nullstar-polynomial",
  "nullstar-riscv",
  "nullstar-runtime",
- "nullstar-sdk",
  "nullstar-shout",
  "nullstar-spartan",
  "nullstar-sumcheck",
@@ -1838,6 +1838,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nullstar-pcs-registry"
+version = "0.1.0"
+dependencies = [
+ "nullstar-pcs",
+ "nullstar-pcs-akita",
+ "nullstar-pcs-flock",
+ "nullstar-pcs-whir",
+]
+
+[[package]]
 name = "nullstar-pcs-whir"
 version = "0.1.0"
 dependencies = [
@@ -1903,9 +1913,7 @@ dependencies = [
  "libc",
  "nullstar-composition",
  "nullstar-pcs",
- "nullstar-pcs-akita",
- "nullstar-pcs-flock",
- "nullstar-pcs-whir",
+ "nullstar-pcs-registry",
  "nullstar-transcript",
  "rayon",
  "serde_json",

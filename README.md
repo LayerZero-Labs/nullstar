@@ -316,10 +316,10 @@ push branches here because their PRs can change the workflow before merge.
 | `crates/primitives` | Fields, polynomials, transcript and runtime |
 | `crates/vm` | RISC-V types, executor, circuit and witness |
 | `crates/protocols` | Sumcheck, FpCheck, BitZ, Spartan, Twist, Shout and Mosaic |
-| `crates/pcs` | Commitment interface and independent Akita, WHIR and Flock implementations |
+| `crates/pcs` | Commitment interface, backend registry and independent Akita, WHIR and Flock implementations |
 | `crates/arguments` | CPU, multiplication, Keccak and ML-DSA arguments |
 | `crates/composition` | Guest adapters, proof plan, transcript schedule, prover and verifier |
-| `crates/magnetar` | Public SDK (`nullstar-sdk`, imported as `magnetar`), backend selection and integration tests |
+| `crates/magnetar` | Public SDK (`nullstar-sdk`, imported as `magnetar`) and integration tests |
 | `crates/cli` | Command-line tools and benchmarks |
 | `crates/testkit` | Shared test fixtures |
 | `specs/nullstar` | the protocol specification |

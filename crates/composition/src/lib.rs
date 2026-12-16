@@ -27,7 +27,7 @@ pub mod subprotocols {
 pub mod pcs {
     pub use nullstar_pcs::*;
     #[cfg(test)]
-    pub use magnetar::pcs::select::*;
+    pub use nullstar_pcs_registry::select::*;
     #[cfg(all(test, feature="pcs-flock"))]
     pub use nullstar_pcs_flock::flock;
     #[cfg(all(test, feature="pcs-whir"))]
@@ -38,7 +38,7 @@ pub mod pcs {
     mod robustness;
 }
 #[cfg(test)]
-pub use magnetar::with_default_pcs;
+pub use nullstar_pcs_registry::with_default_pcs;
 #[cfg(test)]
 mod paired;
 #[cfg(all(test,feature="pcs-flock"))]

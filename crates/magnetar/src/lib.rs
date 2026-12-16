@@ -25,3 +25,5 @@ pub mod mldsa {
     expose_set!(v87);
     expose_set!(v87m);
 }
+
+pub use nullstar_pcs_registry::with_default_pcs;

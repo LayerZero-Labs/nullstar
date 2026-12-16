@@ -22,7 +22,8 @@ ALLOWED = {
     **{name: PRIMITIVES | PROTOCOLS | ARGUMENTS | {"pcs", "riscv", "circuit", "witness"}
        for name in ARGUMENTS},
     "composition": PRIMITIVES | VM | PROTOCOLS | ARGUMENTS | {"pcs"},
-    "sdk": BACKENDS | {"composition", "pcs", "transcript"},
+    "pcs-registry": BACKENDS | {"pcs"},
+    "sdk": {"composition", "pcs-registry", "transcript"},
     "cli": {"sdk"},
     "testkit": {"transcript"},
 }
