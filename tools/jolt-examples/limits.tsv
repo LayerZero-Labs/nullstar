@@ -31,7 +31,6 @@ const	src/zkvm/prover/mod.rs	TEMP_START	40	encoding	J4.4 register-cell map (J3.1
 const	src/zkvm/prover/mod.rs	W_F_MAX	29	limit	J14.1 Π2: w_f <= 29 (window <= 1 GiB)
 const	src/zkvm/prover/mod.rs	W_F_MIN	8	limit	J14.1 Π2: 8 <= w_f
 const	src/zkvm/prover/stage/definition_layers.rs	DL_A	[Segment::RamAddr]	label	J13.2/J13.3: DL-A/B/C stage tags and claim lists (J4k)
-const	src/zkvm/prover/stage/definition_layers.rs	DL_B	[Segment::Xa,Segment::B]	label	J13.2/J13.3: DL-A/B/C stage tags and claim lists (J4k)
 const	src/zkvm/prover/stage/definition_layers.rs	DL_C	[Segment::Ra1,Segment::Ra2,Segment::Wa,Segment::ModeGuard,Segment::StaticCause]	label	J13.2/J13.3: DL-A/B/C stage tags and claim lists (J4k)
 const	src/zkvm/prover/stage/multiplication.rs	DL_M1	[Segment::MP,Segment::MPp,Segment::MHi,Segment::MYn]	label	J13.3: the RV64IMAC protocol's M-block claim lists (DL-M1, DL-M2), kind 1 unchanged
 const	src/zkvm/prover/stage/multiplication.rs	DL_M2	[Segment::MA,Segment::MB,Segment::MLo,Segment::ME,Segment::MSg]	label	J13.3: the RV64IMAC protocol's M-block claim lists (DL-M1, DL-M2), kind 1 unchanged
@@ -215,3 +214,14 @@ const	src/zkvm/prover/keccak_shout/lane.rs	SESSION	jolt_transcript::protocol_tag
 const	src/zkvm/prover/keccak_shout/lookup.rs	LABEL	b"nullstar/keccak-shout/ordinary-loads/v1"	label	security report §sec:keccak-profile (experimental compact Keccak table): the transcript label of the Shout lookup that binds a call's 25 ordinary loads to its table entry
 const	src/zkvm/prover/stage/keccak_lookup.rs	PORTS	[Segment::Rv1,Segment::Rv2,Segment::Wv]	label	security report §sec:keccak-profile (experimental compact Keccak table): the register Twist ports whose claims the Keccak lookup stage reduces with its lookup claims
 const	src/zkvm/prover/stage/keccak_lookup.rs	TAG	"keccak_lookup"	label	security report §sec:keccak-profile (experimental compact Keccak table): the Keccak lookup stage's pool tag
+const	src/zkvm/prover/keccak_shout.rs	SHAKE_TAG	0x4b53_484b	encoding	keccak_shout::call_tag selects this advice-row immediate for KeccakGkrShake
+const	src/zkvm/prover/keccak_shout/endpoint.rs	LABEL	b"nullstar/keccak-endpoints/rounds/v1"	label	endpoint::prove and verify label the Keccak permutation rounds
+const	src/zkvm/prover/keccak_shout/endpoint.rs	PADDING	b"nullstar/keccak-endpoints/padding/v1"	label	endpoint::prove and verify label the zero-padding claims for lanes 25 through 31
+const	src/zkvm/prover/keccak_shout/lane.rs	ENDPOINT_FORK	b"nullstar/keccak-endpoints/fork/v1"	label	keccak_shout/lane.rs uses this fork label for the Keccak endpoint proof
+const	src/zkvm/prover/keccak_shout/lane.rs	ENDPOINT_SESSION	jolt_transcript::protocol_tag(b"nullstar/keccak-gkr/lane/v1")	label	keccak_shout/lane.rs uses this session tag for the Keccak endpoint transcript
+const	src/zkvm/prover/keccak_shout/lookup.rs	BLOCKS	[(8,1),(10,1),(12,2),(16,4)]	layout	lookup::Suffix partitions lanes 8 through 31 into aligned blocks by start and log size
+const	src/zkvm/prover/keccak_shout/lookup.rs	SHAKE_LABEL	b"nullstar/keccak-shout/shake-blocks/v1"	label	keccak_shout/lookup.rs labels the SHAKE block lookup
+bound	src/zkvm/prover/keccak_shout.rs	1 << 63	1	encoding	Security report, Endpoint Keccak and the SHAKE suffix. read_input sets the final padding bit in word 16
+bound	src/zkvm/prover/keccak_shout/endpoint.rs	1 << 21	1	impl	endpoint::prove enables state checkpoints above this number of physical copies
+bound	src/zkvm/prover/keccak_shout/endpoint.rs	1 == n	1	impl	endpoint::prove checks used + 1 == n to detect a single trailing copy
+bound	src/zkvm/prover/keccak_shout/lookup.rs	1 << 63	1	encoding	Security report, Endpoint Keccak and the SHAKE suffix. Suffix::new folds the final padding bit in word 16
