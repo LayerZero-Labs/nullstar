@@ -68,11 +68,20 @@ jobs:
         run: |
           package=$(cargo pkgid --locked)
           artifacts="$RUNNER_TEMP/check.jsonl"
+          cargo_log="$RUNNER_TEMP/check.log"
           check_targets() {
             echo "::group::cargo check $*"
-            cargo check --locked --message-format=json "$@" | tee "$artifacts" |
-              jq -r 'select(.reason == "compiler-message") | .message.rendered'
+            # Cargo sends its own warnings to stderr and rustc diagnostics to stdout.
+            local status=0
+            cargo check --locked --color never --message-format=json "$@" > "$artifacts" 2> "$cargo_log" || status=$?
+            cat "$cargo_log"
+            jq -r 'select(.reason == "compiler-message") | .message.rendered' "$artifacts"
             echo "::endgroup::"
+            if (( status != 0 )); then exit "$status"; fi
+            if grep -q '^warning:' "$cargo_log"; then
+              echo "::error::Cargo warnings in cargo check $*"
+              exit 1
+            fi
             if ! jq -es '
               def flock_avx512:
                 .code.code == "unused_imports" and
@@ -106,15 +115,20 @@ jobs:
       # macros, which do run here, and a target directory of its own keeps the native builds above.
       - name: cargo check and clippy for x86-64 with AVX-512 VBMI and GFNI
         env:
+          CARGO_TERM_COLOR: never
           RUSTFLAGS: -C target-cpu=x86-64-v3 -C target-feature=+avx512f,+avx512bw,+avx512vbmi,+gfni,+pclmulqdq,+vpclmulqdq
           CARGO_TARGET_DIR: target/gfni
         run: |
-          cargo check --locked --all-targets --features testkit --target x86_64-unknown-linux-gnu 2>&1 | tee /tmp/check-gfni.log
-          if grep -q '^warning' /tmp/check-gfni.log; then
+          target=x86_64-unknown-linux-gnu
+          log="$RUNNER_TEMP/check-gfni.log"
+          cargo check --locked --lib --bins --target "$target" 2>&1 | tee "$log"
+          cargo check --locked --all-targets --features testkit --target "$target" 2>&1 | tee -a "$log"
+          if grep -q '^warning' "$log"; then
             echo "::error::warnings in the GFNI build"
             exit 1
           fi
-          cargo clippy --locked --all-targets --features testkit --target x86_64-unknown-linux-gnu
+          cargo clippy --locked --lib --bins --target "$target"
+          cargo clippy --locked --all-targets --features testkit --target "$target"
 
   # The README's plain release build on x86-64, for the Portability gate.
   portability-ubuntu:
