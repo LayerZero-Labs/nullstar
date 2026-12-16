@@ -14,8 +14,8 @@ use super::*;
 /// Releasing costs that encode at the opening and saves the codeword's memory through the whole PIOP. The default
 /// ([`Residency::Keep`]) keeps every slot: wherever the proof fits in memory that is the fastest, and the slot's share
 /// of the memory does not tell whether it fits (the rest of the prover's peak decides as much). [`Residency::Auto`]
-/// releases the per-proof slots whose words and codeword take a large share of the machine's memory, for a machine
-/// where keeping them would put every later phase under memory pressure.
+/// releases the per-proof slots whose words and codeword take a large share of the memory the prover may use, for a
+/// machine where keeping them would put every later phase under memory pressure.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Residency {
     /// Keep every slot's codeword and words.
@@ -23,14 +23,15 @@ pub enum Residency {
     Keep,
     /// Release every slot's codeword and words.
     Release,
-    /// Release the per-proof slots whose words and codeword take at least [`AUTO_SHARE`] of the physical memory; keep
-    /// the rest. A precommitment is kept, so one commitment can be issued to many proofs
-    /// (`prover::slots::PrecommitmentCache`).
+    /// Release the per-proof slots whose words and codeword take at least [`AUTO_SHARE`] of the memory the prover may
+    /// use ([`usable_memory`]: the physical memory, or a cgroup's limit below it); keep the rest. A precommitment is
+    /// kept, so one commitment can be issued to many proofs (`prover::slots::PrecommitmentCache`).
     Auto,
 }
 
-/// [`Residency::Auto`]'s threshold, a fraction of the physical memory: 1/4. On a 64 GiB machine a trace slot of 2^28
-/// carriers (21.5 GB of words and rate-1/4 codeword) is released and one of 2^27 (10.7 GB) is kept.
+/// [`Residency::Auto`]'s threshold, a fraction of the memory the prover may use: 1/4. On a 64 GiB machine, or a
+/// container limited to 64 GiB on a larger host, a trace slot of 2^28 carriers (21.5 GB of words and rate-1/4
+/// codeword) is released and one of 2^27 (10.7 GB) is kept.
 pub const AUTO_SHARE: (u64, u64) = (1, 4);
 
 /// The bytes a kept slot holds between its commitment and its opening: its words and its codeword.
@@ -45,13 +46,68 @@ fn physical_memory() -> Option<u64> {
     (pages > 0 && size > 0).then(|| pages as u64 * size as u64)
 }
 
+/// The memory limit of the process's cgroup on Linux ([`cgroup_limit_from`] on `/proc/self/cgroup`); `None` without
+/// one, and off Linux.
+fn cgroup_limit() -> Option<u64> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let proc_cgroup = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    cgroup_limit_from(&proc_cgroup, |path| std::fs::read_to_string(path).ok())
+}
+
+/// The memory limit in bytes of the cgroup that `proc_cgroup` (the text of `/proc/self/cgroup`) names, `read` reading
+/// a file: the least over the cgroup and each of its ancestors, since a limit bounds everything below it. Cgroup v2 (a
+/// `0::path` line) limits by `memory.max` under `/sys/fs/cgroup`, `max` being none; cgroup v1 (a line whose
+/// controllers include `memory`) by `memory.limit_in_bytes` under `/sys/fs/cgroup/memory`, whose "unlimited" is a
+/// value near 2^63 that the physical memory then bounds. The walk ends at the mount's root, which is where a container
+/// with its own cgroup namespace (or a v1 mount of only its own cgroup) has its limit. `None` where no file gives one.
+pub(super) fn cgroup_limit_from(proc_cgroup: &str, read: impl Fn(&str) -> Option<String>) -> Option<u64> {
+    let mut least: Option<u64> = None;
+    for line in proc_cgroup.lines() {
+        let mut fields = line.splitn(3, ':');
+        let (Some(_), Some(controllers), Some(path)) = (fields.next(), fields.next(), fields.next()) else {
+            continue;
+        };
+        let (root, file) = if controllers.is_empty() {
+            ("/sys/fs/cgroup", "memory.max")
+        } else if controllers.split(',').any(|c| c == "memory") {
+            ("/sys/fs/cgroup/memory", "memory.limit_in_bytes")
+        } else {
+            continue;
+        };
+        let mut dir = path.trim_end_matches('/');
+        loop {
+            if let Some(limit) = read(&format!("{root}{dir}/{file}")).and_then(|text| text.trim().parse::<u64>().ok()) {
+                least = Some(least.map_or(limit, |l| l.min(limit)));
+            }
+            match dir.rfind('/') {
+                Some(at) => dir = &dir[..at],
+                None => break,
+            }
+        }
+    }
+    least
+}
+
+/// The memory the prover may use: the smaller of the physical memory and a cgroup limit, whichever is known; `None`
+/// where neither is.
+pub(super) fn usable_memory(physical: Option<u64>, cgroup: Option<u64>) -> Option<u64> {
+    match (physical, cgroup) {
+        (Some(p), Some(c)) => Some(p.min(c)),
+        (p, c) => p.or(c),
+    }
+}
+
 impl Residency {
     /// Whether the prover releases `slot`.
     pub fn releases(self, slot: &SlotGeometry) -> bool {
         match self {
             Residency::Keep => false,
             Residency::Release => true,
-            Residency::Auto => !slot.precommitted() && Self::large(resident_bytes(&slot.geometry), physical_memory()),
+            Residency::Auto => {
+                !slot.precommitted() && Self::large(resident_bytes(&slot.geometry), usable_memory(physical_memory(), cgroup_limit()))
+            }
         }
     }
 

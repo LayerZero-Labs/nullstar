@@ -379,12 +379,13 @@ fn w3_releasing_the_codeword_changes_no_byte() {
 }
 
 /// W3: the default keeps every slot. [`Residency::Auto`] releases a per-proof slot exactly when its words and codeword
-/// take at least a quarter of the physical memory: on a 64 GiB machine the 2^28-carrier trace slot (21.5 GB), not the
-/// 2^27 one (10.7 GB); an unknown memory keeps, and so does a precommitment (it may be issued to many proofs). `keep`
-/// and `release` force either.
+/// take at least a quarter of the memory the prover may use: on a 64 GiB machine the 2^28-carrier trace slot (21.5 GB),
+/// not the 2^27 one (10.7 GB); an unknown memory keeps, and so does a precommitment (it may be issued to many proofs).
+/// `keep` and `release` force either. The memory is the smaller of the physical memory and a cgroup's limit: on a
+/// 256 GiB host a container limited to 32 GiB releases the 2^28 slot, which the host's memory alone would keep.
 #[test]
 fn w3_auto_releases_large_slots_only() {
-    use super::residency::resident_bytes;
+    use super::residency::{resident_bytes, usable_memory};
     assert_eq!(keys::<Quarter>().pk.residency, Residency::Keep);
     assert_eq!(Residency::default(), Residency::Keep);
     let bytes = |log: usize| resident_bytes(&Geometry::new(log, Profile::QUARTER).unwrap());
@@ -399,6 +400,41 @@ fn w3_auto_releases_large_slots_only() {
     let parsed = ["keep", "release", "auto"].map(|s| s.parse::<Residency>().unwrap());
     assert_eq!(parsed, [Residency::Keep, Residency::Release, Residency::Auto]);
     assert!("kept".parse::<Residency>().is_err());
+    // A cgroup limit below the physical memory decides; either alone where only it is known.
+    let (host, limit) = (256u64 << 30, 32u64 << 30);
+    assert_eq!(usable_memory(Some(host), Some(limit)), Some(limit));
+    assert_eq!(usable_memory(Some(host), Some(u64::MAX)), Some(host), "a limit above the machine's memory");
+    assert_eq!((usable_memory(Some(host), None), usable_memory(None, Some(limit)), usable_memory(None, None)), (Some(host), Some(limit), None));
+    assert!(!Residency::large(bytes(28), Some(host)), "the host's memory alone keeps the 2^28 slot");
+    assert!(Residency::large(bytes(28), usable_memory(Some(host), Some(limit))), "the container's limit releases it");
+}
+
+/// W3: [`Residency::Auto`]'s cgroup limit, from `/proc/self/cgroup` and the limit files: v2's `memory.max` and v1's
+/// `memory.limit_in_bytes`, the least over the cgroup and its ancestors up to the mount's root (a container's own
+/// namespace puts its limit there), v2's `max` none; none without a memory controller or a readable limit.
+#[test]
+fn w3_auto_reads_the_cgroup_limit() {
+    use super::residency::{cgroup_limit_from, usable_memory};
+    let files = |entries: &[(&str, &str)]| {
+        let map: std::collections::HashMap<String, String> = entries.iter().map(|&(k, v)| (k.to_string(), v.to_string())).collect();
+        move |path: &str| map.get(path).cloned()
+    };
+    // v2: the job's own cgroup unlimited, its parent at 32 GiB, the root at 64 GiB (limits in bytes): the least.
+    let v2 = files(&[("/sys/fs/cgroup/ci/job/memory.max", "max\n"), ("/sys/fs/cgroup/ci/memory.max", "34359738368\n"), ("/sys/fs/cgroup/memory.max", "68719476736\n")]);
+    assert_eq!(cgroup_limit_from("0::/ci/job\n", &v2), Some(32 << 30));
+    // v2 in a container's own namespace: the path is "/", the limit at the mount's root; "max" is none.
+    assert_eq!(cgroup_limit_from("0::/\n", files(&[("/sys/fs/cgroup/memory.max", "17179869184\n")])), Some(16 << 30));
+    assert_eq!(cgroup_limit_from("0::/\n", files(&[("/sys/fs/cgroup/memory.max", "max\n")])), None);
+    // v1: the memory controller's line, its host path absent in the container's mount, the limit at the mount's root;
+    // other controllers' lines are not read.
+    let v1 = files(&[("/sys/fs/cgroup/memory/memory.limit_in_bytes", "8589934592\n"), ("/sys/fs/cgroup/cpu/docker/abc/memory.max", "1073741824\n")]);
+    assert_eq!(cgroup_limit_from("12:cpu,cpuacct:/docker/abc\n4:memory:/docker/abc\n", &v1), Some(8 << 30));
+    // v1 "unlimited" (PAGE_COUNTER_MAX pages of 4 KiB): a value the physical memory then bounds.
+    let unlimited = files(&[("/sys/fs/cgroup/memory/memory.limit_in_bytes", "9223372036854771712\n")]);
+    assert_eq!(usable_memory(Some(64 << 30), cgroup_limit_from("4:memory:/\n", &unlimited)), Some(64 << 30));
+    // Nothing to read, a malformed line, no memory controller.
+    assert_eq!(cgroup_limit_from("0::/ci/job\n", files(&[])), None);
+    assert_eq!(cgroup_limit_from("garbage\n3:cpu:/x\n", &v2), None);
 }
 
 /// W3: a released slot re-creates its words and its codeword's opened rows at the opening only from its own carriers:
