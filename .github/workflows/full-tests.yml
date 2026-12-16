@@ -195,7 +195,9 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$REVISION"
           # Builds $DRIVER from the sources in the current directory into $1.
+          instrument="$PWD/../../tools/ci/instrument_bitz.py"
           build() {
+            python3 "$instrument"
             if [[ "$DRIVER" == corpus ]]; then
               cargo test --profile build-fast --config "$TRACE_BENCH_CONFIG" --locked --test corpus --no-run \
                 --message-format=json-render-diagnostics |
@@ -214,18 +216,24 @@ jobs:
           # When the driver changes, compile it once against the exact target
           # sources too. Never compare a new workload with an older driver's default.
           module_sources=(src/bin/module_bench.rs tools/bench_rss.rs)
-          if [[ "$DRIVER" == module_bench && -n "$TARGET" ]]; then
+          sources=(tools/bench_rss.rs ":(top)tools/ci/bench_bitz.rs" ":(top)tools/ci/instrument_bitz.py")
+          if [[ "$DRIVER" == module_bench ]]; then
+            sources+=(src/bin/module_bench.rs)
+          fi
+          if [[ -n "$TARGET" ]]; then
             if ! git cat-file -e "$TARGET^{commit}" 2>/dev/null; then
               git fetch --no-tags --depth=1 origin "$TARGET"
             fi
-            if ! git diff --quiet "$TARGET" "$REVISION" -- "${module_sources[@]}"; then
-              git worktree add --detach "$RUNNER_TEMP/module-base" "$TARGET"
-              root="$RUNNER_TEMP/module-base/crates/magnetar"
-              cp --parents "${module_sources[@]}" "$root/"
-              mkdir -p "$RUNNER_TEMP/module-base-bin"
-              (cd "$root" && build "$RUNNER_TEMP/module-base-bin")
-              cp "$RUNNER_TEMP/module-base-bin/module_bench" "$out/base-module_bench"
-              echo "$TARGET" > "$out/base-revision"
+            if ! git diff --quiet "$TARGET" "$REVISION" -- "${sources[@]}"; then
+              git worktree add --detach "$RUNNER_TEMP/trace-base" "$TARGET"
+              root="$RUNNER_TEMP/trace-base/crates/magnetar"
+              if [[ "$DRIVER" == module_bench ]]; then
+                cp --parents "${module_sources[@]}" "$root/"
+              fi
+              mkdir -p "$RUNNER_TEMP/trace-base-bin"
+              (cd "$root" && build "$RUNNER_TEMP/trace-base-bin")
+              cp "$RUNNER_TEMP/trace-base-bin/$DRIVER" "$out/base-$DRIVER"
+              echo "$TARGET" > "$out/base-$DRIVER-revision"
             fi
           fi
           # An instrumented baseline on request: the harness can be applied to its immediate parent without changing
@@ -387,9 +395,9 @@ jobs:
           # Bundles built before build-trace-bundle's codegen setting carry no build file.
           base_build="$(cat "$RUNNER_TEMP/base/build" 2>/dev/null || echo build-fast)"
           head_build="$(cat "$RUNNER_TEMP/head/build")"
-          if [[ "$DRIVER" == module_bench && -f "$RUNNER_TEMP/head/base-revision" ]]; then
-            test "$(cat "$RUNNER_TEMP/head/base-revision")" = "$BASE_SHA"
-            base="$RUNNER_TEMP/head/base-module_bench"
+          if [[ -f "$RUNNER_TEMP/head/base-$DRIVER-revision" ]]; then
+            test "$(cat "$RUNNER_TEMP/head/base-$DRIVER-revision")" = "$BASE_SHA"
+            base="$RUNNER_TEMP/head/base-$DRIVER"
             base_build="$head_build"
           fi
           if [[ "$base_build" != "$head_build" ]]; then

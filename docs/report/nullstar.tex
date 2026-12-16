@@ -24,6 +24,10 @@
 \date{}
 \begin{document}
 \maketitle
+\begin{center}\small\bfseries
+Review draft. Section~\ref{app:gates} covers unmerged PR 95 with local fixes and default gates.
+The published pins and claims remain unchanged.
+\end{center}
 \ifdefined\OptionalReview
 \begin{center}\small\bfseries
 Review draft. The supplement on optional circuits covers the experimental branch at
@@ -78,5 +82,8 @@ The ledger JSON and TeX regenerated at this commit match the checked-in files, t
 0.8 & \texttt{92e9b8e3f160} & 2026-12-07 & The project, its repository and specification directory (\path{specs/nullstar}), this report and the security report are named \nullstar{}, and the vendored Plonky3 and flock forks mark their changes \texttt{NULLSTAR FORK}. The rename changes comments, documentation, file paths and the descriptive strings of three recorded WHIR site exports, whose hashes the ledger records: no transcript label, identity, statement digest or proof changes. The security report names the arch-test and grouped-opening switches \texttt{MAGNETAR\_REQUIRE\_ACT} and \texttt{MAGNETAR\_GROUPED\_UNCERTIFIED}, as the code and specifications do. Since version 0.7 the prover differs in one default: BitZ runs at most three lookup passes per GKR layer, at levels up to three and at levels four and five, before it stores the folded table, instead of six and four. No proof byte changes. CI also benchmarks a multiplication-chain guest. The ledger JSON and TeX regenerated at this commit match the checked-in files, the fresh flock exports equal those regenerated at the 0.7 implementation, and the margins and exponents in Appendix~\ref{app:param} are unchanged.\\
 0.9 & \texttt{7ac658ea10f9} & 2026-12-09 & Supplement to the merged baseline. Adds the compact Keccak table, its two CPU input bindings, the parallel permutation lane and the common opening. CI exercises a 100,000-call chain and a full-product guest with \(2^{23}\) padded rows. The published ledger margins apply to the baseline profiles.\\
 0.10 & \texttt{bddf773bca51} & 2026-12-11 & Pins the merged Keccak guest and describes how its prover generates round data on demand. Documents the early Mosaic folds, flock's first-level Merkle tree and row regeneration, and the published WHIR measurements for the MUL and Reth guests. Fresh exports for all 102 flock trace and precommitment rows reproduce the margins in Appendix~\ref{app:param}. The compact Keccak profile still requires its own security accounting.\\
+Draft & \texttt{6d39cbe5c74b} & 2026-12-16 & PR 95 with local fixes. Covers the checked CPU gates, joint sumcheck and packed cycle buffer.\\
 \end{longtable}
+\clearpage
+\input{sections/custom-gates.tex}
 \end{document}

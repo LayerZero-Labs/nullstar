@@ -126,6 +126,7 @@ fn checked_table(record: &ProgramRecord, providers: &[&dyn TemplateProvider]) ->
 fn key_fields(record: &ProgramRecord, table: &TableJ, mode: ProgramMode) -> ProgramKey {
     let image = &record.image;
     ProgramKey {
+        gates: Default::default(),
         mode,
         image_digest: None,
         program_commitment: None,
@@ -149,13 +150,14 @@ fn key_fields(record: &ProgramRecord, table: &TableJ, mode: ProgramMode) -> Prog
 /// (refused here, Π7).
 pub fn program_key(record: &ProgramRecord, providers: &[&dyn TemplateProvider]) -> Result<(ProgramKey, TableJ), Refusal> {
     let (table, _) = checked_table(record, providers)?;
-    let key = match record.mode {
+    let mut key = match record.mode {
         ProgramMode::Full => ProgramKey {
             image_digest: Some(table.full_digest().ok_or_else(|| refuse("J9.2", "missing full image binding"))?),
             ..key_fields(record, &table, ProgramMode::Full)
         },
         ProgramMode::Committed => return Err(refuse("Π7", "committed mode: program_key_committed (the program slot's commitment)")),
     };
+    key.gates = super::params::CheckedGates::bind(&key, &table, super::params::GateMode::Alu)?;
     key.check()?;
     Ok((key, table))
 }
@@ -180,11 +182,12 @@ pub fn program_key_committed<B: crate::pcs::Pcs>(
         if !table.modules.is_empty() { return Err(refuse("module", "module-backed templates require full program mode")); }
         let (_, l_hi) = super::ram::window::Window::bounds(&record.layout, (record.image.text_start, record.image.text_end))?;
         let committed = commit_program::<B>(&table, &record.image, &record.layout, l_hi, env)?;
-        let key = ProgramKey {
+        let mut key = ProgramKey {
             program_commitment: Some(committed.encoding.clone()),
             n_p: committed.slot.n_p,
             ..key_fields(record, &table, ProgramMode::Committed)
         };
+        key.gates = super::params::CheckedGates::bind(&key, &table, super::params::GateMode::Alu)?;
         key.check()?;
         Ok((key, table, committed))
     })

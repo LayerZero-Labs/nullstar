@@ -1,4 +1,4 @@
-//! Bytecode Shout batches 11 or 12 decoded-field openings and four register
+//! Bytecode Shout batches the selected relation’s decoded fields and four register
 //! selector openings. In committed mode it authenticates the terminal row
 //! values against the program slot. The fetch tree binds the selected row to the PC.
 //!
@@ -244,10 +244,10 @@ fn stream_block() -> usize {
     STREAM_BLOCK
 }
 
-/// Shout's ordinary ROM claim count (J9.4, J13.3): 11 without an M table, 12 with one (the M Router's rom3 claim, which DL-B pushes
-/// only with an M table).
-pub fn expected_claims(m_table: bool) -> usize {
-    11 + m_table as usize
+/// Number of decoded-field openings, excluding the four register selectors.
+/// Pass `key.gates.mode()` for the program being proved.
+pub fn expected_claims(m_table: bool, gates: crate::zkvm::circuit::GateMode) -> usize {
+    crate::zkvm::circuit::jolt::shout_list(m_table, gates).len()
 }
 
 /// What Shout ends with: the RA claim's point and value, and V_i(r_k) per claim.
@@ -421,8 +421,23 @@ pub(crate) fn circuit_fetch_columns(p: &PublicJ, w_f: u32) -> Result<Vec<usize>>
 
 fn take_claims(p: &PublicJ, pool: &mut Pool) -> Result<Vec<ShoutClaimJ>> {
     let fields = pool.take(&SEGMENTS);
-    if fields.len() != expected_claims(p.params.l != NO_TABLE) {
+    let expected = crate::zkvm::circuit::jolt::shout_list(p.params.l != NO_TABLE, p.circuits.cpu.gates);
+    let group = |poly: &Poly| match poly {
+        Poly::Virtual(Segment::Rom0) => "rom0",
+        Poly::Virtual(Segment::Rom1) => "rom1",
+        Poly::Virtual(Segment::Rom3) => "rom3",
+        Poly::Virtual(Segment::QKind) => "q_kind",
+        Poly::Virtual(Segment::QLd) => "q_ld",
+        Poly::Virtual(Segment::QSt) => "q_st",
+        _ => "",
+    };
+    if fields.len() != expected.len() {
         return Err(Error::Reject("shout: decoded-field claim count"));
+    }
+    if fields.iter().zip(expected).any(|((tag, c), (_, by, name))| {
+        *tag != by || group(&c.poly) != name
+    }) {
+        return Err(Error::Reject("shout: decoded-field producer, group or order"));
     }
     // Register Twist precedes DL-C in transcript production order.
     let pos = fields.iter().position(|(by, _)| *by == tag::DL_C).unwrap_or(fields.len());

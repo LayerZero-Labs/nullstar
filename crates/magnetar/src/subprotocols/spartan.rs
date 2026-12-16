@@ -56,7 +56,7 @@ pub(crate) fn g_tau(n: usize, f2v: usize, f128v: usize) -> u32 {
     grind_bits((n + f2v + f128v) as u64)
 }
 pub(crate) const G_ROW: u32 = 2; // loss 3
-pub(crate) const G_CYCLE: u32 = 2; // loss 3
+pub(crate) const G_CYCLE: u32 = 2; // loss 3, or 4 for the gated CPU
 pub(crate) const G_INNER: u32 = 1; // loss 2
 
 /// Spartan's output: the points, the relation values and the per-block segment values.
@@ -107,6 +107,7 @@ fn eq_rows_prove<P: ProverTr>(tr: &mut P, tau: &[K], mut t: [Vec<K>; 3], claim: 
 /// constant tail (`Planes::tail_chunks`, the halted padding of a trace) and adds the tail's one
 /// row times the eq mass of its cycles, so the proof bytes are those of the dense passes.
 pub fn prove<P: ProverTr>(tr: &mut P, circ: &Circuit, planes: &Planes, n: usize) -> Result<SpartanOut> {
+    if circ.gates.alu() { return Err(Error::Witness("ALU gates require the joint row proof")); }
     prove_live(tr, circ, planes, n, &planes.tail_chunks())
 }
 
@@ -317,7 +318,7 @@ fn z_at(circ: &Circuit, planes: &Planes, r_u: &[K], tail: &Range<usize>) -> Vec<
 /// Blocks in ascending base order (README 5.1 step 6).
 pub fn block_order(circ: &Circuit) -> Vec<usize> {
     // The contribution of a public zero block to z(r_y, r_u) is zero for every point.
-    let mut idx: Vec<usize> = (0..circ.blocks.len()).filter(|&i| circ.blocks[i].kind != BlockKind::Zero).collect();
+    let mut idx: Vec<usize> = (0..circ.blocks.len()).filter(|&i| circ.blocks[i].kind != BlockKind::Zero && !circ.gates.omitted(&circ.blocks[i].name)).collect();
     idx.sort_by_key(|&i| circ.blocks[i].base);
     idx
 }
@@ -344,6 +345,7 @@ pub(crate) fn route_claims(circ: &Circuit, z_blocks: &[(usize, K)], r_u: &[K], r
 // ---------------------------------------------------------------------------------------------
 
 pub fn verify<V: VerifierTr>(tr: &mut V, circ: &Circuit, n: usize, public_output: u64) -> Result<SpartanOut> {
+    if circ.gates.alu() { return Err(Error::Reject("ALU gates require the joint row proof")); }
     let f2v = f2_row_vars(circ);
     let f128v = f128_row_vars(circ);
     tr.check_grind(g_tau(n, f2v, f128v))?;

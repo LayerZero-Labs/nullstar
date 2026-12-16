@@ -17,10 +17,10 @@ use crate::pcs::{KeyEnv, Lifetime, Pcs, Precommitment, Role, SlotSpec, TRACE};
 use crate::zkvm::prover::advice::{d_u_byte, trusted_slot_spec, AdvicePublic, TrustedAdvice};
 use crate::zkvm::statement::trusted_advice_digest;
 use crate::zkvm::prover::assemble::parts_from_elf_committed;
-use crate::zkvm::prover::assemble::parts_from_elf;
+use crate::zkvm::prover::assemble::Preprocessed;
 use crate::zkvm::prover::e2e::{prove, verify_unadmitted};
 use crate::zkvm::prover::keygen::{program_key, program_key_committed, program_record_with, KeygenOptions};
-use crate::zkvm::prover::params::{ProgramKey, ProgramMode};
+use crate::zkvm::prover::params::{GateMode, ProgramKey, ProgramMode};
 use crate::zkvm::prover::slots::{committed_log, precommit, SlotLayout, PROGRAM, TRUSTED};
 use crate::zkvm::prover::templates::STANDARD_PROVIDERS;
 use crate::zkvm::prover::inputs::ProverInputs;
@@ -345,7 +345,11 @@ fn i1_02_per_role_mixed_statement_known_answer() {
     let dir = scratch::<B>("mixed-kat");
     std::fs::create_dir_all(&dir).unwrap();
     let env = KeyEnv { scratch: &dir };
-    let (mut parts, _, cp) = parts_from_elf_committed::<B>(&elf, config, &fixture, STANDARD_PROVIDERS, &env).unwrap();
+    // These published transcript vectors use the original relation.
+    let pre = Preprocessed::<B>::committed(&elf, config, STANDARD_PROVIDERS, &env)
+        .unwrap().with_gates(GateMode::Original).unwrap();
+    let (mut parts, _, committed) = pre.parts(&fixture).unwrap();
+    let cp = committed.unwrap();
     let (c_t, encoding, carriers) = commit_trusted::<B>(&config, &fixture.trusted_advice, &env);
     add_trusted_advice::<B>(&mut parts, &fixture.trusted_advice, &encoding, carriers);
     let ids: Vec<_> = parts.slots.pcs.slots().iter().map(|s| s.id).collect();
@@ -400,7 +404,10 @@ fn i1_per_role_trace_only_transcript_prefix() {
         let dir = scratch::<B>("trace-only-prefix");
         std::fs::create_dir_all(&dir).unwrap();
         let env = KeyEnv { scratch: &dir };
-        let (parts, _) = parts_from_elf::<B>(elf, config, fixture, STANDARD_PROVIDERS).unwrap();
+        // Keep the trace-only prefix pinned to the same relation as the mixed vector.
+        let pre = Preprocessed::<B>::full(elf, config, STANDARD_PROVIDERS)
+            .unwrap().with_gates(GateMode::Original).unwrap();
+        let (parts, _, _) = pre.parts(fixture).unwrap();
         let ids: Vec<_> = parts.slots.pcs.slots().iter().map(|s| s.id).collect();
         assert_eq!(ids, [TRACE], "[G]");
         let (pk, vk) = keys::<B>(&parts.slots.pcs, &env);

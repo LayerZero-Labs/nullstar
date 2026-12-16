@@ -1,0 +1,110 @@
+\section{Review draft for PR 95. Custom CPU gates}\label{app:gates}
+This supplement covers \texttt{6da1051c5793} and the padding optimization
+of 2026-12-16. It leaves the merged implementation pin and its security claims unchanged.
+
+\paragraph{Selection.}
+Key generation selects the cumulative \texttt{Alu} mode by default and checks its ROM premises.
+A failed check stops full or committed key generation with \texttt{gate.ram}
+or \texttt{gate.alu}. There is no automatic fallback.
+After successful key generation the caller can select another mode with \texttt{Preprocessed::with\_gates} before assembling a run.
+\texttt{Original} preserves the existing key digest and schedule.
+Preprocessing checks the selected mode against the program table. The verifier derives
+the CPU circuit and the transcript schedule from the trusted program key.
+The experimental modes change the program digest and the circuit manifest.
+Regenerate experimental proofs with the checked key.
+
+\begin{center}\small
+\begin{tabular}{@{}llllr@{}}
+\toprule
+Mode & DL-C & DL-A broadcast & DL-A bitwise & Cycle degree\\
+\midrule
+Original & present & present & present & 3\\
+Control & removed & present & present & 3\\
+Ram & removed & in DL-B & present & 3\\
+Alu & removed & in DL-B & removed & 4\\
+\bottomrule
+\end{tabular}
+\end{center}
+All modes retain the CPU outer and inner sumchecks. With an M table the
+M Router still shares DL-B. The changes leave the commitment scheme unchanged.
+
+\paragraph{Control.}
+The public current and next halt bits are zero. The static trap flag is zero by
+the program check. Require the three low-bit misalignment products to vanish.
+This makes every accepted cycle active and normal. Substitute the ROM mode and
+cause fields, including the parity of the M operation bits for the M guard.
+Use Register Twist's four selector claims in Shout. Remove the five virtual
+control and register-address blocks. In characteristic two the control equation is
+\[
+ d=\mathsf{jump}+\mathsf{br\_inv}+\mathsf{br\_lt}
+     +(\mathsf{br\_eq}+\mathsf{br\_lt})c_{64}.
+\]
+Here $c_i$ enters bit $i$ and $c_{64}$ is the final carry. The trap, cause,
+target, exit and write checks remain in force.
+
+\paragraph{Ram.}
+On a memory access, the checked instruction adds the base and the biased
+immediate. For $0\le i<L$ use the identity
+\[
+ \mathsf{ramaddr}_i=\mathsf{memory\_access}
+ (\mathsf{rv1}_{i+3}+\mathsf{imm}_{i+3}+c_{i+3}).
+\]
+DL-B takes Spartan's address evaluation and all $L$ leaves from Trees A.
+This removes the separate address broadcast and its two operand openings.
+The same carry and access bits enter CPU Mosaic. The upper address bound
+still uses the CPU sum.
+
+\clearpage
+\subsection*{Using the carry word for logic}
+In \texttt{Alu}, set $g$ to the sum of the AND, OR and ANDN mode bits.
+The table check isolates each of these instructions from all arithmetic
+uses of the carry word. Let $a_i,b_i$ be the adder inputs after the
+subtraction and sign transforms. On bits, the new recurrence is
+\[
+ c_{i+1}=a_i b_i+(1+g)c_i(a_i+b_i).
+\]
+The first carry row is unchanged because $c_0=0$ on logic cycles.
+On other cycles the recurrence is ordinary addition. On logic cycles
+the output is the bitwise product. With operands $x,y$ the three results
+are $xy$, $x+y+xy$ and $x+xy$ per bit. This removes the virtual AND word
+and the bitwise sumcheck over $n+6$ variables.
+
+\paragraph{Joint Virtual Spartan.}
+At a row point $r$ and cycle point $t$, let $\chi_i(r)$ be the multilinear
+basis weight for binary row $i$. Let $A_b,B_b,C_b$ use the rewritten
+binary matrices and let $A_p,B_p,C_p$ use the packed matrices. Compute
+\[
+ U=\sum_{i=1}^{63}\chi_i(r)c_i(t),\qquad
+ R=\lambda\bigl(A_b(B_b+g(t)U)+C_b\bigr)+A_pB_p+C_p .
+\]
+The row selector for $U$ vanishes on row zero and all non-carry rows.
+The four-row skip and the five remaining row rounds are unchanged.
+Each of the $n$ cycle rounds sends three field elements because the
+public equality factor brings the degree to four. At the terminal point
+the prover sends the six matrix values followed by $U,g$.
+The verifier checks the weighted residual, draws eight coefficients and
+includes both additional linear forms in the degree-two inner sumcheck.
+The selector and carry evaluations use the same authenticated columns as
+the other six forms. No additional opening protocol is necessary.
+
+\paragraph{Prover storage.}
+At Boolean cycles the row kernels can use a temporary product $g c_i$.
+After the first cycle challenge the prover must fold the two factors
+separately. A tile covers up to 1,024 cycles. Each group of four cycles
+uses 19 words of 128 bits. Two words hold the four carry masks, each with
+63 carries and one selector bit. After the first fold the two resulting
+seven-field rows reuse the same storage. The dense buffer takes $76\cdot 2^n$
+bytes, or 2.375 GiB at $n=25$. This figure excludes the witness, other
+buffers, thread-local storage and the PCS.
+
+If the witness has a constant tail, the prover keeps one of the $k>0$ complete
+tiles in that tail. It assigns this tile the sum of their high equality weights.
+All $k$ tiles have the same polynomial in each low round. The prover restores
+the $k$ copies of the folded row before the first high round. It processes
+partial tiles and a distinct final tile separately. For 1,024-cycle tiles
+this saves $76\cdot 1024\cdot(k-1)$ bytes of packed storage.
+
+\paragraph{Evidence.}
+The security report's PR 95 supplement gives the assumptions, loss
+calculation and scope of the verifier tests. The default selects the proof relation.
+Production admission still requires a separate security decision.

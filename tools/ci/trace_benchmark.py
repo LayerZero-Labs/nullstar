@@ -75,15 +75,50 @@ def guest(directory, revision, log, kind):
     return iterations if multiply else 0
 
 
-def run(binary, directory, backend, log, kind, expected_m):
+def bitz_samples(stderr):
+    if "bench_bitz ready" not in stderr.splitlines():
+        raise ValueError("missing BitZ instrumentation")
+    sites = []
+    for line in stderr.splitlines():
+        if not line.startswith("bench_bitz ") or line == "bench_bitz ready":
+            continue
+        fields = dict(item.split("=", 1) for item in line.split()[1:])
+        bits, tag, nonce, ns = (int(fields[k]) for k in ("bits", "tag", "nonce", "ns"))
+        if not (1 <= bits <= 57 and 0 <= tag < 2**64 and 0 <= nonce < 2**(bits + 7) and ns > 0):
+            raise ValueError("invalid BitZ search")
+        sites.append(dict(bits=bits, tag=tag, nonce=nonce, ns=ns))
+    return sorted(sites, key=lambda x: (x["bits"], x["tag"], x["nonce"]))
+
+
+def replay_key(sites):
+    return ",".join(f"{s['bits']}:{s['tag']}:{s['nonce']}" for s in sites)
+
+
+def benchmark_env(replay):
+    env = os.environ.copy()
+    env.pop("BENCH_BITZ_REPLAY", None)
+    if replay:
+        env["BENCH_BITZ_REPLAY"] = replay_key(replay)
+    return env
+
+
+def run(binary, directory, backend, log, kind, expected_m, replay=None):
     report = directory / "report.jsonl"
     report.unlink(missing_ok=True)
-    env = dict(os.environ, MAGNETAR_PCS=backend, CORPUS_BENCH_RSS="1", CORPUS_MANIFEST=str(directory / "manifest"),
+    env = dict(benchmark_env(replay), MAGNETAR_PCS=backend, CORPUS_BENCH_RSS="1", CORPUS_MANIFEST=str(directory / "manifest"),
                CORPUS_SCRATCH=str(directory / "scratch"), CORPUS_OUT=str(report), CORPUS_RELEASE_CPU="1")
     if backend == "akita":
         # Reuse the schedule across repetitions, keeping target and PR catalogs separate.
         env["BINARY_SOURCE_CATALOG_CACHE"] = str(directory)
-    subprocess.run([binary, "--ignored", "--exact", "corpus", "--nocapture"], env=env, check=True)
+    command = [binary, "--ignored", "--exact", "corpus", "--nocapture"]
+    notes = []
+    with subprocess.Popen(command, env=env, stderr=subprocess.PIPE, text=True) as proc:
+        for line in proc.stderr:
+            sys.stderr.write(line)
+            if line.startswith("bench_bitz "):
+                notes.append(line)
+        if proc.wait():
+            raise subprocess.CalledProcessError(proc.returncode, command)
     doc = json.loads(report.read_text())
     proof = doc["i1"]
     if proof["verdict"] != "proved":
@@ -102,7 +137,9 @@ def run(binary, directory, backend, log, kind, expected_m):
             raise ValueError("unexpected mul-chain ELF")
     elif proof["n"] != log or proof["m_rows"] - proof["m_padding_rows"] != expected_m:
         raise ValueError(f"unexpected benchmark shape: {doc}")
-    return {key: proof[key] for key in ("n", "steps", "prove_ms", "verify_ms", "proof_bytes", "prove_peak_bytes", "verify_peak_bytes", "narg_sha256")}
+    sample = {key: proof[key] for key in ("n", "steps", "prove_ms", "verify_ms", "proof_bytes", "prove_peak_bytes", "verify_peak_bytes", "narg_sha256")}
+    sample["bitz"] = bitz_samples("".join(notes))
+    return sample
 
 
 KECCAK_DIGEST = "46eb3eaf0729c331ff0f28c840b0a50afcbeef62c74f998f81f52d7d5fcede2d"
@@ -153,11 +190,11 @@ def phase_times(stderr):
     return times
 
 
-def run_application(binary, directory, args, prepared):
+def run_application(binary, directory, args, prepared, replay=None):
     command, expected, checks = prepared
     proof = directory / "guest.proof"
     proof.unlink(missing_ok=True)
-    env = dict(os.environ, MAGNETAR_BENCH_PROOF_OUT=str(proof), MAGNETAR_PCS=args.backend)
+    env = dict(benchmark_env(replay), MAGNETAR_BENCH_PROOF_OUT=str(proof), MAGNETAR_PCS=args.backend)
     if args.backend == "akita":
         env["BINARY_SOURCE_CATALOG_CACHE"] = str(directory)
     if args.kind.startswith("reth-"):
@@ -165,7 +202,9 @@ def run_application(binary, directory, args, prepared):
         if sys.platform == "linux":
             env["MAGNETAR_BENCH_RSS"] = "1"
     run = subprocess.run([binary, *command], env=env, capture_output=True, text=True)
-    sys.stderr.write(run.stderr)
+    # The general PoW throughput note assumes a search stopped at the recorded nonce.
+    if not replay or run.returncode:
+        sys.stderr.write(run.stderr)
     run.check_returncode()
     fields = dict(item.split("=", 1) for item in run.stdout.strip().splitlines()[-1].split())
     if fields["backend"] != CORPUS_BACKENDS[args.backend] or any(fields[k] != v for k, v in checks.items()):
@@ -178,7 +217,7 @@ def run_application(binary, directory, args, prepared):
     padded = int(fields["padded_rows"])
     if not (0 < rows and padded == 1 << (rows - 1).bit_length() == 1 << args.log and proof.stat().st_size == int(fields["proof_bytes"]) > 0):
         raise ValueError(f"unexpected proof geometry or length: {fields}")
-    sample = dict(steps=int(fields["steps"]), active_rows=rows, n=args.log,
+    sample = dict(bitz=bitz_samples(run.stderr), steps=int(fields["steps"]), active_rows=rows, n=args.log,
                   prove_ms=1000 * float(fields["prove_s"]), verify_ms=1000 * float(fields["verify_s"]),
                   end_to_end_ms=1000 * float(fields["end_to_end_s"]), proof_bytes=proof.stat().st_size,
                   narg_sha256=hashlib.sha256(proof.read_bytes()).hexdigest())
@@ -212,26 +251,48 @@ def compare(args, work):
         else:
             item["mul_cycles"] = guest(directory, revision, args.log, args.kind)
             (directory / "manifest").write_text(f"bench\t{directory}\n")
-    for i in range(args.repeats):
-        for label in (("base", "head") if i % 2 == 0 else ("head", "base")):
-            directory = work / label
-            item = results[label]
-            binary = args.base_bin if label == "base" else args.head_bin
-            if label in prepared:
-                sample = run_application(binary, directory, args, prepared[label])
-            else:
-                sample = run(binary, directory, args.backend, args.log, args.kind, item["mul_cycles"])
-            if item["samples"] and sample["narg_sha256"] != item["samples"][0]["narg_sha256"]:
-                raise ValueError(f"{label}: proof bytes changed between repetitions")
-            item["samples"].append(sample)
+
+    def measure(label, replay=None):
+        binary = args.base_bin if label == "base" else args.head_bin
+        if label in prepared:
+            return run_application(binary, work / label, args, prepared[label], replay)
+        return run(binary, work / label, args.backend, args.log, args.kind, results[label]["mul_cycles"], replay)
+
+    # Keep the original measurements independent of the fixed-work runs.
+    order = [(i, label) for i in range(args.repeats)
+             for label in (("base", "head") if i % 2 == 0 else ("head", "base"))]
+    for _, label in order:
+        samples = results[label]["samples"]
+        sample = measure(label)
+        if samples and sample["narg_sha256"] != samples[0]["narg_sha256"]:
+            raise ValueError(f"{label}: proof bytes changed between repetitions")
+        samples.append(sample)
+    for i, label in order:
+        sample = results[label]["samples"][i]
+        sites = sample["bitz"]
+        fixed = measure(label, sites) if sites else sample
+        if (fixed["narg_sha256"] != sample["narg_sha256"]
+                or replay_key(fixed["bitz"]) != replay_key(sites)):
+            raise ValueError(f"{label}: normalized run changed proof or BitZ nonces")
+        sample.update(normalized_prove_ms=fixed["prove_ms"],
+                      bitz_grind_ms=sum(s["ns"] for s in sites) / 1e6,
+                      bitz_attempts=sum(s["nonce"] + 1 for s in sites),
+                      bitz_expected_attempts=sum(1 << s["bits"] for s in sites),
+                      bitz_expected_ms=sum(s["ns"] for s in fixed["bitz"]) / 1e6)
     return dict(backend=args.backend, log=args.log, guest=args.kind, **results)
+
+
+GRIND = (("normalized_prove_ms", "Normalized prove (ms)"), ("bitz_grind_ms", "BitZ grind (ms)"),
+         ("bitz_attempts", "BitZ nonce attempts"), ("bitz_expected_attempts", "Expected attempts"),
+         ("bitz_expected_ms", "Expected-work grind (ms)"))
 
 
 def comparison(result, metrics):
     lines = ["| Metric | Target | PR | Change |", "|---|---:|---:|---:|"]
     for key, name in metrics:
         base, head = (statistics.median(s[key] for s in result[v]["samples"]) for v in ("base", "head"))
-        lines.append(f"| {name} | {base:,} | {head:,} | {(head / base - 1) * 100:+.1f}% |")
+        delta = f"{(head / base - 1) * 100:+.1f}%" if base else "—"
+        lines.append(f"| {name} | {base:,} | {head:,} | {delta} |")
     return lines
 
 
@@ -245,6 +306,7 @@ def summary(result):
                 return statistics.median(x[key] for x in result[side]["samples"])
             lines.append(f"| {side} | {med('active_rows'):,} | {med('prove_ms'):,.1f} | "
                          f"{med('verify_ms'):,.2f} | {med('end_to_end_ms'):,.1f} | {med('proof_bytes'):,} |")
+        lines.extend(("", *comparison(result, GRIND)))
         if "prove_peak_bytes" in result["head"]["samples"][0]:
             lines.extend(("", *comparison(result, RSS)))
         return "\n".join(lines) + "\n"
@@ -252,7 +314,7 @@ def summary(result):
              "", f"{result['head']['samples'][0]['steps']:,} guest steps, "
              f"{result['head']['mul_cycles']:,} multiplications. Median of "
              f"{len(result['head']['samples'])} verified proofs per revision.", ""]
-    lines.extend(comparison(result, (("prove_ms", "Prove (ms)"), ("verify_ms", "Verify (ms)"),
+    lines.extend(comparison(result, (("prove_ms", "Prove (ms)"), *GRIND, ("verify_ms", "Verify (ms)"),
                                      ("proof_bytes", "Proof (bytes)"), *RSS)))
     if result["guest"] == "mul-chain":
         base_n, head_n = (result[side]["samples"][0]["n"] for side in ("base", "head"))

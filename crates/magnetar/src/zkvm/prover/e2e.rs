@@ -154,7 +154,7 @@ fn check_derived(pub_: &PublicJ) -> Result<CircuitsJ> {
             if program.image != image || program.w_f != key.w_f || program.img.as_ref().map(Vec::len) != Some(1usize << image.m) {
                 return refuse("program part (image block)");
             }
-            if !table.matches_full_image(key, program.img.as_deref().unwrap(), (ram_w - image.a0) as usize) {
+            if key.gates.table().is_some_and(|d| d != table.digest) || !table.matches_full_image(key, program.img.as_deref().unwrap(), (ram_w - image.a0) as usize) {
                 return refuse("full-mode ROM or initial image");
             }
         }
@@ -167,8 +167,8 @@ fn check_derived(pub_: &PublicJ) -> Result<CircuitsJ> {
             }
         }
     }
-    let circuits = CircuitsJ::new(params.n, params.l_ram, key.w_f + 1, key.ops, params.l != NO_TABLE)?;
-    if pub_.circuits.manifest != circuits.manifest
+    let circuits = CircuitsJ::with_gates(params.n, params.l_ram, key.w_f + 1, key.ops, params.l != NO_TABLE, key.gates.mode())?;
+    if pub_.circuits.cpu.gates != key.gates.mode() || pub_.circuits.manifest != circuits.manifest
         || pub_.circuits.cpu.manifest_digest != circuits.cpu.manifest_digest
         || pub_.circuits.m.manifest_digest != circuits.m.manifest_digest
     {
@@ -492,11 +492,19 @@ mod tests {
         parts.slots_w.trusted = Some(carriers);
     }
 
+    // These fixtures change the lane after assembly to allow forged verdicts.
+    // Recheck the ROM against each new key so the lane checks are exercised.
+    fn key_with_lane(parts: &ProverInputs, lane: crate::mldsa::lane::Lane) -> ProgramKey {
+        let mut key = ProgramKey { mldsa: Some(lane), ..parts.key.clone() };
+        key.gates = super::super::params::CheckedGates::bind(&key, &parts.table, key.gates.mode()).unwrap();
+        key
+    }
+
     /// Linked ML-DSA mode on `parts` (V12): the set declared in the program key (whose s_T must give the lane's b),
     /// the lane in the parameter set, G's layout recomputed with its component W, G packed again with W's words, and
     /// the lane's public input and witness.
     fn attach_lane<B: Pcs>(parts: &mut ProverInputs, lane: crate::mldsa::lane::LanePublic, wit: crate::mldsa::lane::LaneWitness) {
-        parts.key.mldsa = Some(lane.lane);
+        parts.key = key_with_lane(parts, lane.lane);
         parts.params.mldsa = Some(lane.lane);
         parts.slots = SlotLayout::for_program::<B>(&parts.key, &parts.params, &parts.statement).unwrap();
         let u = parts.statement.d_u.map(|d| super::super::advice::UntrustedAdvice::new(&parts.advice_w.untrusted, d).unwrap().words().to_vec());
@@ -655,7 +663,7 @@ mod tests {
         assert!(other_key.n_max as usize >= h.n, "fibonacci's n_max leaves room for another key");
         rejected("another program key (n_max - 1)", verify_unadmitted::<B>(vk, &PublicJ { key: &other_key, ..parts.public() }, None, &narg));
         // ... and the parameter set: another circuit manifest, another L or ℓ within the key's range.
-        let mut other_circuits = CircuitsJ::new(parts.params.n, parts.params.l_ram, parts.table.w_pc(), parts.table.ops, parts.params.l != NO_TABLE).unwrap();
+        let mut other_circuits = CircuitsJ::with_gates(parts.params.n, parts.params.l_ram, parts.table.w_pc(), parts.table.ops, parts.params.l != NO_TABLE, parts.key.gates.mode()).unwrap();
         other_circuits.manifest[0] ^= 1;
         rejected("another circuit manifest", verify_unadmitted::<B>(vk, &PublicJ { circuits: &other_circuits, ..parts.public() }, None, &narg));
         let other_l_ram = ProofParams { l_ram: parts.params.l_ram + 1, ..parts.params };
@@ -811,14 +819,14 @@ mod tests {
         assert!(prove::<B>(&pk, &forged, &witness, witness.slots.words.clone(), Vec::new()).is_err());
         let mut key = parts.key.clone();
         key.image_digest.as_mut().unwrap()[0] ^= 1;
-        refused("changed ELF digest", verify_unadmitted::<B>(&vk, &PublicJ { key: &key, ..parts.public() }, None, &narg), "full-mode ROM");
+        refused("changed ELF digest", verify_unadmitted::<B>(&vk, &PublicJ { key: &key, ..parts.public() }, None, &narg), "gate.key");
         let mut table = parts.table.clone();
         table.digest[0] ^= 1;
         refused("changed table digest", verify_unadmitted::<B>(&vk, &PublicJ { table: Some(&table), ..parts.public() }, None, &narg), "full-mode ROM");
         // Circuits whose rows are not the instance's under the same manifest digests: the M circuit of n + 1 (the digest
         // does not bind n; finding E-13: with it, prover and verifier accepted the honest run), refused first by the M
         // block's own check of n (`check_parameters`), and CPU rows dropped.
-        let mut other_n = CircuitsJ::new(parts.params.n, parts.params.l_ram, parts.table.w_pc(), parts.table.ops, parts.params.l != NO_TABLE).unwrap();
+        let mut other_n = CircuitsJ::with_gates(parts.params.n, parts.params.l_ram, parts.table.w_pc(), parts.table.ops, parts.params.l != NO_TABLE, parts.key.gates.mode()).unwrap();
         other_n.m = crate::zkvm::circuit::Circuit::m_table_for(parts.params.n + 1, parts.table.ops);
         other_n.mmap = crate::zkvm::columns::ColumnMap::new(&other_n.m);
         assert_eq!(other_n.m.manifest_digest, parts.circuits.m.manifest_digest, "the M circuit's digest does not bind n");
@@ -826,7 +834,7 @@ mod tests {
         let proved = prove::<B>(&pk, &public_n, &witness, witness.slots.words.clone(), Vec::new());
         forgery_rejected("the M circuit of n + 1", proved, |bad| verify_unadmitted::<B>(&vk, &public_n, None, bad));
         refused("the M circuit of n + 1 (verifier)", verify_unadmitted::<B>(&vk, &public_n, None, &narg), "M circuit of another n");
-        let mut dropped = CircuitsJ::new(parts.params.n, parts.params.l_ram, parts.table.w_pc(), parts.table.ops, parts.params.l != NO_TABLE).unwrap();
+        let mut dropped = CircuitsJ::with_gates(parts.params.n, parts.params.l_ram, parts.table.w_pc(), parts.table.ops, parts.params.l != NO_TABLE, parts.key.gates.mode()).unwrap();
         dropped.cpu.f128.clear();
         refused("CPU rows dropped", verify_unadmitted::<B>(&vk, &PublicJ { circuits: &dropped, ..parts.public() }, None, &narg), "circuit rows");
         let _ = std::fs::remove_dir_all(&dir);
@@ -942,7 +950,7 @@ mod tests {
             let (dp, dw) = (dropped.public(), dropped.witness());
             let d_narg = prove::<B>(&d_pair.0, &dp, &dw, dw.slots.words.clone(), c_t()).unwrap().0;
             verify_unadmitted::<B>(&d_pair.1, &dp, Some(&d_encoding), &d_narg).expect("without the lane U is plain advice");
-            let required = ProgramKey { mldsa: Some(crate::mldsa::lane::Lane::new(Set::Mldsa44, 0)), ..dropped.key.clone() };
+            let required = key_with_lane(&dropped, Lane::new(Set::Mldsa44, 0));
             refused(
                 "the lane dropped for a program that declares it",
                 verify_unadmitted::<B>(&d_pair.1, &PublicJ { key: &required, ..dp }, Some(&d_encoding), &d_narg),
@@ -1160,7 +1168,7 @@ mod tests {
         // Reset every public selector and rebuild the old PCS key. Replaying
         // the shared proof against the original program must fail.
         let old = crate::mldsa::lane::Lane::new(crate::mldsa::Set::Mldsa44Msg, 7);
-        parts.key.mldsa = Some(old);
+        parts.key = key_with_lane(&parts, old);
         parts.params.mldsa = Some(old);
         parts.mldsa.as_mut().unwrap().0.lane = old;
         parts.slots = SlotLayout::for_program::<B>(&parts.key, &parts.params, &parts.statement).unwrap();
@@ -1419,7 +1427,7 @@ mod tests {
         let (pk, vk) = &pair;
         // A program key declaring ML-DSA-44 (its 8192-byte trusted region holds two 44 records: b = 1): refused before
         // the transcript (row V12).
-        let k44 = ProgramKey { mldsa: Some(Lane::new(Set::Mldsa44, 1)), ..parts.key.clone() };
+        let k44 = key_with_lane(&parts, Lane::new(Set::Mldsa44, 1));
         refused("an ML-DSA-87 proof for a program declaring ML-DSA-44", verify_unadmitted::<B>(vk, &PublicJ { key: &k44, ..parts.public() }, Some(&encoding), &narg), "(V12)");
         // ML-DSA-44 everywhere (key, parameters and the lane's public input): another key digest, identity and fork.
         let p44 = ProofParams { mldsa: Some(Lane::new(Set::Mldsa44, 1)), ..parts.params };
@@ -1612,8 +1620,12 @@ mod tests {
         let dir = scratch::<B>(what);
         let env = KeyEnv { scratch: &dir };
         let (parts, facts) = match l {
-            Some(l) => parts_from_elf_with_l::<B>(elf, config, fixture, STANDARD_PROVIDERS, l, false).unwrap(),
-            None => parts_from_elf::<B>(elf, config, fixture, STANDARD_PROVIDERS).unwrap(),
+            Some(l) => crate::zkvm::prover::assemble::parts_from_elf_with_l_original::<B>(elf, config, fixture, STANDARD_PROVIDERS, l).unwrap(),
+            None => {
+                let (parts, facts, _) = crate::zkvm::prover::assemble::Preprocessed::<B>::full(elf, config, STANDARD_PROVIDERS)
+                    .unwrap().with_gates(crate::zkvm::prover::params::GateMode::Original).unwrap().parts(fixture).unwrap();
+                (parts, facts)
+            },
         };
         assert_eq!(parts.params.l, l.unwrap_or(NO_TABLE), "fibonacci's ℓ");
         assert_eq!(facts.lp, NO_TABLE);

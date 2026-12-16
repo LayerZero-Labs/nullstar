@@ -3,7 +3,7 @@
 //! description for (L, w_pc), the M circuit for the operation set P, their column maps, the circuit manifest digest,
 //! and the claim manifest (with the instance's `layout.json`, the **block manifest** the census checks).
 
-use crate::zkvm::circuit::Circuit;
+use crate::zkvm::circuit::{gates, Circuit, GateMode};
 use crate::zkvm::columns::ColumnMap;
 use crate::zkvm::prover::params::Refusal;
 
@@ -45,9 +45,14 @@ impl ClaimManifest {
     /// (`crate::zkvm::circuit::jolt::claim_lists`, equal to ledger-jolt.json's lists at the fixture shapes). Each
     /// claim's `on` is the ledger's identifier and `by` the pool tag of the stage that pushes it.
     pub fn for_program(l_ram: usize, w_pc: usize, m_table: bool) -> ClaimManifest {
-        let mut all = crate::zkvm::circuit::jolt::claim_lists(l_ram, w_pc);
+        Self::with_gates(l_ram, w_pc, m_table, GateMode::Original)
+    }
+
+    fn with_gates(l_ram: usize, w_pc: usize, m_table: bool, mode: GateMode) -> ClaimManifest {
+        let mut all = crate::zkvm::circuit::jolt::claim_lists_with_gates(l_ram, w_pc, mode);
+        let ram_inputs = all.remove("dl_b_ram");
         let tag = if m_table { "Pfull" } else { "P0" };
-        let lists = CONSUMERS
+        let mut lists: Vec<_> = CONSUMERS
             .iter()
             .map(|&name| {
                 let key = match name {
@@ -58,6 +63,10 @@ impl ClaimManifest {
                 (name.to_string(), list.into_iter().map(|(on, by)| ClaimId { on, by: by.to_string() }).collect())
             })
             .collect();
+        if let Some(inputs) = ram_inputs {
+            lists.push(("dl_b_ram".into(), inputs.into_iter()
+                .map(|(on, by)| ClaimId { on, by: by.to_string() }).collect()));
+        }
         ClaimManifest { lists }
     }
 
@@ -68,11 +77,21 @@ impl ClaimManifest {
 }
 
 impl CircuitsJ {
+    /// Build the original relation for baseline manifests. For a generated
+    /// program key use [`Self::with_gates`] with `key.gates.mode()`.
+    ///
     /// The circuits for (n, L, w_pc, P), the CPU circuit instantiated from the parametric description (and checked
     /// against the generator's record, `Circuit::jolt`), the M circuit for P at T = 2^n, and J4.1 item 6's digest; the
     /// claim manifest of the parameter set, with or without an M table (`m_table`: ℓ ≠ 0). The M circuit and the
     /// digests depend on P, not on ℓ.
     pub fn new(n: usize, l_ram: u32, w_pc: u32, ops: u16, m_table: bool) -> Result<CircuitsJ, Refusal> {
+        Self::with_gates(n, l_ram, w_pc, ops, m_table, GateMode::Original)
+    }
+
+    /// Build the circuits and claim manifest for the selected relation.
+    /// Use the mode from the trusted program key. This constructor does not
+    /// perform the ROM checks or authorize a different mode for that key.
+    pub fn with_gates(n: usize, l_ram: u32, w_pc: u32, ops: u16, m_table: bool, mode: GateMode) -> Result<CircuitsJ, Refusal> {
         let refuse = |row: &'static str, why: String| Refusal { row, why };
         if !(1..=32).contains(&n) {
             return Err(refuse("J14.3", format!("n = {n}")));
@@ -81,11 +100,12 @@ impl CircuitsJ {
             return Err(refuse("J4.1", format!("operation set {ops:#06x} outside the 13 M operations")));
         }
         let (l, w) = (l_ram as usize, w_pc as usize);
-        let cpu = Circuit::jolt(l, w).map_err(|why| refuse("J4.1", why))?;
+        let mut cpu = Circuit::jolt(l, w).map_err(|why| refuse("J4.1", why))?;
+        gates::lower(&mut cpu, mode).map_err(|why| refuse("gate.layout", why))?;
         let map = ColumnMap::new(&cpu);
         let m = Circuit::m_table_for(n, ops);
         let mmap = ColumnMap::new(&m);
         let manifest = crate::zkvm::circuit::jolt::circuit_manifest_digest(l, w, &cpu.manifest_digest, &m.manifest_digest);
-        Ok(CircuitsJ { cpu, map, m, mmap, manifest, claims: ClaimManifest::for_program(l, w, m_table) })
+        Ok(CircuitsJ { cpu, map, m, mmap, manifest, claims: ClaimManifest::with_gates(l, w, m_table, mode) })
     }
 }

@@ -193,3 +193,18 @@ Use `--write` on the two Python scripts only when deliberately revising the
 checked-in census or workload inventory. Compare the output with the previous
 revision and re-run the live tests. A changed challenge, field, proof shape,
 commitment schedule or gate needs a fresh derivation.
+
+### PR 95 review supplement
+
+Keep the merged pin until the implementation merges. After the standard
+guest census, run the following checks from the repository root.
+
+```sh
+python3 -B docs/security/artifacts/ledger_custom_gates.py
+cargo test --manifest-path crates/magnetar/Cargo.toml --locked --profile build-fast --test custom_gates -- --include-ignored --test-threads=1
+```
+
+Use `--write` on the Python script to regenerate the separate gate deltas
+after reviewing the original census and the challenge changes. The Rust test
+recomputes the runs and records all three experimental modes at n = 17.
+The command includes the larger n = 20 test, which runs only on request.

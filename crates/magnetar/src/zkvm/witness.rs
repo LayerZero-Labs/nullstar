@@ -1089,15 +1089,22 @@ pub fn generate_compact(c: &Circuit, cycles: usize, src: &dyn InputSource, keep:
 
 /// Check every F2 row on every cycle; returns the number of violated (row, cycle) pairs.
 pub fn check_f2(c: &Circuit, p: &Planes) -> usize {
+    use crate::zkvm::circuit::gates;
+    let custom = (c.gates.alu() && c.log_ram_words().is_some())
+        .then(|| (gates::selector(c), gates::carries(c)));
     (0..p.words)
         .into_par_iter()
         .map(|w| {
             let mut bad = 0;
             let mut buf = p.buf();
             let cw = p.chunk_into(w, &mut buf);
-            for [a, b, cc] in &c.f2 {
-                let ev = |v: &Vec<usize>| v.iter().fold(0u64, |acc, &i| acc ^ cw[i]);
-                bad += ((ev(a) & ev(b)) ^ ev(cc)).count_ones() as usize;
+            let ev = |v: &[usize]| v.iter().fold(0u64, |acc, &i| acc ^ cw[i]);
+            for (i, [a, b, cc]) in c.f2.iter().enumerate() {
+                let mask = match &custom {
+                    Some((g, carry)) if (1..64).contains(&i) => ev(g) & cw[carry[i-1]],
+                    _ => 0,
+                };
+                bad += ((ev(a) & (ev(b) ^ mask)) ^ ev(cc)).count_ones() as usize;
             }
             bad
         })

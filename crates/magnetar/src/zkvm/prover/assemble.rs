@@ -107,6 +107,20 @@ pub fn parts_from_elf_with_l<B: Pcs>(
     Ok((parts, facts))
 }
 
+#[cfg(test)]
+pub fn parts_from_elf_with_l_original<B: Pcs>(
+    elf: &[u8], config: MemConfig, fixture: &Fixture,
+    providers: &[&dyn TemplateProvider], l: usize,
+) -> Result<(ProverInputs, RunFacts), String> {
+    let pre = Preprocessed::<B>::full(elf, config, providers)?
+        .with_gates(super::params::GateMode::Original).map_err(|e| e.to_string())?;
+    let (parts, facts, _) = crate::runtime::workers::install("prover::assemble::parts_from_elf_with_l_original", move || {
+        let Preprocessed { record, key, table, committed } = pre;
+        parts_of::<B>(&record, key, table, fixture, None, committed.as_ref(), Pass::from_here(false), Some(l))
+    })?;
+    Ok((parts, facts))
+}
+
 /// [`parts_from_elf`] in committed-program mode (J9.3 mode 1): the key with C_P under `B` (key
 /// generation in `env`, [`program_key_committed`]), the program part's committed term (u_q sent, Prog's claims on the
 /// program slot), the witness's Prog, and the program slot first in the layout with Prog's carriers at its committed
@@ -135,6 +149,13 @@ pub struct Preprocessed<B: Pcs> {
 }
 
 impl<B: Pcs> Preprocessed<B> {
+    /// Select an experimental relation while the checked rows and their key are
+    /// still paired. Both full and committed programs use the same checks.
+    pub fn with_gates(mut self, mode: super::params::GateMode) -> Result<Self, super::params::Refusal> {
+        self.key.gates = super::params::CheckedGates::bind(&self.key, &self.table, mode)?;
+        Ok(self)
+    }
+
     /// Full-program mode (J9.3 mode 0): the key and table from every provider's templates.
     pub fn full(elf: &[u8], config: MemConfig, providers: &[&dyn TemplateProvider]) -> Result<Self, String> {
         Self::full_with(elf, config, providers, None)
@@ -302,7 +323,7 @@ fn parts_of<B: Pcs>(
         mldsa: key.mldsa_lane(),
     };
     key.check_proof(&params, &statement).map_err(s("proof parameters"))?;
-    let circuits = CircuitsJ::new(facts.n, facts.l_ram, table.w_pc(), table.ops, facts.l != mtable::NO_TABLE).map_err(s("circuits"))?;
+    let circuits = CircuitsJ::with_gates(facts.n, facts.l_ram, table.w_pc(), table.ops, facts.l != mtable::NO_TABLE, key.gates.mode()).map_err(s("circuits"))?;
     let ram = RamPublic::new(layout, text, facts.l_ram, &statement).map_err(s("RAM public"))?;
     let entry = entry_ram(&record.image.loaded, layout, &fixture.input, &fixture.trusted_advice, &fixture.untrusted_advice, facts.l_ram);
     // The CPU, M and RAM witnesses are built in one pass (the replay from the checkpoints), so they share one scope.

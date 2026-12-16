@@ -319,6 +319,7 @@ fn keyed(g: &Guest, mode: ProgramMode) -> Result<(ProgramRecord, ProgramKey, Tab
     let (_, ram_w) = image_and_ram_w(image, &record.layout);
     let slot = ProgramSlot::build(&table, image, ram_w, l_hi).map_err(s("Prog"))?;
     let key = ProgramKey {
+        gates: Default::default(),
         mode,
         image_digest: None,
         program_commitment: Some(b"census: C_P not committed".to_vec()),
@@ -343,8 +344,14 @@ fn keyed(g: &Guest, mode: ProgramMode) -> Result<(ProgramRecord, ProgramKey, Tab
 /// [`find_pairs`] gives in the pair table and every other M cycle in the single table (its general rows first, within
 /// the case's prefix: the run's own ℓ_g is at most the case's).
 pub fn parts<B: Pcs>(plan: &Plan) -> Result<ProverInputs, String> {
+    parts_with_gates::<B>(plan, super::super::params::GateMode::Original)
+}
+
+/// Synthetic frontend instances use the same ROM checks as ordinary preprocessing.
+pub fn parts_with_gates<B: Pcs>(plan: &Plan, gates: super::super::params::GateMode) -> Result<ProverInputs, String> {
     let g = guest(plan)?;
-    let (record, key, table) = keyed(&g, plan.mode)?;
+    let (record, mut key, table) = keyed(&g, plan.mode)?;
+    key.gates = super::super::params::CheckedGates::bind(&key, &table, gates).map_err(|e| e.to_string())?;
     if (table.w_f, table.ops) != (plan.w_f, plan.ops) {
         return Err(format!("the table has (w_f, P) = ({}, {:#06x}), not ({}, {:#06x}) (J_G {}, R_pool {})", table.w_f, table.ops, plan.w_f, plan.ops, table.j_g, table.r_pool));
     }
@@ -400,7 +407,7 @@ pub fn parts<B: Pcs>(plan: &Plan) -> Result<ProverInputs, String> {
     }
     let layout = &record.layout;
     let text = (record.image.text_start, record.image.text_end);
-    let circuits = CircuitsJ::new(plan.n, plan.l_ram, table.w_pc(), table.ops, plan.l != NO_TABLE).map_err(refused("circuits"))?;
+    let circuits = CircuitsJ::with_gates(plan.n, plan.l_ram, table.w_pc(), table.ops, plan.l != NO_TABLE, gates).map_err(refused("circuits"))?;
     let ram = RamPublic::new(layout, text, plan.l_ram, &statement).map_err(refused("RAM public"))?;
     let entry = entry_ram(&record.image.loaded, layout, &g.fixture.input, &g.fixture.trusted_advice, &g.fixture.untrusted_advice, plan.l_ram);
     let cpu = CpuWitness::new(planes(&circuits.cpu, cycles, &table, Some(&mcov)), TraceJ::new(cycles));

@@ -68,6 +68,7 @@ impl super::inputs::ProverInputs {
         Self {
             circuits,
             key: ProgramKey {
+                gates: Default::default(),
                 mode: ProgramMode::Committed,
                 image_digest: None,
                 program_commitment: Some(Vec::new()),

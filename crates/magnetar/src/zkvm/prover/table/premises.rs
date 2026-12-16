@@ -37,6 +37,25 @@ fn is_static_control(r: &RowJ) -> bool {
         && r.flags & kflag::JALR == 0
 }
 
+/// The accepted-trace identities used by the RAM and shared-carry gates.
+/// Only preprocessing has the rows in committed mode. Bind the result to its key.
+pub(crate) fn check_gates(table: &TableJ, mode: crate::zkvm::circuit::GateMode) -> Result<(), Refusal> {
+    if !mode.ram() { return Ok(()); }
+    for (j, r) in table.rows().iter().enumerate() {
+        let mem = r.flags & kflag::MEM != 0;
+        if mem && (r.flags & kflag::USE_IMM == 0 ||
+            r.flags & (kflag::BR_EQ | kflag::XR | kflag::SUB | kflag::SGN) != 0) {
+            return Err(refuse("gate.ram", j, "RAM gate needs base plus biased immediate"));
+        }
+        if mode.alu() && r.mode & ((1 << kmode::AND) | (1 << kmode::OR) | (1 << kmode::ANDN)) != 0 &&
+            (r.mode.count_ones() != 1 || r.mop != 0 || r.flags & (kflag::SUB | kflag::SGN | kflag::MEM |
+                kflag::BR_EQ | kflag::BR_LT | kflag::JALR | kflag::M1 | kflag::M2 | kflag::M3) != 0) {
+            return Err(refuse("gate.alu", j, "logic mode shares carry bits with an arithmetic consumer"));
+        }
+    }
+    Ok(())
+}
+
 /// Every premise on every row of `table`; the first failure (the lowest row's) as a typed refusal naming the premise.
 /// The rows of a large table are checked in parallel on a pool worker (`super::parallel`), the lowest failing row's
 /// refusal returned all the same.
@@ -410,4 +429,38 @@ fn p5j_template(j: usize, word: u32, template: &Template) -> Result<(), Refusal>
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::*;
+    use crate::zkvm::circuit::GateMode;
+
+    #[test]
+    fn check_each_shared_operand_premise() {
+        let mut table = TableJ::default();
+        let mem = kflag::LIVE | kflag::MEM | kflag::USE_IMM | kflag::LD;
+        table.rows.push(RowJ { flags: mem, ..Default::default() });
+        check_gates(&table, GateMode::Ram).unwrap();
+        for bit in [kflag::USE_IMM, kflag::BR_EQ, kflag::XR, kflag::SUB, kflag::SGN] {
+            table.rows[0].flags = mem ^ bit;
+            assert_eq!(check_gates(&table, GateMode::Ram).unwrap_err().row, "gate.ram");
+        }
+        for mode in [kmode::AND, kmode::OR, kmode::ANDN] {
+            let row = RowJ { flags: kflag::LIVE, mode: 1 << mode, ..Default::default() };
+            table.rows[0] = row;
+            check_gates(&table, GateMode::Alu).unwrap();
+            for bit in [kflag::SUB, kflag::SGN, kflag::BR_EQ, kflag::BR_LT,
+                        kflag::JALR, kflag::M1, kflag::M2, kflag::M3, kflag::MEM | kflag::USE_IMM] {
+                table.rows[0].flags = row.flags | bit;
+                assert_eq!(check_gates(&table, GateMode::Alu).unwrap_err().row, "gate.alu");
+            }
+            table.rows[0] = row;
+            table.rows[0].mop = 1;
+            assert!(check_gates(&table, GateMode::Alu).is_err());
+            table.rows[0].mop = 0;
+            table.rows[0].mode |= 1 << kmode::ADD;
+            assert!(check_gates(&table, GateMode::Alu).is_err());
+        }
+    }
 }
