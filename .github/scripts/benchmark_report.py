@@ -10,7 +10,10 @@ from benchmark_cases import (APPLICATIONS, BACKENDS, DENSE_STEPS, KECCAK_CALLS,
                              LINKED, PHASES, PROFILE, RETH, SYNTHETIC)
 
 MARKER = "<!-- trace-benchmarks-v1 -->"
-TIMES = (("prove_ms", "Prove ms", 1, 1), ("verify_ms", "Verify ms", 1, 2))
+TIMES = (("prove_ms", "Prove ms", 1, 1), ("normalized_prove_ms", "Normalized prove ms", 1, 1),
+         ("verify_ms", "Verify ms", 1, 2))
+GRIND = (("bitz_grind_ms", "Grind ms", 1, 2), ("bitz_attempts", "Nonce attempts", 1, 0),
+         ("bitz_expected_attempts", "Expected attempts", 1, 0), ("bitz_expected_ms", "Fixed-work grind ms", 1, 2))
 PROOF = ("proof_bytes", "Proof bytes", 1, 0)
 RSS = (("prove_peak_bytes", "Prover MiB", 2**20, 1), ("verify_peak_bytes", "Verifier MiB", 2**20, 1))
 TOTAL = ("end_to_end_ms", "End to end ms", 1, 1)
@@ -60,13 +63,15 @@ def metric(data, key, divisor, precision):
         else:
             nums = [s[key] for s in data[side]["samples"]]
         types = (int, float) if key.endswith("_ms") or key in PHASES else (int,)
-        if any(type(n) not in types or not 0 < n < 2**63 for n in nums):
+        allow_zero = key in {m[0] for m in GRIND}
+        if any(type(n) not in types or not 0 <= n < 2**63 or (not allow_zero and n == 0) for n in nums):
             raise ValueError(f"invalid {key}")
         return statistics.median(nums) / divisor
     before, after = median("base"), median("head")
     if before is None or after is None:
         return "—"
-    return f"{before:,.{precision}f} → {after:,.{precision}f} ({100*(after/before-1):+.1f}%)"
+    delta = f" ({100*(after/before-1):+.1f}%)" if before else ""
+    return f"{before:,.{precision}f} → {after:,.{precision}f}{delta}"
 
 
 def table(lines, results, cases, metrics):
@@ -95,6 +100,9 @@ def render(directory, base, head):
              "Each case runs both revisions on one `GitHubRunner-Large-Public` machine, alternating order.",
              "CPU rows include padding. End to end includes guest assembly, key setup, proving and verification. "
              "Ligerito uses Flock Fast for Keccak and Slim elsewhere.",
+             "", "**Normalized prove** measures a separate run with 2^b candidates per b-bit BitZ search. "
+             "It reuses the verified nonce, preserves parallel execution and checks for identical proof bytes. "
+             "Cases without a search use the raw time. Other metrics use the original runs.",
              "", "#### Ethereum mainnet · Reth", "",
              "The guest checks the block hash, state root and receipts root. Counts below are from active PR rows. "
              "Paired products each consume two multiply instructions.", "",
@@ -130,6 +138,11 @@ def render(directory, base, head):
                   "of each product. MUL uses one multiply per 64 loop instructions. "
                   "Peak RSS is measured separately for proving and verification, releasing the prover key and witness before verification."))
     table(lines, results, SYNTHETIC, (*TIMES, PROOF, *RSS))
+    lines.extend(("", "</details>", "", "<details>", "<summary>BitZ grinding and nonce counts</summary>", "",
+                  "Each proof sums the search times and logical attempts (least nonce + 1) across BitZ sites. "
+                  "Speculative parallel work can exceed this count. Grind time can overlap other prover work. "
+                  "Fixed-work grind time comes from the normalized run."))
+    table(lines, results, APPLICATIONS + SYNTHETIC, GRIND)
     run = os.environ.get("BENCHMARK_RUN_ID", os.environ["GITHUB_RUN_ID"])
     lines.extend(("", "</details>", "", f"[Run and raw samples](https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run})"))
     return "\n".join(lines)

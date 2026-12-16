@@ -27,6 +27,41 @@ class BenchmarkTests(unittest.TestCase):
                     self.assertEqual(len(bytes.fromhex(expected)), 96)
                     self.assertEqual((int(fields["active_rows"]) - 1).bit_length(), log)
 
+    def test_bitz(self):
+        ready = "bench_bitz ready\n"
+        self.assertEqual(bench.bitz_samples(ready + "note=pow bits=25"), [])
+        with self.assertRaises(ValueError):
+            bench.bitz_samples("")
+        with self.assertRaises(ValueError):
+            bench.bitz_samples(ready + "bench_bitz bits=25 tag=1 nonce=-1 ns=5")
+        sites = bench.bitz_samples(ready + "bench_bitz bits=25 tag=8 nonce=7 ns=2000000\n"
+                                    "bench_bitz bits=24 tag=9 nonce=0 ns=1000000\n")
+        self.assertEqual(bench.replay_key(sites), "24:9:0,25:8:7")
+        args = SimpleNamespace(base="old", head="new", base_bin="a", head_bin="b", log=17,
+                               kind="mldsa44-4", backend="whir", repeats=1)
+
+        def run(binary, directory, args, prepared, replay):
+            if binary == "a":
+                self.assertIsNone(replay)
+                return dict(narg_sha256="a", bitz=[], prove_ms=50)
+            if replay:
+                self.assertEqual(replay, sites)
+                return dict(narg_sha256="b", bitz=[dict(s, ns=4000000) for s in replay], prove_ms=53)
+            return dict(narg_sha256="b", bitz=sites, prove_ms=51)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bench, "run_application", side_effect=run):
+            result = bench.compare(args, Path(tmp))
+        self.assertEqual(result["base"]["samples"][0]["normalized_prove_ms"], 50)
+        row = result["head"]["samples"][0]
+        self.assertEqual([row[k] for k, _ in bench.GRIND], [53, 3, 9, 3 << 24, 8])
+
+        def changed(*a):
+            return dict(run(*a), narg_sha256="changed") if a[-1] else run(*a)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bench, "run_application", side_effect=changed):
+            with self.assertRaisesRegex(ValueError, "changed proof"):
+                bench.compare(args, Path(tmp))
+
     def test_phase_times(self):
         timings = bench.phase_times("phase=mul.bitz secs=0.125 cpu=1\n"
                                     "phase=mul.bitz.fold secs=0.100\n"
@@ -51,11 +86,12 @@ class BenchmarkTests(unittest.TestCase):
                 self.assertEqual(env.get("MAGNETAR_BENCH_RSS"), "1" if bench.sys.platform == "linux" else None)
                 Path(env["MAGNETAR_BENCH_PROOF_OUT"]).write_bytes(b"abc")
                 line = " ".join(f"{k}={v}" for k, v in fields.items())
-                return subprocess.CompletedProcess(command, 0, line, "")
+                return subprocess.CompletedProcess(command, 0, line, "bench_bitz ready\n")
 
             with patch.object(bench.subprocess, "run", side_effect=run):
                 sample = bench.run_application("driver", directory, args, prepared)
                 self.assertEqual((sample["prove_peak_bytes"], sample["verify_peak_bytes"]), (4 << 20, 1 << 20))
+                sample.update(dict.fromkeys((k for k, _ in bench.GRIND), 0), normalized_prove_ms=2000)
                 result = dict(backend=args.backend, guest=args.kind, log=log,
                               base=dict(samples=[sample]), head=dict(samples=[dict(sample, verify_peak_bytes=2 << 20)]))
                 self.assertIn("Verifier peak RSS (bytes) | 1,048,576 | 2,097,152 | +100.0%", bench.summary(result))
@@ -81,6 +117,8 @@ class BenchmarkTests(unittest.TestCase):
                 steps = cases.DENSE_STEPS if kind == "dense-mul" else (1 << log) - 8
                 sample = dict(n=log, steps=steps, active_rows=steps, prove_ms=12, verify_ms=1,
                               end_to_end_ms=15, proof_bytes=23, prove_peak_bytes=100, verify_peak_bytes=50)
+                sample.update(normalized_prove_ms=11, bitz_grind_ms=0, bitz_attempts=0,
+                              bitz_expected_attempts=0, bitz_expected_ms=0)
                 if kind == "keccak":
                     sample["calls"] = cases.KECCAK_CALLS
                 if kind in cases.LINKED:
@@ -99,6 +137,9 @@ class BenchmarkTests(unittest.TestCase):
             for backend in cases.BACKENDS.values():
                 self.assertIn(f"Keccak-256 × 100,000 | 2^23 | {backend}", body)
             self.assertLess(len(body), 65536)
+            self.assertIn("Normalized prove ms", body)
+            self.assertIn("Nonce attempts", body)
+            self.assertIn("0.00 → 0.00 | 0 → 0", body)
             self.assertIn("1.5 → 1.5", body)
             self.assertEqual(body.count("4,096.0 → 3,072.0 (-25.0%) | 256.0 → 384.0 (+50.0%)"),
                              len(cases.RETH) * len(cases.BACKENDS))
@@ -107,6 +148,15 @@ class BenchmarkTests(unittest.TestCase):
             log, number = cases.RETH[0]
             path = root / f"trace-result-{log}-akita-reth-{number}" / "benchmark.json"
             data = json.loads(path.read_text())
+            for key, invalid in (("bitz_attempts", 1.5), ("bitz_attempts", -1), ("bitz_grind_ms", True),
+                                 ("normalized_prove_ms", 0), ("bitz_expected_ms", float("nan"))):
+                sample = data["base"]["samples"][0]
+                original = sample[key]
+                sample[key] = invalid
+                path.write_text(json.dumps(data))
+                with self.assertRaisesRegex(ValueError, f"invalid {key}"):
+                    report.render(root, "old", "new")
+                sample[key] = original
             original = data["base"]["samples"][0]["prove_peak_bytes"]
             for invalid in (True, 0, 2**63, "untrusted"):
                 data["base"]["samples"][0]["prove_peak_bytes"] = invalid
