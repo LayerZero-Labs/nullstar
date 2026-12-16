@@ -30,6 +30,9 @@ pub fn lift(c: &Claim, lay: &GLayout) -> Vec<K> {
     let (base, size) = lay.of(comp);
     assert_eq!(c.point.len(), size, "{comp:?} claim arity");
     let mut z = c.point.clone();
+    if let Some(block) = lay.shared.filter(|block| block.owner == comp) {
+        z[block.block_log..].rotate_left(block.row_log - block.block_log);
+    }
     z.extend(bits_point(base >> size, lay.n_g - size));
     z
 }
@@ -38,7 +41,7 @@ pub fn lift(c: &Claim, lay: &GLayout) -> Vec<K> {
 // Packing (README 4.3)
 // ---------------------------------------------------------------------------------------------
 
-mod packing;
+pub(crate) mod packing;
 pub use packing::{dense_g, pack};
 
 use crate::subprotocols::sumcheck::product::{acc2, fold_msg, merge2, pair_chunk, product_rounds_after};
@@ -333,7 +336,7 @@ fn region_tail(words: &[u128]) -> usize {
 /// Padding-aware: each placed component's word range (start, end) of G and the start of its
 /// constant tail (`region_tail`; `end` without one).
 fn region_tails(words: &[u128], lay: &GLayout) -> Vec<(usize, usize, usize)> {
-    lay.placed
+    lay.regions()
         .iter()
         .map(|&(_, base, size)| {
             let (s, e) = (base / 128, base / 128 + ((1usize << size) / 128).max(1));

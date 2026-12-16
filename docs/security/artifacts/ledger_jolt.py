@@ -658,9 +658,9 @@ def l_g_endpoints(n, l, lp=0, w_pc=16, u_log_bits=None):
     """The general-row prefixes the grid enumerates at (n, l, l', w_pc, U): (l,) without an M table or at l <= L_G_MIN
     (below L_G_MIN only l_g = l is admitted), else (L_G_MIN, l). They cover every admitted l_g: the sites depend on l_g
     only through n_G (frontend_sites), the placement is gap-free so the used length grows with l_g, and the endpoint
-    lengths differ by 320 (2^l - 2^L_G_MIN) < 160 2^n bits while the CPU alone takes at least 227 2^n, so they are
-    within a factor of two and every intermediate n_G is an endpoint's (asserted, and each intermediate l_g checked
-    directly). At l_g = l the layout is the full table's (asserted)."""
+    lengths differ by 320 (2^l - 2^L_G_MIN) bits, less than the 227 2^n + 96 2^l bits of the CPU, M.Q and M.T alone
+    (l <= n), so they are within a factor of two and every intermediate n_G is an endpoint's (asserted, and each
+    intermediate l_g checked directly). At l_g = l the layout is the full table's (asserted)."""
     key = (n, l, lp, w_pc, u_log_bits)
     if key not in _L_G_ENDPOINTS:
         full = layout(n, l, lp, w_pc, u_log_bits)
@@ -817,6 +817,60 @@ def check_grid():
                 trees_m_fork_without_pair_table=dict(configurations=physical["pair_free"],
                                                      kappa_4_rate_log2=physical["kappa_4"],
                                                      fork_address_rate_log2=physical["fork"]))
+
+
+def check_l_eq_n():
+    """l = n (more than T/2 M cycles at the same n, rv64m.md M4) on the Jolt layout (J10.2). Without U or a pair table
+    G has n_G = n + 9 at l_g = L_G_MIN (N = 2^(n+2)) and n_G = n + 10 at l_g = l (N = 2^(n+3)); at every point of the
+    grid below n_G is at most that of the same tables at n + 1. For n = 9..32 and w_f in {15, 21, 29} with check_grid's
+    (b) slot cases, every operation-set class and, for the classes with MUL and MULHU, every l' in L_MIN..n, each at
+    both general-row prefixes of l_g_endpoints: every site, squeeze run and physical address within target, and the
+    site-for-site comparison with the RV64IMAC protocol at l = n (check_against_rv64imac, with its closed forms at the
+    prover's n_G); and with the EEI registry (check_grid's (c) windows, L and U) for the full set at l' in {0, L_MIN,
+    n}. Returns (configurations, runs and physical addresses checked, worst rate log2)."""
+    classes = {}
+    for P in range(1, FULL + 1):
+        classes.setdefault(rv64m.opset_signature(P), []).append(P)
+    reps = [m[0] for m in classes.values()]
+    pair = (1 << rv64m.OPS.index("MUL")) | (1 << rv64m.OPS.index("MULHU"))
+    design_c = sorted(next(P for P in m if P & pair == pair) for m in classes.values() if any(P & pair == pair for P in m))
+    configs = checked = 0
+    worst = -1e9
+
+    def count(lg, where):
+        nonlocal configs, checked, worst
+        assert all(bitz.rv64m_site_ok(x) for x in lg.sites), where
+        for r in bitz.runs(lg) + physical_runs(lg):
+            assert r["within_target"], where + (r["sites"][:2],)
+            checked += 1
+            if r["rate_log2"] is not None:
+                worst = max(worst, r["rate_log2"])
+        configs += 1
+
+    for n in range(9, 33):
+        for w_f in (15, 21, 29):
+            lo = layout(n, n, 0, w_f + 1, l_g=L_G_MIN)
+            hi = layout(n, n, 0, w_f + 1, l_g=n)
+            assert (lo["n_G"], hi["n_G"]) == (n + 9, n + 10), (n, w_f)
+            for program, ta in ([(None, None)] if w_f <= PUBLIC_W_F_MAX else []) + [((w_f + 8, 13), None),
+                                                                                    ((w_f + 9, 14), (22, 2))]:
+                for P, lp in [(P, 0) for P in reps] + [(P, lp) for P in design_c for lp in range(rv64m.L_MIN, n + 1)]:
+                    for l_g in l_g_endpoints(n, n, lp, w_f + 1):
+                        assert layout(n, n, lp, w_f + 1, l_g=l_g)["n_G"] <= layout(n + 1, n, lp, w_f + 1, l_g=l_g)["n_G"]
+                        lg = frontend_sites(n, n, P, lp, w_f, 24, program, ta, l_g=l_g)
+                        count(lg, (n, P, lp, w_f, l_g))
+                        check_against_rv64imac(n, n, P, lp, w_f, 24, program, ta, l_g=l_g)
+            program, ta = (w_f + 8, 13 + PROGRAM_REGISTER_LEAVES), None
+            for c, L, u in ((1, 24, 25), (4, 17, None), (12, 32, 16)):
+                reg = dict(A_REGISTRY, final_ram_window_log=c)
+                for lp in sorted({0, rv64m.L_MIN, n}):
+                    for l_g in l_g_endpoints(n, n, lp, w_f + 1, u):
+                        lg = frontend_sites(n, n, FULL, lp, w_f, L, program, ta, u_log_bits=u, registry=reg, l_g=l_g)
+                        base = frontend_sites(n, n, FULL, lp, w_f, L, program, ta, u_log_bits=u, l_g=l_g)
+                        count(lg, (n, lp, w_f, l_g, c))
+                        assert bitz.summary(lg)["sigma_L"] - bitz.summary(base)["sigma_L"] == \
+                            a_closed_form(n, reg, w_f, True), (n, lp, w_f, l_g, c)
+    return dict(configurations=configs, runs_checked=checked, worst_run_rate_log2=worst)
 
 
 def check_rv64imac_shape():
@@ -1253,6 +1307,10 @@ CENSUS_NO_TABLE_N = (17, 20)
 # the general-row prefix (J10.2): the small shape at n = 17 with an explicit l = 14, P = full, l' = 0, no U, at
 # l_g = L_G_MIN and its twin l_g = l, whose layouts differ in n_G (25 and 26). Every other case has l_g = l.
 CENSUS_SPLIT = ("small", 17, 14, {L_G_MIN: 25, 14: 26})
+# l = n (more than T/2 M cycles, rv64m.md M4; check_l_eq_n checks the grid): the small shape at n = 17 with l = n,
+# P = full, no U, without a pair table at both general-row prefixes, l_g = L_G_MIN (n_G = n + 9) and l_g = n
+# (n_G = n + 10), and with the pair table at l' = 9 and l_g = n (n_G = n + 10): n_G per (l', l_g).
+CENSUS_L_EQ_N = ("small", 17, {(0, L_G_MIN): 26, (0, 17): 27, (9, 17): 27})
 
 
 def census_table(name, n, P):
@@ -1272,8 +1330,10 @@ def census_specs():
     with the fixture's U (none for the small shape), l' = 0; and design C: point 1 with trusted advice at
     (n, l') in CENSUS_DESIGN_C, P in CENSUS_DESIGN_C_OPS at l = n - 6, the fixture's U; and the full set without an
     M table: point 1 with trusted advice at n in CENSUS_NO_TABLE_N, l = l' = 0, no U (the twins of the P = 0 cases
-    there); l_g = l (the full table) in each; and the general-row prefix pair CENSUS_SPLIT: the small shape at its n
-    and explicit l, the full set, l' = 0, no U, at l_g = L_G_MIN and l_g = l. The default BitZ rule throughout."""
+    there); l_g = l (the full table) in each; the general-row prefix pair CENSUS_SPLIT: the small shape at its n
+    and explicit l, the full set, l' = 0, no U, at l_g = L_G_MIN and l_g = l; and l = n, CENSUS_L_EQ_N: the small
+    shape at its n, the full set, no U, at (l', l_g) = (0, L_G_MIN), (0, n) and (its l', n). The default BitZ rule
+    throughout."""
     out = [(name, n, P, "committed", True, 0) for name in FIXTURE_SHAPES for n in CENSUS_N for P in (0, FULL)]
     out += [("point1", n, P, "committed", False, 0) for n in CENSUS_NO_TA_N for P in (0, FULL)]
     out += [("small", n, P, "full", False, 0) for n in CENSUS_SMALL_N for P in (0, FULL)]
@@ -1283,6 +1343,8 @@ def census_specs():
     out = [c + (c[6],) for c in out]
     name, n, l, n_g = CENSUS_SPLIT
     out += [(name, n, FULL, "full", False, 0, l, None, l_g) for l_g in sorted(n_g)]
+    name, n, n_g = CENSUS_L_EQ_N
+    out += [(name, n, FULL, "full", False, lp, n, None, l_g) for lp, l_g in sorted(n_g)]
     return out
 
 
@@ -1291,7 +1353,7 @@ def census_case(name, n, P, registry, mode="committed", ta=True, lp=0, l=0, u=No
     sites, each with its squeeze runs, at (l, l', U, l_g) as given (census_specs; l_g None: l). Shout's gamma, hence the
     program slot's claims, is the same for every run with an M table (12 Shout claims) and for every run without one
     (11)."""
-    assert l == 0 or (P != 0 and rv64m.L_MIN <= l < n), (n, P, l)
+    assert l == 0 or (P != 0 and rv64m.L_MIN <= l <= n), (n, P, l)
     l_g = resolve_l_g(l, l_g)
     assert l != 0 or lp == 0, (n, l, lp)
     assert P != 0 or u is None, (n, P, u)
@@ -1312,6 +1374,8 @@ def census_case(name, n, P, registry, mode="committed", ta=True, lp=0, l=0, u=No
     n_g = layout(n, l, lp, f["w_f"] + 1, u, l_g=l_g)["n_G"]
     if (name, n, l) == CENSUS_SPLIT[:3]:
         assert n_g == CENSUS_SPLIT[3][l_g], (name, n, l, l_g, n_g)
+    if (name, n) == CENSUS_L_EQ_N[:2] and l == n:
+        assert n_g == CENSUS_L_EQ_N[2][(lp, l_g)], (name, n, lp, l_g, n_g)
     lanes = check_lanes(lg.sites, n, l, lp, f["w_f"])
     assert (lanes is None) == (not has_m_lane(l)), \
         "message_words is set on DL-B's first gamma and Mosaic's alpha exactly in lane cases"
@@ -1368,15 +1432,24 @@ def write_census(path, registry):
     """ledger-jolt-census.json: the census cases, one site or run per line (diffable). Returns its sha256 and a
     summary per case."""
     cases = [census_case(name, n, P, registry, mode, ta, lp, l, u, l_g) for name, n, P, mode, ta, lp, l, u, l_g in census_specs()]
-    # the general-row prefix pair differs only in Mosaic's n_G rounds (one round per unit of n_G; the later sites' run
-    # indices shift with them)
-    lo, hi = [c for c in cases if (c["shape"], c["n"], c["l"]) == CENSUS_SPLIT[:3]]
-    assert (lo["l_g"], hi["l_g"]) == (L_G_MIN, CENSUS_SPLIT[2]) and len(lo["sites"]) == len(hi["sites"])
     strip = lambda x: {k: v for k, v in x.items() if k != "runs"}  # noqa: E731
-    diff = [(x["stage"], x["role"], x["multiplicity"], y["multiplicity"]) for x, y in zip(lo["sites"], hi["sites"])
-            if strip(x) != strip(y)]
-    assert len(diff) == 1 and diff[0][0] == "7.2 Mosaic" and diff[0][1].startswith("rounds") and \
-        diff[0][3] - diff[0][2] == hi["n_G"] - lo["n_G"] == 1, diff
+
+    def prefix_pair(lo, hi, l):
+        """The two general-row prefixes of one table differ only in Mosaic's n_G rounds (one round per unit of n_G;
+        the later sites' run indices shift with them)."""
+        assert (lo["l_g"], hi["l_g"]) == (L_G_MIN, l) and len(lo["sites"]) == len(hi["sites"])
+        diff = [(x["stage"], x["role"], x["multiplicity"], y["multiplicity"]) for x, y in zip(lo["sites"], hi["sites"])
+                if strip(x) != strip(y)]
+        assert len(diff) == 1 and diff[0][0] == "7.2 Mosaic" and diff[0][1].startswith("rounds") and \
+            diff[0][3] - diff[0][2] == hi["n_G"] - lo["n_G"] == 1, diff
+
+    prefix_pair(*[c for c in cases if (c["shape"], c["n"], c["l"]) == CENSUS_SPLIT[:3]], CENSUS_SPLIT[2])
+    # l = n: the prefix pair without a pair table, and the pair table's case at l_g = n (n_G = n + 10)
+    name, n, n_g = CENSUS_L_EQ_N
+    l_eq_n = [c for c in cases if (c["shape"], c["n"], c["l"]) == (name, n, n)]
+    assert [(c["lp"], c["l_g"], c["n_G"]) for c in l_eq_n] == [k + (v,) for k, v in sorted(n_g.items())], l_eq_n
+    assert [c["n_G"] - n for c in l_eq_n] == [9, 10, 10] and l_eq_n[0]["lp"] == l_eq_n[1]["lp"] == 0 < l_eq_n[2]["lp"]
+    prefix_pair(l_eq_n[0], l_eq_n[1], n)
     lines = ['{"schema": ' + json.dumps(
         "per case: the kind-1 frontend sites in serial stage order (index, stage, role, field, kind, elements, "
         "multiplicity = rounds, loss per round, degree, grind_bits, fresh = a prover message or PoW nonce is absorbed "
@@ -1452,6 +1525,9 @@ def g_budget_table():
 
 def main():
     check_rv64imac_shape()
+    l_eq_n = check_l_eq_n()
+    print(f"ok: l = n (rv64m.md M4) on the Jolt layout: {l_eq_n['configurations']} configurations, "
+          f"{l_eq_n['runs_checked']} runs and physical addresses, worst 2^{l_eq_n['worst_run_rate_log2']:.2f}")
     grid = check_grid()
     pcs = pcs_rows()
     forms = closed_forms()
@@ -1479,6 +1555,7 @@ def main():
                                    min_margin_bits=v["min_margin_bits"]) for k, v in sorted(pcs.items())})
     for lists in out["claim_lists"].values():
         check_claim_lists(lists, reg)
+    out["l_eq_n"] = l_eq_n
     out["census"] = write_census(os.path.join(HERE, "ledger-jolt-census.json"), reg)
     for name, f in FIXTURE_SHAPES.items():
         for n in range(22, 31):
@@ -1598,7 +1675,7 @@ def bits_per_cycle_phrase():
 def check_quotes(out):
     """J10.5, J13 and fiat-shamir.md "the prover" quote ledger-jolt.json's figures verbatim (no recomputation)."""
     f, fa, g = out["closed_forms"], out["closed_forms_with_a_registry"], out["grid"]
-    tm = g["trees_m_fork_without_pair_table"]
+    tm, le = g["trees_m_fork_without_pair_table"], out["l_eq_n"]
     point1_n24 = next(e for e in out["shapes"] if e["shape"] == "point1" and e["n"] == 24 and e["l"] == 0 and not e["registry"])
     point1_n24a = next(e for e in out["shapes"] if e["shape"] == "point1" and e["n"] == 24 and e["l"] == 0 and e["registry"])
     r3 = next(e for e in out["whir_R"]["layouts"] if len(e["slots"]) == 3 and e["log_carriers"]["trace"] == WHIR_R_TRACE_LOGS[-1])
@@ -1614,7 +1691,11 @@ def check_quotes(out):
             f'{g["runs_checked"]:,} squeeze runs', f'2^{g["worst_run_rate_log2"]:.2f}',
             f'{g["physical_addresses_checked"]:,} physical addresses, the worst at exactly 2^{g["worst_physical_address_rate_log2"]:.2f}',
             f'{tm["configurations"]:,} configurations with an M table and no pair table: κ_4\'s address at '
-            f'2^{tm["kappa_4_rate_log2"]:.2f} and the fork address at 2^{tm["fork_address_rate_log2"]:.2f}'],
+            f'2^{tm["kappa_4_rate_log2"]:.2f} and the fork address at 2^{tm["fork_address_rate_log2"]:.2f}',
+            f'**{le["configurations"]:,} configurations, {le["runs_checked"]:,} runs and physical addresses, the worst at '
+            f'exactly 2^{le["worst_run_rate_log2"]:.2f}** (`ledger-jolt.json` "l_eq_n")',
+            f'`ledger-jolt-census.json`, {len(out["census"]["cases"])} cases with',
+            f'**Its coverage, exactly** (`census_specs`) is {len(out["census"]["cases"])} cases'],
         os.path.join("specs", "nullstar", "jolt", "J18-delta.md"): [f"({bits_per_cycle_phrase()};"],
         os.path.join("specs", "nullstar", "jolt", "J10-slots.md"): [f'`{out["whir_R"]["protocol_R"]}`'] + [
             f'{e["site_count"]} sites, union with grinding 2^{e["union_log2"]:.2f}' for e in out["whir_R"]["layouts"]

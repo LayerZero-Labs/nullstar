@@ -353,4 +353,136 @@ fn the_list_formula_refuses_the_constant_code() {
     assert_eq!(sites::code(18, 16).unwrap().list, 39);
 }
 
+/// W3: releasing the codeword and the words between the commit-time exchange and the opening changes no byte: the
+/// streamed commit gives the kept commit's root and the lazily re-encoded rows the kept rows. The same instances prove
+/// to the same NARG strings kept, released and at `auto`, on the trace layout and on one with a precommitted
+/// slot.
+#[test]
+fn w3_releasing_the_codeword_changes_no_byte() {
+    const SMALL: u32 = 16;
+    let advice = slot(1, Role::TrustedAdvice, Lifetime::Trusted);
+    let trace = SlotSpec { log_carriers: SMALL, ..slot(0, Role::Trace, Lifetime::Proof) };
+    for layout in [Layout::trace(SMALL), Layout::new(vec![SlotSpec { log_carriers: SMALL, ..advice }, trace]).unwrap()] {
+        let mut k: Keys<BinaryWhir<Quarter>> = Keys::new(layout, &scratch());
+        let mut prove = |residency: Residency| {
+            k.pk.residency = residency;
+            let (instance, pre) = conformance::instance(&k, 0x3E);
+            assert!(pre.iter().all(|p| p.data.released == (residency == Residency::Release)), "{residency:?}: precommitments");
+            let narg = conformance::prove(&k, &instance, pre, conformance::Lie::None).expect("an honest proof");
+            assert!(conformance::verify(&k, &instance.pre, &narg).is_ok());
+            narg
+        };
+        let kept = prove(Residency::Keep);
+        assert!(kept == prove(Residency::Release), "the released run's NARG string");
+        assert!(kept == prove(Residency::Auto), "the auto run's NARG string");
+    }
+}
+
+/// W3: the default keeps every slot. [`Residency::Auto`] releases a per-proof slot exactly when its words and codeword
+/// take at least a quarter of the memory the prover may use: on a 64 GiB machine the 2^28-carrier trace slot (21.5 GB),
+/// not the 2^27 one (10.7 GB); an unknown memory keeps, and so does a precommitment (it may be issued to many proofs).
+/// `keep` and `release` force either. The memory is the smaller of the physical memory and a cgroup's limit: on a
+/// 256 GiB host a container limited to 32 GiB releases the 2^28 slot, which the host's memory alone would keep.
+#[test]
+fn w3_auto_releases_large_slots_only() {
+    use super::residency::{resident_bytes, usable_memory};
+    assert_eq!(keys::<Quarter>().pk.residency, Residency::Keep);
+    assert_eq!(Residency::default(), Residency::Keep);
+    let bytes = |log: usize| resident_bytes(&Geometry::new(log, Profile::QUARTER).unwrap());
+    assert_eq!((bytes(27), bytes(28)), (5 << 31, 5 << 32), "words and rate-1/4 codeword, 8 bytes a word");
+    let gib64 = Some(64u64 << 30);
+    assert!(Residency::large(bytes(28), gib64) && !Residency::large(bytes(27), gib64) && !Residency::large(bytes(28), None));
+    assert!(!Residency::large(bytes(28), Some(128 << 30)), "a larger machine keeps it");
+    let small = SlotGeometry { spec: slot(0, Role::Trace, Lifetime::Proof), geometry: Geometry::new(LOG as usize, Profile::QUARTER).unwrap() };
+    assert!(!Residency::Keep.releases(&small) && Residency::Release.releases(&small) && !Residency::Auto.releases(&small));
+    let pre = SlotGeometry { spec: slot(1, Role::TrustedAdvice, Lifetime::Trusted), geometry: Geometry::new(32, Profile::QUARTER).unwrap() };
+    assert!(!Residency::Auto.releases(&pre) && Residency::Release.releases(&pre), "a precommitment, however large");
+    let parsed = ["keep", "release", "auto"].map(|s| s.parse::<Residency>().unwrap());
+    assert_eq!(parsed, [Residency::Keep, Residency::Release, Residency::Auto]);
+    assert!("kept".parse::<Residency>().is_err());
+    // A cgroup limit below the physical memory decides; either alone where only it is known.
+    let (host, limit) = (256u64 << 30, 32u64 << 30);
+    assert_eq!(usable_memory(Some(host), Some(limit)), Some(limit));
+    assert_eq!(usable_memory(Some(host), Some(u64::MAX)), Some(host), "a limit above the machine's memory");
+    assert_eq!((usable_memory(Some(host), None), usable_memory(None, Some(limit)), usable_memory(None, None)), (Some(host), Some(limit), None));
+    assert!(!Residency::large(bytes(28), Some(host)), "the host's memory alone keeps the 2^28 slot");
+    assert!(Residency::large(bytes(28), usable_memory(Some(host), Some(limit))), "the container's limit releases it");
+}
+
+/// W3: [`Residency::Auto`]'s cgroup limit, from `/proc/self/cgroup` and the limit files: v2's `memory.max` and v1's
+/// `memory.limit_in_bytes`, the least over the cgroup and its ancestors up to the mount's root (a container's own
+/// namespace puts its limit there), v2's `max` none; none without a memory controller or a readable limit.
+#[test]
+fn w3_auto_reads_the_cgroup_limit() {
+    use super::residency::{cgroup_limit_from, usable_memory};
+    let files = |entries: &[(&str, &str)]| {
+        let map: std::collections::HashMap<String, String> = entries.iter().map(|&(k, v)| (k.to_string(), v.to_string())).collect();
+        move |path: &str| map.get(path).cloned()
+    };
+    // v2: the job's own cgroup unlimited, its parent at 32 GiB, the root at 64 GiB (limits in bytes): the least.
+    let v2 = files(&[("/sys/fs/cgroup/ci/job/memory.max", "max\n"), ("/sys/fs/cgroup/ci/memory.max", "34359738368\n"), ("/sys/fs/cgroup/memory.max", "68719476736\n")]);
+    assert_eq!(cgroup_limit_from("0::/ci/job\n", &v2), Some(32 << 30));
+    // v2 in a container's own namespace: the path is "/", the limit at the mount's root; "max" is none.
+    assert_eq!(cgroup_limit_from("0::/\n", files(&[("/sys/fs/cgroup/memory.max", "17179869184\n")])), Some(16 << 30));
+    assert_eq!(cgroup_limit_from("0::/\n", files(&[("/sys/fs/cgroup/memory.max", "max\n")])), None);
+    // v1: the memory controller's line, its host path absent in the container's mount, the limit at the mount's root;
+    // other controllers' lines are not read.
+    let v1 = files(&[("/sys/fs/cgroup/memory/memory.limit_in_bytes", "8589934592\n"), ("/sys/fs/cgroup/cpu/docker/abc/memory.max", "1073741824\n")]);
+    assert_eq!(cgroup_limit_from("12:cpu,cpuacct:/docker/abc\n4:memory:/docker/abc\n", &v1), Some(8 << 30));
+    // v1 "unlimited" (PAGE_COUNTER_MAX pages of 4 KiB): a value the physical memory then bounds.
+    let unlimited = files(&[("/sys/fs/cgroup/memory/memory.limit_in_bytes", "9223372036854771712\n")]);
+    assert_eq!(usable_memory(Some(64 << 30), cgroup_limit_from("4:memory:/\n", &unlimited)), Some(64 << 30));
+    // Nothing to read, a malformed line, no memory controller.
+    assert_eq!(cgroup_limit_from("0::/ci/job\n", files(&[])), None);
+    assert_eq!(cgroup_limit_from("garbage\n3:cpu:/x\n", &v2), None);
+}
+
+/// W3: a released slot re-creates its words and its codeword's opened rows at the opening only from its own carriers:
+/// other carriers fail the check of the rows against the committed root (the prover refuses), its own carriers open.
+#[test]
+fn w3_restore_needs_the_committed_carriers() {
+    const SMALL: u32 = 16;
+    let mut k: Keys<BinaryWhir<Quarter>> = Keys::new(Layout::trace(SMALL), &scratch());
+    k.pk.residency = Residency::Release;
+    let words = conformance::carriers(SMALL, 0x51);
+    let mut other = words.clone();
+    other[12345] ^= 1;
+    let open = |carriers: &[u128]| {
+        let (commitment, mut data) = BinaryWhir::<Quarter>::commit(&k.pk, SlotInput::new(crate::pcs::TRACE, Carriers::Borrowed(&words))).unwrap();
+        let leaves = std::sync::Arc::get_mut(&mut data.data.merkle_data).unwrap().take_leaves();
+        assert!(data.released && leaves.is_empty(), "the streamed commit keeps no codeword");
+        let mut ch = crate::protocol::jt::prover(b"w3 restore");
+        let absorbed = BinaryWhir::<Quarter>::send_commitment(&k.pk, &mut ch, &commitment, &mut data, None).unwrap();
+        assert!(data.released && BinaryWhir::<Quarter>::wants_carriers(&data));
+        let point = crate::protocol::ProverTr::challenges(&mut ch, 7 + SMALL as usize);
+        let value = conformance::bit_mle(&words, &point);
+        let claim = crate::pcs::BitClaim { slot: crate::pcs::TRACE, point, value };
+        let opening = ProverOpening { claim, commitment: &commitment, data, carriers: Some(Carriers::Borrowed(carriers)), absorbed };
+        BinaryWhir::<Quarter>::open(&k.pk, &mut ch, vec![opening])
+    };
+    let refused = open(&other).expect_err("other carriers");
+    assert!(format!("{refused:?}").contains("codeword rows are not the committed ones"), "{refused:?}");
+    open(&words).expect("the committed carriers");
+}
+
+/// Timing probe (ignored; run with MAGNETAR_TIMING=1 and `--ignored --nocapture`): one trace slot of
+/// 2^WHIR_PROBE_LOG carriers (default 23) proved kept and released, the phase lines printed by the spans.
+#[test]
+#[ignore]
+fn whir_phase_probe() {
+    let log: u32 = std::env::var("WHIR_PROBE_LOG").ok().and_then(|s| s.parse().ok()).unwrap_or(LOG);
+    let mut k: Keys<BinaryWhir<Quarter>> = Keys::new(Layout::trace(log), &scratch());
+    let (instance, _) = conformance::instance(&k, 0x3E);
+    let modes: Vec<Residency> = std::env::var("WHIR_PROBE_MODES").unwrap_or("keep,release".into()).split(',').map(|s| s.parse().unwrap()).collect();
+    let mut nargs = Vec::new();
+    for mode in modes {
+        k.pk.residency = mode;
+        let t = std::time::Instant::now();
+        let narg = conformance::prove(&k, &instance, Vec::new(), conformance::Lie::None).expect("an honest proof");
+        eprintln!("probe log={log} mode={mode:?} prove={:.3}s narg={}", t.elapsed().as_secs_f64(), narg.len());
+        nargs.push(narg);
+    }
+    assert!(nargs.windows(2).all(|w| w[0] == w[1]), "every mode's NARG string");
+}
+
 mod per_role;

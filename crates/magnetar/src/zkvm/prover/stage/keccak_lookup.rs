@@ -7,7 +7,7 @@ use crate::zkvm::prover::{
 pub fn prove(_tr: &mut impl ProverJ, _p: &PublicJ, _w: &WitnessJ, _pool: &mut Pool) -> Result<()> {
     #[cfg(feature = "pcs-flock")]
     if let Some(t) = super::super::keccak_shout::descriptor(_p)
-        .filter(|t| t.module == super::super::modules::Module::KeccakShout)
+        .filter(|t| t.module.shout())
     {
         return super::super::keccak_shout::lookup::prove(_tr, _p, _w, _pool, t);
     }
@@ -16,7 +16,7 @@ pub fn prove(_tr: &mut impl ProverJ, _p: &PublicJ, _w: &WitnessJ, _pool: &mut Po
 pub fn verify(_tr: &mut impl VerifierJ, _p: &PublicJ, _pool: &mut Pool) -> Result<()> {
     #[cfg(feature = "pcs-flock")]
     if let Some(t) = super::super::keccak_shout::descriptor(_p)
-        .filter(|t| t.module == super::super::modules::Module::KeccakShout)
+        .filter(|t| t.module.shout())
     {
         return super::super::keccak_shout::lookup::verify(_tr, _p, _pool, t);
     }

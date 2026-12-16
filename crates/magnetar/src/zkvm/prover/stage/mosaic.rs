@@ -443,4 +443,44 @@ mod tests {
             assert!(verify_narg(&narg, |tr| verify(tr, &p.public(), pool_of(at_one.clone()))).is_err());
         }
     }
+
+    /// ℓ = n (rv64m.md M4) at both general-row prefix ends: a small G holding an M table as large as the trace
+    /// (n = ℓ = 10), whose layout has n_G = n + 9 at ℓ_g = L_G_MIN and n + 10 at ℓ_g = ℓ (J10.2). True claims on MR and
+    /// MC3 over the whole table and on MQ and MT are accepted. The verifier rejects the honest NARG with any one claim's
+    /// value changed, or one coordinate of its point changed: the first, and the last (r_hi's on MR and MC3 below
+    /// ℓ_g = ℓ).
+    #[test]
+    fn mosaic_rejects_a_changed_claim_at_l_eq_n() {
+        use crate::subprotocols::mtable::L_G_MIN;
+        let n = 10;
+        for (l_g, n_g) in [(L_G_MIN, n + 9), (n, n + 10)] {
+            let mut p = parts(false);
+            let g = GLayout::new(n, n, NO_TABLE, l_g, None, None, None);
+            assert_eq!((g.l, g.l_g, g.n_g), (n, l_g, n_g), "J10.2 at ℓ = n");
+            let trace = spec(TRACE, Role::Trace, Lifetime::Proof, g.n_g as u32 - 7);
+            p.slots_w.words = random_words(1 << (g.n_g - 7), 4);
+            p.slots = SlotLayout { pcs: Layout::new(vec![trace]).unwrap(), g, n_p: None, n_t: None };
+            let mut r = rng(29);
+            let comps = [Component::MR, Component::MC3, Component::MQ, Component::MT];
+            let claims: Vec<Claim> = comps.into_iter().map(|c| table_claim(&p, c, &mut r)).collect();
+            let pool_of = |claims: Vec<Claim>| {
+                let mut pool = Pool::default();
+                pool.push(tag::MBLOCK, Claims { claims, ..Claims::default() });
+                pool
+            };
+            let (proved, verified, narg) =
+                prove_verify(|tr| prove(tr, &p.public(), &p.witness(), pool_of(claims.clone())), |tr| verify(tr, &p.public(), pool_of(claims.clone())));
+            assert_eq!(proved.unwrap(), verified.unwrap(), "ℓ_g = {l_g}: prover and verifier agree");
+            for (k, comp) in comps.iter().enumerate() {
+                let mut value = claims.clone();
+                value[k].value += one();
+                assert!(verify_narg(&narg, |tr| verify(tr, &p.public(), pool_of(value.clone()))).is_err(), "ℓ_g = {l_g}: {comp:?}'s value + 1 accepted");
+                for at in [0, claims[k].point.len() - 1] {
+                    let mut point = claims.clone();
+                    point[k].point[at] += one();
+                    assert!(verify_narg(&narg, |tr| verify(tr, &p.public(), pool_of(point.clone()))).is_err(), "ℓ_g = {l_g}: {comp:?}'s point at {at} accepted");
+                }
+            }
+        }
+    }
 }

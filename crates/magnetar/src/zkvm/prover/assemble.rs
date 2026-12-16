@@ -352,7 +352,7 @@ fn parts_of<B: Pcs>(
                 return Err(format!("untrusted advice: its first {} words are not the {} verdicts of trusted advice's records", 1usize << b, lane.set));
             }
             m.end(None);
-            Some((crate::mldsa::lane::LanePublic::new(lane.set, b), wit))
+            Some((crate::mldsa::lane::LanePublic { lane }, wit))
         }
     };
     let program = match committed {
@@ -400,9 +400,11 @@ fn parts_of<B: Pcs>(
         None => None,
     };
     let m = crate::runtime::measure::scope("parts.g_pack", None);
-    let w: Option<Vec<u64>> = parts.mldsa.as_ref().map(|(_, wit)| wit.w_words());
-    let mut slots_w = SlotWitness::for_program(&parts.slots.g, &parts.circuits, &parts.cpu, &parts.witness().m, u.as_deref(), w.as_deref());
-    drop(w);
+    // Pack directly from the per-call witnesses. The temporary flat copy can be several GiB.
+    let mut lane = parts.mldsa.take();
+    let rows = lane.as_mut().map(|(_, wit)| crate::subprotocols::mosaic::packing::Rows::Calls(wit.rows_mut()));
+    let mut slots_w = SlotWitness::from_rows(&parts.slots.g, &parts.circuits, &parts.cpu, &parts.witness().m, u.as_deref(), rows);
+    parts.mldsa = lane;
     // The program slot's carriers as committed (J10.4: Prog, zero above its 2^n_P bits, at 2^c_P carriers).
     slots_w.program = committed.map(|c| c.slot.committed_carriers(c.log_carriers));
     slots_w.trusted = trusted.map(|t| t.carriers.clone());
@@ -832,8 +834,10 @@ fn replayed_witness<T: FetchTable + ?Sized + Sync, R: super::exec::Regions>(
         inc,
         m0: entry.nonzero(),
     };
+    // The chunks wholly past the halt but the last are copies of the stall chunk: the tail's scan skips them.
+    let copies = if stall_chunk.is_some() { (halt / 64 + 1).min(words - 1)..words - 1 } else { 0..0 };
     let cpu = CpuWitness::new(
-        Planes::dense(z_cols, words, planes),
+        Planes::dense(z_cols, words, planes).with_copies(copies),
         TraceJ::from_columns(n, fetch, ramrv, ramaddr, inc_ram, inc_reg, ports),
     );
     items_scope.end(None);
@@ -1081,9 +1085,7 @@ mod tests {
             let same = |a: &Planes, b: &Planes| {
                 a.z_cols == b.z_cols
                     && a.words == b.words
-                    && a.is_dense()
-                    && b.is_dense()
-                    && a.dense_words() == b.dense_words()
+                    && a.to_dense().dense_words() == b.to_dense().dense_words()
             };
             assert!(
                 same(&parts.cpu.planes(), &stored.cpu.planes()),
@@ -1214,9 +1216,7 @@ mod tests {
             let same = |a: &Planes, b: &Planes| {
                 a.z_cols == b.z_cols
                     && a.words == b.words
-                    && a.is_dense()
-                    && b.is_dense()
-                    && a.dense_words() == b.dense_words()
+                    && a.to_dense().dense_words() == b.to_dense().dense_words()
             };
             assert!(
                 same(&waved.cpu.planes(), &stored.cpu.planes()),

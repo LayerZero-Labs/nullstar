@@ -10473,9 +10473,14 @@
    "min_margin_bits": 0.0
   }
  },
+ "l_eq_n": {
+  "configurations": 16584,
+  "runs_checked": 64337930,
+  "worst_run_rate_log2": -128.0
+ },
  "census": {
   "file": "ledger-jolt-census.json",
-  "sha256": "548101b755deb897a598d6b59cff87a5ec38b868630bd5aaba0e55aef5c82a1a",
+  "sha256": "7823d89e273237ccc46a2f4c0149a1c7ae715c6917c6dfc1293c582c66a4ee00",
   "cases": [
    {
     "shape": "point1",
@@ -10931,6 +10936,45 @@
     "sigma_L": 2882,
     "site_count": 151,
     "run_count": 991
+   },
+   {
+    "shape": "small",
+    "n": 17,
+    "l": 17,
+    "l_g": 6,
+    "P": "1fff",
+    "lp": 0,
+    "program_mode": "full",
+    "trusted_advice": false,
+    "sigma_L": 3125,
+    "site_count": 151,
+    "run_count": 1069
+   },
+   {
+    "shape": "small",
+    "n": 17,
+    "l": 17,
+    "l_g": 17,
+    "P": "1fff",
+    "lp": 0,
+    "program_mode": "full",
+    "trusted_advice": false,
+    "sigma_L": 3127,
+    "site_count": 151,
+    "run_count": 1070
+   },
+   {
+    "shape": "small",
+    "n": 17,
+    "l": 17,
+    "l_g": 17,
+    "P": "1fff",
+    "lp": 9,
+    "program_mode": "full",
+    "trusted_advice": false,
+    "sigma_L": 3761,
+    "site_count": 203,
+    "run_count": 1295
    }
   ]
  },

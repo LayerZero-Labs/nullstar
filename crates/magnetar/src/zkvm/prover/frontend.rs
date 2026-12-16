@@ -50,7 +50,7 @@ use crate::runtime::{measure, workers};
 use crate::subprotocols::mtable::NO_TABLE;
 
 fn has_input_shout(public: &PublicJ) -> bool {
-    public.modules.first().is_some_and(|t| t.module == super::modules::Module::KeccakShout)
+    public.modules.first().is_some_and(|t| t.module.shout())
 }
 
 /// The stages before Mosaic, in transcript order: `$stage!(name, prover, verifier [, release witness.columns])`, the M
@@ -844,7 +844,7 @@ where
 
 /// The ML-DSA lane's claims as the main pool's (specs/nullstar/mldsa.md V12.2-12.5): t on T's slot over its n_T
 /// logical variables, the verdict claim on G's component U over U's 6 + d_U − 3 (zero above the lane's coordinates),
-/// and the six claims on G's component W over n_W. Refuses a public input without both advice regions or W.
+/// and the 10 or 16 claims on G's component W over n_W. Refuses a public input without both advice regions or W.
 fn mldsa_claims(pub_: &PublicJ, c: &crate::mldsa::lane::Claims) -> Result<super::types::Claims> {
     use super::types::{Claims, SlotClaim, SlotClaims, SlotPoly};
     use crate::protocol::{Claim, Poly};
@@ -864,7 +864,7 @@ fn mldsa_claims(pub_: &PublicJ, c: &crate::mldsa::lane::Claims) -> Result<super:
     if n_w != lane.set.n_w(lane.b as usize) {
         return Err(Error::Reject("G's component W is not 2^(CALL_LOG + b) bits"));
     }
-    // The U claim first, then W's six (the pool's order, so Mosaic's α coefficients' order). Every W point is a point
+    // The U claim first, then W's claims (the pool's order, so Mosaic's α coefficients' order). Every W point is a point
     // of all of W: a shorter one, zero-padded, would claim only the first calls.
     let mut claims = vec![verdicts];
     for w in &c.w {

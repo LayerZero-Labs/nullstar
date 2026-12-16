@@ -165,11 +165,11 @@ impl Words {
             let w = Layout::width(g);
             for (n, &v) in self.get(g).iter().enumerate() {
                 assert!(w == 64 || v >> w == 0, "word {n} of {g:?} exceeds {w} bits");
-                for f in 0..w {
-                    if (v >> f) & 1 == 1 {
-                        let b = lay.bit(g, n) + f;
-                        out[b / 64] |= 1 << (b % 64);
-                    }
+                let b = lay.bit(g, n);
+                let shift = b % 64;
+                out[b / 64] |= v << shift;
+                if shift + w > 64 {
+                    out[b / 64 + 1] |= v >> (64 - shift);
                 }
             }
         }
@@ -224,22 +224,44 @@ pub fn families() -> Vec<Family> {
     ]
 }
 
+// Only the public transform matrices are cached. All inputs and all quotients
+// are computed anew even when a caller submits the same key twice.
+fn transforms() -> &'static [Family] {
+    static MATRICES: std::sync::OnceLock<Vec<Family>> = std::sync::OnceLock::new();
+    MATRICES.get_or_init(families)
+}
+
 /// The quotient F_pk + 1 of a family on given words (None if out of its width: not a valid witness).
 fn family_quotients(fam: &Family, w: &Words) -> Option<Vec<u64>> {
     let mut f = Vec::with_capacity(fam.polys * N);
+    // Each dot product uses 256 coefficients below 2^23 and checked
+    // inputs of at most 23 bits. Even the two-input family fits in 55 bits.
+    let width = fam.f_width();
+    let output = w.get(fam.out);
+    if fam.inputs.len() > 2 || output.iter().any(|&x| x >= 1 << 23) {
+        return None;
+    }
     for p in 0..fam.polys {
-        for k in 0..N {
-            let mut acc: i128 = fam.cst[k] as i128 - w.get(fam.out)[p * N + k] as i128;
-            for (g, m) in &fam.inputs {
-                for (mm, &c) in m[k].iter().enumerate() {
-                    acc += c as i128 * w.get(*g)[p * N + mm] as i128;
+        let mut sums = [0u64; N];
+        for (g, matrix) in &fam.inputs {
+            let mut input = [0u32; N];
+            for (a, &x) in input.iter_mut().zip(&w.get(*g)[p * N..][..N]) {
+                if x >= 1 << 23 {
+                    return None;
                 }
+                *a = x as u32;
             }
-            if acc.rem_euclid(Q as i128) != 0 {
+            for (sum, row) in sums.iter_mut().zip(matrix) {
+                *sum += row.iter().zip(&input).map(|(&c, &x)| c as u64 * x as u64).sum::<u64>();
+            }
+        }
+        for k in 0..N {
+            let acc = sums[k] as i64 + fam.cst[k] as i64 - output[p * N + k] as i64;
+            if acc % Q as i64 != 0 {
                 return None;
             }
-            let v = acc / Q as i128 + 1;
-            if v < 0 || v >> fam.f_width() != 0 {
+            let v = acc / Q as i64 + 1;
+            if v < 0 || v >> width != 0 {
                 return None;
             }
             f.push(v as u64);
@@ -290,9 +312,9 @@ pub fn witness(t: &Trace) -> Words {
             w.get_mut(Grp::G)[x] = (acc / Q as i128 + G_OFF as i128) as u64;
         }
     }
-    for fam in families() {
+    for fam in transforms() {
         assert_eq!(fam.f_width(), Layout::width(fam.f), "{:?}", fam.f);
-        *w.get_mut(fam.f) = family_quotients(&fam, &w).expect("honest family quotients");
+        *w.get_mut(fam.f) = family_quotients(fam, &w).expect("honest family quotients");
     }
     w
 }
@@ -476,7 +498,7 @@ fn combined_claim(lay: &Layout, r_loc: &[Fp], evals: &[Fp], tau_lin: &[Fp], rho:
     let e_s = eq_table(&tau_lin[..LOG_N]);
     let e_p = eq_table(&tau_lin[LOG_N..LOG_ROWS]);
     let q = fp(Q as u64);
-    for (fi, fam) in families().iter().enumerate() {
+    for (fi, fam) in transforms().iter().enumerate() {
         let r = rho[INPUTS + fi];
         // v_i = M_iᵀ·eq(τ_s, ·): one matrix-vector product per input, shared by every polynomial.
         let vs: Vec<Vec<Fp>> = fam
@@ -534,7 +556,7 @@ pub(crate) fn tail_prove<T: ParGrind>(
 ) -> Result<(bitz::LinearClaim, bitz::BitMatrix)> {
     let t0 = std::time::Instant::now();
     tr.grind(g_lin());
-    let lin = tr.challenges_fp(LOG_ROWS + INPUTS + families().len() - 1);
+    let lin = tr.challenges_fp(LOG_ROWS + INPUTS + transforms().len() - 1);
     let (tau_lin, rho) = split_lin(&lin);
     let (u1, target) = combined_claim(lay, &r[..LOG_ROWS], evals, &tau_lin, &rho);
     times.combine = t0.elapsed().as_secs_f64();
@@ -542,21 +564,25 @@ pub(crate) fn tail_prove<T: ParGrind>(
     let r_call = &r[LOG_ROWS..];
     // W's prime region as committed: the words' bits, plus whatever else W holds there (the F2 witness may use the
     // region's free bits, `f2::Builder`), which the linear claim weighs 0 but BitZ's matrix must hold.
-    let cols: Vec<Vec<u64>> = match region {
-        Some(reg) => reg.iter().map(|w| w[..(1 << LOG_LOCAL) / 64].to_vec()).collect(),
-        None => calls.par_iter().map(|w| w.bits(lay)).collect(),
+    let owned;
+    let cols = match region {
+        Some(reg) => reg,
+        None => {
+            owned = calls.par_iter().map(|w| w.bits(lay)).collect::<Vec<_>>();
+            &owned
+        }
     };
-    let wc = super::reshape::fold_calls(&cols, r_call, LOG_LOCAL);
+    let (wc, matrix) = rayon::join(|| super::reshape::fold_calls(cols, r_call, LOG_LOCAL), || flat_matrix(cols, shape));
     let (r_star, v) = super::reshape::prove(tr, u1, wc, target)?;
     times.reshape = t0.elapsed().as_secs_f64();
     let point: Vec<Fp> = r_star.iter().chain(r_call).copied().collect();
-    Ok((eq_claim(&point, v, &shape.bitz()), flat_matrix(&cols, shape)))
+    Ok((eq_claim(&point, v, &shape.bitz()), matrix))
 }
 
 /// Verifier side of [`tail_prove`].
 fn tail_verify<T: VerifierTr + ?Sized>(tr: &mut T, lay: &Layout, shape: Shape, r: &[Fp], evals: &[Fp]) -> Result<bitz::LinearClaim> {
     tr.check_grind(g_lin())?;
-    let lin = tr.challenges_fp(LOG_ROWS + INPUTS + families().len() - 1);
+    let lin = tr.challenges_fp(LOG_ROWS + INPUTS + transforms().len() - 1);
     let (tau_lin, rho) = split_lin(&lin);
     let (u1, target) = combined_claim(lay, &r[..LOG_ROWS], evals, &tau_lin, &rho);
     let r_call = &r[LOG_ROWS..];
@@ -608,6 +634,7 @@ where
     assert!(region.is_none_or(|r| r.len() == calls.len()));
     assert!(calls.len() == 1 << shape.b);
     let mut times = Times::default();
+    let span = crate::runtime::measure::span("prime.zerocheck");
     let t0 = std::time::Instant::now();
     let l = LOG_ROWS + shape.b;
     bind(tr, commitment, shape)?;
@@ -617,43 +644,31 @@ where
 
     // Input tables, row x = s + 256·i + 2^LOG_ROWS·c.
     let ins = inputs();
-    let mut tabs: Vec<Vec<Fp>> = ins
-        .iter()
-        .map(|inp| {
-            let mut t = vec![zero(); 1 << l];
-            t.par_chunks_mut(1 << LOG_ROWS).zip(calls.par_iter()).for_each(|(rows, w)| {
-                for i in 0..K {
-                    for s in 0..N {
-                        rows[s + N * i] = fp(w.get(inp.g)[i * inp.si + s * inp.ss + inp.off]);
-                    }
+    let mut rows = vec![[zero(); INPUTS]; 1 << l];
+    rows.par_chunks_mut(1 << LOG_ROWS).zip(calls.par_iter()).for_each(|(chunk, w)| {
+        for (k, inp) in ins.iter().enumerate() {
+            let col = w.get(inp.g);
+            for i in 0..K {
+                for s in 0..N {
+                    chunk[s + N * i][k] = fp(col[i * inp.si + s * inp.ss + inp.off]);
                 }
-            });
-            t
-        })
-        .collect();
-    let mut eq = eq_table(&tau);
+            }
+        }
+    });
     let mut claim = zero();
+    let mut prefix = one();
     let mut r = Vec::with_capacity(l);
-    for _ in 0..l {
-        let half = eq.len() / 2;
-        let s: [Fp; 4] = (0..half)
-            .into_par_iter()
-            .with_min_len(1 << 10)
-            .map(|y| {
-                let mut out = [zero(); 4];
-                let mut x = [zero(); INPUTS];
-                for (t, o) in out.iter_mut().enumerate() {
-                    let tt = fp(t as u64);
-                    for (k, tab) in tabs.iter().enumerate() {
-                        let (a, b) = (tab[2 * y], tab[2 * y + 1]);
-                        x[k] = a + tt * (b - a);
-                    }
-                    let e = eq[2 * y] + tt * (eq[2 * y + 1] - eq[2 * y]);
-                    *o = e * constraint(&x, beta);
-                }
-                out
-            })
-            .reduce(|| [zero(); 4], |a, b| std::array::from_fn(|i| a[i] + b[i]));
+    let mut spare = Vec::new();
+    for j in 0..l {
+        let s = crate::subprotocols::fpcheck::quadratic::round(&rows, &tau[j..], prefix, |a, b| {
+            // The linear relation and all affine terms of c0 vanish in the leading coefficient.
+            let d = |k: usize| b[k] - a[k];
+            let mut lead = d(I_CH) * d(I_TH);
+            for k in 0..L {
+                lead -= d(I_AH + k) * d(I_ZH + k);
+            }
+            [constraint(a, beta), constraint(b, beta), lead]
+        });
         if s[0] + s[1] != claim {
             return Err(Error::Witness("mldsa prime lane: the words violate a relation"));
         }
@@ -661,20 +676,24 @@ where
         tr.grind(g_round(r.len()));
         let rv = tr.challenge_fp();
         claim = interp3(s, rv);
-        let fold = |t: &mut Vec<Fp>| {
-            let h = t.len() / 2;
-            let n: Vec<Fp> = (0..h).into_par_iter().map(|y| t[2 * y] + rv * (t[2 * y + 1] - t[2 * y])).collect();
-            *t = n;
-        };
-        tabs.iter_mut().for_each(fold);
-        fold(&mut eq);
+        prefix *= crate::subprotocols::fpcheck::field::eq1(tau[j], rv);
+        rows.par_chunks_exact(2).with_min_len(512)
+            .map(|pair| std::array::from_fn(|k| pair[0][k] + rv * (pair[1][k] - pair[0][k])))
+            .collect_into_vec(&mut spare);
+        std::mem::swap(&mut rows, &mut spare);
         r.push(rv);
     }
-    let evals: Vec<Fp> = tabs.iter().map(|t| t[0]).collect();
+    let evals = rows[0];
+    drop(spare);
+    drop(rows);
     tr.send_fp(&evals);
     times.zerocheck = t0.elapsed().as_secs_f64();
+    drop(span);
+    let span = crate::runtime::measure::span("prime.reshape");
     let (lc, bits) = tail_prove(tr, lay, calls, region, shape, &r, &evals, &mut times)?;
     let t0 = std::time::Instant::now();
+    drop(span);
+    let _span = crate::runtime::measure::span("prime.bitz");
     let (out, bt) = bitz::prove(tr, &shape.bitz(), &lc, &bits)?;
     times.bitz = bt;
     times.bitz_total = t0.elapsed().as_secs_f64();

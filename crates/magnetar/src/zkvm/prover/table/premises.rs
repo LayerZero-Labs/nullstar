@@ -343,8 +343,7 @@ fn p5j_template(j: usize, word: u32, template: &Template) -> Result<(), Refusal>
                     #[cfg(feature = "pcs-flock")]
                     if !read
                         && r == Reg::Rd
-                        && super::super::keccak_shout::instruction(word)
-                        && matches!(template.rows.len(), 30 | 55)
+                        && super::super::keccak_shout::valid_template_length(word, template.rows.len())
                         && _row_index + 1 == template.rows.len()
                         && t.row.mode == 1 << kmode::ADD
                         && t.ra1 == Reg::Cell(79)

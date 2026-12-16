@@ -17,6 +17,11 @@
 //! prover took 128 columns at a time and read 2^(j+1) chunk tables per block, which left the tables in L3 or memory
 //! once 2^(j+1)·8 KiB exceeded L2.
 //!
+//! **Zero columns.** The columns from [`Units::live`] on are zero in every row (the trailing columns of a matrix
+//! whose last rows are zero, such as an M table's padding), so every unit reads pattern 0 there and a set has the same
+//! (E, O) in all of them. A tile that reaches them computes its live columns and the first zero one, which stands for
+//! the rest: the message weighs it by the sum of their eq_c values, the store writes its values into all of them.
+//!
 //! The sums are exact field sums (XOR), so any order of summation gives the same values and the same proof bytes.
 
 use crate::protocol::{zero, K};
@@ -44,6 +49,14 @@ pub(super) type RowTables = [*const u128; 8];
 pub(super) trait Units: Sync {
     /// log₂ of the units per storage word.
     const LOG_PER_WORD: usize;
+
+    /// The columns before the trailing zero ones: every column from it on is zero in every word row.
+    fn live(&self) -> usize;
+
+    /// Optional reduction when each pair fits entirely in one pattern word.
+    fn word_message(&self, _b: usize, _factors: &[K], _rows: &[K], _cols: &[K]) -> Option<[K; 2]> {
+        None
+    }
 
     /// The byte tables of word row `wr`'s units (256 entries each, indexed by a pattern byte), unit k's first tables
     /// scaled by f[k] (`None`: by 1), written into `scratch` (8 × 256 entries) from the units' compact tables.
@@ -117,6 +130,8 @@ pub(super) struct Chunks<'a, const L: usize> {
     pub words: &'a [u64],
     pub g: &'a [u128],
     pub s: usize,
+    /// [`Units::live`] (2^s: none are skipped).
+    pub live: usize,
 }
 
 /// A word's E/O patterns at level `L` (the raw word at ℓ = 3; [`super::bits::e8_lanes`] and
@@ -130,8 +145,55 @@ pub(super) fn pattern<const L: usize>(x: u64) -> u64 {
     }
 }
 
+// A word holds four (E,O) pairs. With one bound bit each adjacent
+// pair is already scaled in the tables and we add it before multiplying.
+fn chunk_message<const PAIRS: usize, const L: usize>(words: &[u64], tabs: &[u128], rows: &[K], cols: &[K]) -> [K; 2] {
+    use crate::field::simd::{mul, Mul, Wide};
+    let mut sums = [[Wide::zero(); 2]; PAIRS];
+    for (&word, &weight) in words.iter().zip(cols) {
+        let x = pattern::<L>(word);
+        let v = |i: usize| V::at_raw(tabs, (i << 8) + (x >> (8*i)) as u8 as usize);
+        let w = Mul::new(weight);
+        for (p, pair) in sums.iter_mut().enumerate() {
+            let [e, o, eh, oh] = if PAIRS == 2 {
+                std::array::from_fn(|j| v(4*p+j))
+            } else {
+                [v(0).add(v(2)), v(1).add(v(3)), v(4).add(v(6)), v(5).add(v(7))]
+            };
+            pair[0].madd(&w, mul(e,o));
+            pair[1].madd(&w, mul(e.add(eh), o.add(oh)));
+        }
+    }
+    std::array::from_fn(|k| (0..PAIRS).fold(zero(), |s,p| s + rows[p]*sums[p][k].get()))
+}
+
 impl<const L: usize> Units for Chunks<'_, L> {
     const LOG_PER_WORD: usize = 2;
+
+    fn live(&self) -> usize {
+        self.live
+    }
+
+    fn word_message(&self, b: usize, factors: &[K], rows: &[K], cols: &[K]) -> Option<[K; 2]> {
+        // The tiled pass handles zero-column padding and the four-way AVX-512 kernel.
+        if cfg!(zmm) || self.live < cols.len() || b > 1 || factors.len() != 1 << b || cols.len() != 1 << self.s {
+            return None;
+        }
+        let per = 2 >> b;
+        assert_eq!(self.words.len() / cols.len() * per, rows.len());
+        let f = std::array::from_fn(|k| (b != 0).then(|| factors[k & 1]));
+        let sums = self.words.par_chunks_exact(cols.len()).enumerate().map(|(wr, words)| {
+            with_scratch(TABS, |tabs| {
+                self.tables(wr, &f, tabs);
+                if b == 0 {
+                    chunk_message::<2, L>(words, tabs, &rows[wr*2..wr*2+2], cols)
+                } else {
+                    chunk_message::<1, L>(words, tabs, &rows[wr..wr+1], cols)
+                }
+            })
+        }).reduce(|| [zero(); 2], |a,b| [a[0]+b[0], a[1]+b[1]]);
+        Some(sums)
+    }
 
     #[inline(always)]
     fn tables(&self, wr: usize, f: &[Option<K>; 4], scratch: &mut [u128]) -> RowTables {
@@ -202,10 +264,16 @@ pub(super) struct Products<'a, const PER: usize> {
     pub words: &'a [u64],
     pub t3h: &'a [u128],
     pub s: usize,
+    /// [`Units::live`] (2^s: none are skipped).
+    pub live: usize,
 }
 
 impl<const PER: usize> Units for Products<'_, PER> {
     const LOG_PER_WORD: usize = if PER == 2 { 1 } else { 0 };
+
+    fn live(&self) -> usize {
+        self.live
+    }
 
     #[inline(always)]
     fn tables(&self, wr: usize, f: &[Option<K>; 4], scratch: &mut [u128]) -> RowTables {
@@ -258,9 +326,41 @@ impl<const PER: usize> Units for Products<'_, PER> {
 }
 
 /// out[i] (← or +=) Π_k tabs[k][(words[i] >> shifts[k]) & 0xff] for i < words.len(): four columns per ZMM product
-/// on x86-64 with AVX-512 and VPCLMULQDQ, one at a time otherwise.
+/// on x86-64 with AVX-512 and VPCLMULQDQ, two at a time on AArch64, one at a time otherwise.
 #[inline(always)]
+#[cfg_attr(target_arch = "aarch64", allow(unreachable_code, unused_variables))]
 fn products<const PER: usize, const ASSIGN: bool>(words: &[u64], tabs: &[*const u128; PER], shifts: &[u32; PER], out: *mut u128) {
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: the table entries lie in their tables (bytes below 256) and out .. out + words.len() is the caller's.
+    unsafe {
+        use super::kernels::neon;
+        let (k, z) = neon::consts();
+        let at = |w: u64, f: usize| neon::ld(tabs[f].add(((w >> shifts[f]) & 0xff) as usize));
+        let put = |p: *mut u128, v: neon::U| if ASSIGN { neon::st(p, v) } else { neon::st(p, neon::add(neon::ld(p), v)) };
+        let mut i = 0;
+        while i + 2 <= words.len() {
+            let (w0, w1) = (words[i], words[i + 1]);
+            let (mut p0, mut p1) = (at(w0, 0), at(w1, 0));
+            for f in 1..PER {
+                let (y0, y1) = (at(w0, f), at(w1, f));
+                p0 = neon::mulr(p0, y0, neon::swap(y0), k, z);
+                p1 = neon::mulr(p1, y1, neon::swap(y1), k, z);
+            }
+            put(out.add(i), p0);
+            put(out.add(i + 1), p1);
+            i += 2;
+        }
+        if i < words.len() {
+            let w = words[i];
+            let mut p = at(w, 0);
+            for f in 1..PER {
+                let y = at(w, f);
+                p = neon::mulr(p, y, neon::swap(y), k, z);
+            }
+            put(out.add(i), p);
+        }
+        return;
+    }
     // The columns the vector kernel covers; the scalar loop does the rest.
     let done = if cfg!(zmm) { words.len() & !3 } else { 0 };
     #[cfg(zmm)]
@@ -344,12 +444,15 @@ impl Layout {
         tile * self.tile
     }
 
-    /// The sums of the sets of block `blk` over the columns of `tile`: set k's E values at acc[2k·tile ..][..tile],
-    /// its O values at acc[(2k + 1)·tile ..][..tile]. Unit v's first tables are scaled by factors[v mod
-    /// factors.len()] (one factor is 1); the row tables go to `tabs`, one word row at a time ([`Units::tables`]).
-    fn sums<U: Units>(&self, u: &U, blk: usize, tile: usize, acc: &mut [u128], factors: &[K], tabs: &mut [u128]) {
+    /// The sums of the sets of block `blk` over the first `m` columns of `tile`: set k's E values at
+    /// acc[2k·tile ..][..m], its O values at acc[(2k + 1)·tile ..][..m]. Unit v's first tables are scaled by
+    /// factors[v mod factors.len()] (one factor is 1); the row tables go to `tabs`, one word row at a time
+    /// ([`Units::tables`]).
+    #[allow(clippy::too_many_arguments)]
+    fn sums<U: Units>(&self, u: &U, blk: usize, tile: usize, m: usize, acc: &mut [u128], factors: &[K], tabs: &mut [u128]) {
         let col = self.col0(tile);
         let (n, lpw, b) = (self.tile, self.lpw, self.b);
+        assert!(m >= 1 && m <= n);
         let set0 = blk << self.tb;
         let mask = factors.len() - 1;
         assert!(factors.len().is_power_of_two() && tabs.len() >= TABS);
@@ -365,10 +468,10 @@ impl Layout {
             // SAFETY: `row` holds the row's tables (in `tabs`).
             unsafe {
                 match (lpw.saturating_sub(b), assign) {
-                    (0, true) => u.row::<1, true>(wr, col, n, acc, set, n, &row),
-                    (0, false) => u.row::<1, false>(wr, col, n, acc, set, n, &row),
-                    (1, _) => u.row::<2, true>(wr, col, n, acc, set, n, &row),
-                    (_, _) => u.row::<4, true>(wr, col, n, acc, set, n, &row),
+                    (0, true) => u.row::<1, true>(wr, col, m, acc, set, n, &row),
+                    (0, false) => u.row::<1, false>(wr, col, m, acc, set, n, &row),
+                    (1, _) => u.row::<2, true>(wr, col, m, acc, set, n, &row),
+                    (_, _) => u.row::<4, true>(wr, col, m, acc, set, n, &row),
                 }
             }
         }
@@ -383,6 +486,9 @@ const TABS: usize = 8 * 256;
 /// v scaled by factors[v mod factors.len()].
 #[allow(clippy::too_many_arguments)]
 pub(super) fn message<U: Units>(u: &U, units_log: usize, b: usize, s: usize, factors: &[K], eq_r: &[K], eq_c: &[K]) -> [K; 2] {
+    if let Some(sums) = u.word_message(b, factors, eq_r, eq_c) {
+        return sums;
+    }
     pass(u, units_log, b, s, factors, Some((eq_r, eq_c)), None)
 }
 
@@ -445,17 +551,27 @@ fn pass<U: Units>(u: &U, units_log: usize, b: usize, s: usize, factors: &[K], eq
     let lay = Layout::new::<U>(units_log, b, s, eqs.is_some() as usize);
     let n = lay.tile;
     let stream = crate::subprotocols::sumcheck::streams(2usize << (units_log - b + s));
+    let live = u.live().min(1 << s);
     lay.tasks()
         .map(|(blk, tile)| {
+            let c0 = lay.col0(tile);
+            // A tile that reaches the zero columns computes its live ones and the first zero one, column c0 + m − 1,
+            // which stands for every zero column of the tile (module notes).
+            let zeros = c0 + n > live;
+            let m = if zeros { live.saturating_sub(c0) + 1 } else { n };
             with_scratch(lay.acc_len() + TABS + 2 * n, |sc| {
                 let (acc, rest) = sc.split_at_mut(lay.acc_len());
                 let (tabs, row) = rest.split_at_mut(TABS);
-                lay.sums(u, blk, tile, acc, factors, tabs);
-                let c0 = lay.col0(tile);
+                lay.sums(u, blk, tile, m, acc, factors, tabs);
                 if let Some(dst) = out {
                     for k in 0..1usize << lay.tb {
                         let v = (blk << lay.tb) + k;
-                        super::kernels::interleave(&acc[2 * k * n..(2 * k + 1) * n], &acc[(2 * k + 1) * n..(2 * k + 2) * n], row);
+                        let (e, o) = (&acc[2 * k * n..2 * k * n + m], &acc[(2 * k + 1) * n..(2 * k + 1) * n + m]);
+                        super::kernels::interleave(e, o, row);
+                        for pair in row[2 * m..].chunks_exact_mut(2) {
+                            pair[0] = e[m - 1];
+                            pair[1] = o[m - 1];
+                        }
                         // SAFETY: row v's positions c0 .. c0 + n lie in the table (2^(sets + s) positions) and belong
                         // to this task alone.
                         unsafe { write_rows(dst.ptr().add(2 * ((v << s) + c0)), row, stream) };
@@ -466,9 +582,19 @@ fn pass<U: Units>(u: &U, units_log: usize, b: usize, s: usize, factors: &[K], eq
                 }
                 let mut sums = [zero(); 2];
                 if let Some((eq_r, eq_c)) = eqs {
+                    let ec = &eq_c[c0..c0 + n];
+                    // The live columns' weights, then the zero columns' total on column m − 1.
+                    let (lw, zw) = if zeros { (&ec[..m - 1], Some([ec[m - 1..].iter().fold(zero(), |a, &x| a + x)])) } else { (ec, None) };
                     for p in 0..1usize << (lay.tb - 1) {
-                        let at = |k: usize| &acc[k * n..(k + 1) * n];
-                        let [a, c] = super::kernels::pair_sums(at(4 * p), at(4 * p + 1), at(4 * p + 2), at(4 * p + 3), &eq_c[c0..c0 + n]);
+                        let at = |k: usize| &acc[k * n..k * n + m];
+                        let ml = lw.len();
+                        let [mut a, mut c] = super::kernels::pair_sums(at(4 * p), at(4 * p + 1), at(4 * p + 2), at(4 * p + 3), lw);
+                        if let Some(zw) = &zw {
+                            let z = |k: usize| &at(k)[ml..];
+                            let [az, cz] = super::kernels::pair_sums(z(4 * p), z(4 * p + 1), z(4 * p + 2), z(4 * p + 3), zw);
+                            a += az;
+                            c += cz;
+                        }
                         let w = eq_r[(blk << (lay.tb - 1)) + p];
                         sums[0] += w * a;
                         sums[1] += w * c;
@@ -536,5 +662,35 @@ impl Shared {
     #[inline(always)]
     pub(super) fn ptr(self) -> *mut u128 {
         self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::{one, TestRng};
+
+    fn compare<const L: usize>(s: usize) {
+        let mut rng = TestRng(7343);
+        let g: Vec<_> = rng.ks(8 * 32 * 8).into_iter().map(|k| k.to_raw()).collect();
+        let words: Vec<_> = (0..8 << s).map(|_| rng.next_u64()).collect();
+        let u = Chunks::<L> { words: &words, g: &g, s, live: 1 << s };
+        let cols = rng.ks(1 << s);
+        for b in 0..=1 {
+            let f = if b == 0 { vec![one()] } else { rng.ks(2) };
+            let rows = rng.ks(16 >> b);
+            assert_eq!(message(&u, 5, b, s, &f, &rows, &cols),
+                pass(&u, 5, b, s, &f, Some((&rows, &cols)), None));
+        }
+    }
+
+    #[test]
+    fn word_messages_match_separate_passes() {
+        for s in [0, 4, 12] {
+            compare::<0>(s);
+            compare::<1>(s);
+            compare::<2>(s);
+            compare::<3>(s);
+        }
     }
 }

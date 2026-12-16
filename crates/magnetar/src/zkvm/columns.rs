@@ -254,9 +254,56 @@ pub struct GLayout {
     pub used_bits: usize,
     /// (component, base bit, log2 size in bits), in placement order.
     pub placed: Vec<(Component, usize, usize)>,
+    /// The first component can contain all the other ordinary components in
+    /// one reserved block per row. Coordinates come from the program profile.
+    pub(crate) shared: Option<SharedBlock>,
+}
+
+/// Permute [within block, block number, row] into [within block, row, block number].
+/// This exposes the reserved block of every row as a single aligned subcube.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SharedBlock {
+    pub owner: Component,
+    pub row_log: usize,
+    pub block_log: usize,
+    pub index: usize,
 }
 
 impl GLayout {
+    /// Reserve a subcube in the largest component. All other components retain
+    /// their relative offsets. Refuse if they would cross the reserved boundary.
+    pub(crate) fn share(&mut self, block: SharedBlock) -> Option<()> {
+        let &(owner, base, log) = self.placed.first()?;
+        if self.shared.is_some() || (owner, base) != (block.owner, 0)
+            || !(7..block.row_log).contains(&block.block_log) || block.row_log > log
+            || block.index >= 1 << (block.row_log - block.block_log)
+        {
+            return None;
+        }
+        let size = 1usize << log;
+        let capacity = 1usize << (log - block.row_log + block.block_log);
+        if self.used_bits.checked_sub(size)? > capacity {
+            return None;
+        }
+        for (_, base, _) in &mut self.placed[1..] {
+            *base = (*base - size) + block.index * capacity;
+        }
+        self.n_g = log;
+        self.used_bits = size;
+        self.shared = Some(block);
+        Some(())
+    }
+
+    /// Public coordinates (row log, block log, block index) for layout evidence.
+    pub fn shared_coordinates(&self) -> Option<(usize, usize, usize)> {
+        self.shared.map(|b| (b.row_log, b.block_log, b.index))
+    }
+
+    /// Physical disjoint regions for packing and constant-tail detection.
+    pub(crate) fn regions(&self) -> &[(Component, usize, usize)] {
+        &self.placed[usize::from(self.shared.is_some())..]
+    }
+
     /// The layout of (n, ℓ, ℓ′, ℓ_g, w_hi, d_U, n_W).
     ///
     /// # Panics
@@ -306,7 +353,7 @@ impl GLayout {
             base += size;
         }
         let n_g = (base.max(2) - 1).ilog2() as usize + 1;
-        GLayout { n, l, lp, l_g, n_g, used_bits: base, placed }
+        GLayout { n, l, lp, l_g, n_g, used_bits: base, placed, shared: None }
     }
 
     /// (base bit, log2 size) of a component.
@@ -360,6 +407,45 @@ mod tests {
             let rows = if c.is_m_general() { 6 } else { 17 };
             assert_eq!((split.row_vars(c), split.of(c).1), (rows, c.log_width() + rows), "{c:?}");
             assert_eq!(full.row_vars(c), 17, "{c:?}");
+        }
+    }
+
+    /// J10.2 at ℓ = n (rv64m.md M4: more than T/2 M cycles at the same n), n = 17..=29. Without a general row
+    /// (ℓ_g = L_G_MIN) G uses 323·2^n + 20480 bits: n_G = n + 9, N = 2^(n+2), one power of two below padding to n + 1
+    /// (550·2^n + 20480 bits: N = 2^(n+3)). With every row general (ℓ_g = n) it uses 643·2^n bits: N = 2^(n+3), as
+    /// padding does (870·2^n). Over every w_hi, prefix, pair table, U and the ML-DSA lane's W, padding to n + 1 (the
+    /// same M, pair, U and W components beside twice the CPU part) never takes fewer carriers, and the most ℓ = n takes
+    /// is 2^(n+3).
+    #[test]
+    fn an_m_table_as_large_as_the_trace() {
+        use crate::subprotocols::mtable::{L_G_MIN, L_MIN, NO_TABLE};
+        for n in 17..=29usize {
+            let short = GLayout::new(n, n, NO_TABLE, L_G_MIN, None, None, None);
+            assert_eq!((short.used_bits, short.n_g, short.log_carriers()), (323 * (1 << n) + 20480, n + 9, n + 2), "n={n}");
+            assert_eq!(GLayout::new(n + 1, n, NO_TABLE, L_G_MIN, None, None, None).log_carriers(), n + 3, "n={n} padded");
+            let full = GLayout::new(n, n, NO_TABLE, n, None, None, None);
+            assert_eq!((full.used_bits, full.n_g, full.log_carriers()), (643 * (1 << n), n + 10, n + 3), "n={n}");
+            assert_eq!(GLayout::new(n + 1, n, NO_TABLE, n, None, None, None).log_carriers(), n + 3, "n={n} padded");
+            let paired = GLayout::new(n, n, n - 1, L_G_MIN, None, None, None);
+            assert_eq!((paired.used_bits, paired.log_carriers()), (339 * (1 << n) + 20480, n + 2), "n={n} with pairs");
+            for w_hi in [None, Some(0), Some(2), Some(4)] {
+                for lp in [NO_TABLE, L_MIN, n - 1, n] {
+                    for l_g in [L_G_MIN, n / 2, n] {
+                        for (d_u, n_w) in [None, Some(3), Some(n as u8)].into_iter().flat_map(|d| [(d, None), (d, Some(21)), (d, Some(n + 3))]) {
+                            let at = GLayout::new(n, n, lp, l_g, w_hi, d_u, n_w);
+                            let padded = GLayout::new(n + 1, n, lp, l_g, w_hi, d_u, n_w);
+                            let case = format!("n={n} lp={lp} l_g={l_g} {w_hi:?} {d_u:?} {n_w:?}");
+                            assert!(at.log_carriers() <= padded.log_carriers(), "{case}");
+                            assert!(at.log_carriers() <= n + 3, "{case}");
+                            let sizes: usize = at.placed.iter().map(|&(_, _, s)| 1usize << s).sum();
+                            assert_eq!(sizes, at.used_bits, "gap-free");
+                            for &(_, base, s) in &at.placed {
+                                assert!(base % (1usize << s) == 0 && base + (1usize << s) <= at.used_bits);
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

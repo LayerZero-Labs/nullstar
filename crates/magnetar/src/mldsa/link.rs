@@ -2,14 +2,14 @@
 //! Linked mode (specs/nullstar/mldsa.md V12): the signatures come from trusted advice T and the verdicts go to
 //! untrusted advice U, so the verifier never reads the signatures and the guest pays one load per verdict.
 //!
-//! **Records.** T holds 2^b records of [`RECORD_BYTES`] = 4096 bytes from offset 0. Record j is the statement region
-//! of call j without its verdict: pk ‖ σ ‖ μ at the `STMT_*` offsets of [`super::f2`], and zero from `STMT_OUT` to
+//! **Records.** T holds 2^b records of [`RECORD_BYTES`] (4096 or 8192 bytes) from offset 0. Record j is the statement region
+//! of call j without its verdict: pk ‖ σ ‖ μ ‖ tr ‖ optional message at the `STMT_*` offsets of [`super::f2`], and zero from `STMT_OUT` to
 //! the end of the record. T's bit 64w + o is bit o of the little-endian word w, so bit y of record j is T's bit
-//! 2^15·j + y: W's statement bit y of call j. A record slot left zero is an all-zero call, verdict 0.
+//! 2^STMT_LOG·j + y: W's statement bit y of call j. A record slot left zero is an all-zero call, verdict 0.
 //!
 //! **Verdicts.** U's word j (8 bytes, little-endian) is out_j ∈ {0, 1}.
 //!
-//! **W** is G's component W (`zkvm::columns::Component::W`, 2^(21+b) bits), committed with the trace before the main
+//! **W** is G's component W (`zkvm::columns::Component::W`, 2^(CALL_LOG+b) bits), committed with the trace before the main
 //! transcript forks the lane, so the lane's seed σ_V already binds W's commitment; the lane binds the label
 //! [`W_IN_MAIN`] where the standalone batch binds W's commitment bytes.
 //!
@@ -18,10 +18,10 @@
 //! caller's.
 //!
 //! **The lane's transcript** (a lane instance of the main proof, V12.5): [`super::batch::prove_lanes`] (the F2 lane,
-//! the Keccak GKR, the prime lane) → grinding → ρ = (ρ_y, ρ_c), ρ_ν → the prover sends t = T̃(ρ_y, ρ_c) and
+//! the Keccak GKR, filter and prime lane) → grinding → ρ = (ρ_y, ρ_c), ρ_ν → the prover sends t = T̃(ρ_y, ρ_c) and
 //! o = W̃_stmt(y_out, ρ_c) → the lane's digest δ_V, its last draw. The verifier checks nothing new: W̃_stmt(ρ) is
 //! *defined* as t + eq(ρ_y, y_out)·o, so a W whose statement region differs from T + [y = y_out]·out makes that claim
-//! on W false. Every claim [`Claims`] returns is the main proof's to discharge: the six on W and eq(ρ_ν, 0)·o on
+//! on W false. Every claim [`Claims`] returns is the main proof's to discharge: the 10 or 16 on W and eq(ρ_ν, 0)·o on
 //! U through G's Mosaic, t through T's slot Mosaic.
 
 use super::batch::{prove_lanes, statement_eval, statement_point, verify_lanes, Call};
@@ -59,9 +59,21 @@ pub fn trusted_advice(calls: &[Call]) -> Vec<u8> {
 }
 
 /// The 2^b calls of trusted advice `t` with their verdicts (FIPS 204's, computed natively): record j from
-/// t[4096j..], zero past t's end. Fails if a record's bytes from `STMT_OUT` on are not zero: the circuit forces them
+/// t[RECORD_BYTES * j..], zero past t's end. Fails if a record's bytes from `STMT_OUT` on are not zero: the circuit forces them
 /// to zero, so no W can match such a record. A record whose tr is not SHAKE256(pk, 64) has verdict 0 (V15).
 pub fn calls_from_advice(t: &[u8], b: usize) -> Result<Vec<Call>> {
+    let mut calls = decode_records(t, b)?;
+    calls.par_iter_mut().try_for_each(|c| {
+        c.out = super::reference::verify_record(&c.pk, &c.mu, &c.tr, &c.msg, &c.sig)
+            .ok_or(Error::Witness("mldsa link: the fixed streams do not suffice"))?.out;
+        Ok(())
+    })?;
+    Ok(calls)
+}
+
+// Only the reserved bytes and record format have been checked here. The
+// caller must compute the verdict before exposing the calls.
+fn decode_records(t: &[u8], b: usize) -> Result<Vec<Call>> {
     (0..1usize << b)
         .into_par_iter()
         .map(|j| {
@@ -77,8 +89,7 @@ pub fn calls_from_advice(t: &[u8], b: usize) -> Result<Vec<Call>> {
             let mu: [u8; 64] = r[STMT_MU..STMT_MU + 64].try_into().unwrap();
             let tr: [u8; 64] = r[STMT_TR..STMT_TR + 64].try_into().unwrap();
             let msg: [u8; MSG_BYTES] = r[STMT_MSG..STMT_MSG + MSG_BYTES].try_into().unwrap();
-            let out = super::reference::verify_record(&pk, &mu, &tr, &msg, &sig).ok_or(Error::Witness("mldsa link: the fixed streams do not suffice"))?.out;
-            Ok(Call { pk, mu, tr, msg, sig, out })
+            Ok(Call { pk, mu, tr, msg, sig, out: false })
         })
         .collect()
 }
@@ -206,8 +217,8 @@ pub struct LaneWitness {
 impl LaneWitness {
     /// The witness of trusted advice `t`'s first 2^b records.
     pub fn from_advice(t: &[u8], b: usize) -> Result<Self> {
-        let calls = calls_from_advice(t, b)?;
-        let (bits, words) = witness(&calls);
+        let mut calls = decode_records(t, b)?;
+        let (bits, words) = super::batch::witness_padded(&mut calls, true)?;
         Ok(LaneWitness { calls, bits, words })
     }
 }

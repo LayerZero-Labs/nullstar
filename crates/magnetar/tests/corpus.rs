@@ -67,8 +67,10 @@ mod bench_rss;
 /// What the corpus needs of a backend beyond [`Pcs`]: binary WHIR's residency choice and its precommitment cache.
 trait CorpusPcs: Pcs {
     type Caches;
-    /// W3: CORPUS_WHIR_RESIDENCY=keep|release picks what WHIR's prover keeps between commit and opening (a prover
-    /// choice; the bytes are the same in every mode). Unset: the key's default (keep).
+    /// W3: CORPUS_WHIR_RESIDENCY=keep|release|auto picks what WHIR's prover keeps between commit and opening (a
+    /// prover choice; the bytes are the same in every mode). Unset: the key's default (keep). `auto` releases the
+    /// per-proof slots that take a quarter of the memory the prover may use (the physical memory, or a cgroup's limit
+    /// below it).
     fn set_residency(_: &mut Self::ProverKey) -> Result<(), String> {
         Ok(())
     }
