@@ -42,6 +42,10 @@ jobs:
           mkdir "$dir"
           jq '.pull_request | {title, body}' "$GITHUB_EVENT_PATH" > "$dir/pr.json"
           git diff --name-status "$BASE_SHA...$HEAD_SHA" > "$dir/files"
+          # Large moves can exceed the normal review budget even with rename detection.
+          turns=48
+          if (( $(wc -l < "$dir/files") >= 300 )); then turns=96; fi
+          echo "turns=$turns" >> "$GITHUB_OUTPUT"
           git diff --no-ext-diff --no-textconv "$BASE_SHA...$HEAD_SHA" -- . ':(exclude)artifacts/' > "$dir/diff"
           for endpoint in "pulls/$PR/reviews" "pulls/$PR/comments" "issues/$PR/comments"; do
             gh api --paginate "repos/$GITHUB_REPOSITORY/$endpoint?per_page=100" |
@@ -82,7 +86,7 @@ jobs:
             establish no such guarantee. Distinguish false acceptance from honest rejection.
 
             Follow affected claims through crates/composition/src/zkvm/prover (e2e.rs,
-            frontend.rs, stage/mosaic.rs) and pcs/seam.rs into Pcs::verify. Compare with
+            frontend.rs, stage/mosaic.rs) and crates/pcs/core/src/seam.rs into Pcs::verify. Compare with
             specs/nullstar/jolt/J10-slots.md and J13-fs.md. Check the following invariants.
             - Every constraint and lane claim is discharged or reduced to a bound claim.
               Check sumcheck degrees, batching randomness, lane joins and terminal values.
@@ -119,7 +123,7 @@ jobs:
             why the verifier can accept. Use the exact diff path and file line, RIGHT for
             additions and LEFT for deletions. Return an empty findings array if none.
           claude_args: >-
-            --restricted --strict-mcp-config --permission-mode dontAsk --max-turns 48
+            --restricted --strict-mcp-config --permission-mode dontAsk --max-turns ${{ steps.context.outputs.turns }}
             --add-dir "${{ runner.temp }}/review" --tools "Read,Glob,Grep"
             --disallowedTools "mcp__*,Read(./.git/**),Read(./artifacts/**)"
             --json-schema '{"type":"object","required":["summary","findings"],"additionalProperties":false,

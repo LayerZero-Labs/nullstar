@@ -8,8 +8,6 @@ name: Full tests
 on:
   pull_request:
   merge_group:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       benchmark_target:
@@ -156,7 +154,7 @@ jobs:
           retention-days: 1
 
   # The trace benchmark's binaries, at the exact revision (a PR's head, not the test merge commit), in jobs of their
-  # own so the test jobs do not wait for them. They are build-fast except that each crate compiles as one
+  # own so the test jobs do not wait for them. They are build-fast except that each workspace crate compiles as one
   # codegen unit ($TRACE_BENCH_CONFIG). With LTO off and 16 units, any edit to magnetar can reshuffle which Plonky3,
   # WHIR and Keccak instantiations share a unit, and with it what inlines: an unused function moved the instructions of
   # a Ligerito proof by 2.7%. With one unit the same edits leave the machine code byte-identical. Dependencies compile
@@ -198,18 +196,20 @@ jobs:
           instrument="$PWD/../../tools/ci/instrument_bitz.py"
           build() {
             python3 "$instrument"
-            local cli=() config="$TRACE_BENCH_CONFIG"
+            local cli=() config=()
             if [[ -f ../../Cargo.toml ]]; then
               cli=(-p nullstar-cli)
+              # Preserve the build-fast profile for external dependencies on both revisions.
+              config=(--config "$TRACE_BENCH_CONFIG" --config 'profile.build-fast.package."*".codegen-units=16')
             else
-              config=profile.build-fast.package.magnetar.codegen-units=1
+              config=(--config profile.build-fast.package.magnetar.codegen-units=1)
             fi
             if [[ "$DRIVER" == corpus ]]; then
-              cargo test --profile build-fast --config "$config" --locked --features testkit --test corpus --no-run \
+              cargo test --profile build-fast "${config[@]}" --locked --features testkit --test corpus --no-run \
                 --message-format=json-render-diagnostics |
                 jq -r 'select(.reason == "compiler-artifact" and .target.name == "corpus" and .profile.test) | .executable'
             else
-              cargo build "${cli[@]}" --profile build-fast --config "$config" --locked --bin module_bench \
+              cargo build "${cli[@]}" --profile build-fast "${config[@]}" --locked --bin module_bench \
                 --message-format=json-render-diagnostics |
                 jq -r 'select(.reason == "compiler-artifact" and .target.name == "module_bench" and .executable) | .executable'
             fi | while read -r exe; do cp "$exe" "$1/$DRIVER"; done

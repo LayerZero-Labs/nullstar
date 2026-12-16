@@ -1,16 +1,14 @@
 name: CI
 
-# Lint, transcript-fork and documentation checks run on pull requests, in the merge queue and on main.
+# Lint, transcript-fork and documentation checks run on pull requests and in the merge queue.
 # To run the Ubuntu and macOS release builds, select Actions > CI > Run workflow and choose a branch.
 # The full test pass (end-to-end library and backend tests) is in full-tests.yml.
 #
-# Caches: only runs on main save them; pull requests and the merge queue restore main's.
+# Caches: only manual runs on main save them; pull requests and the merge queue restore main's.
 
 on:
   pull_request:
   merge_group:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
