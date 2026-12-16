@@ -1,4 +1,5 @@
 """The PR benchmark matrix and the allowlist used when rendering fork artifacts."""
+import argparse
 import json
 
 BACKENDS = {"whir": "WHIR", "flock": "Ligerito", "akita": "Akita / LaBinius"}
@@ -28,5 +29,23 @@ def matrix():
     ]}
 
 
+def by_driver(rows):
+    """Assign every case to one of the two independent benchmark jobs."""
+    groups = {"corpus": {"include": []}, "module_bench": {"include": []}}
+    for row in rows:
+        driver = row.get("driver")
+        if driver not in groups:
+            raise ValueError(f"unknown benchmark driver: {driver!r}")
+        groups[driver]["include"].append(row)
+    for driver, group in groups.items():
+        if not group["include"]:
+            raise ValueError(f"empty benchmark matrix for {driver}")
+    return groups
+
+
 if __name__ == "__main__":
-    print(json.dumps(matrix(), separators=(",", ":")))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--by-driver", action="store_true")
+    args = parser.parse_args()
+    cases = matrix()
+    print(json.dumps(by_driver(cases["include"]) if args.by_driver else cases, separators=(",", ":")))

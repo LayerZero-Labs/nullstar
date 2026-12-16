@@ -97,11 +97,14 @@ Timing caveat: compare binaries built in the same target directory. Two builds o
 - **Circuit artifacts:** `every_instance_equals_the_generator` (ignored, run explicitly) passes for all 352 instances.
 - **Other checks:** doc guardrails (`python3 .github/scripts/doc_guardrails.py`, run with an arm64 python that can call git) report 0 findings. Build and test compiles have no warnings. `cargo clippy` reports 48 warnings, none on lines the cleanup added.
 
+The commands above and in the area reports record the original cleanup. For current
+builds, add `--features testkit` to include the integration tests that use proof fixtures.
+
 To re-verify:
 
 ```bash
 cd crates/magnetar
-cargo test --profile build-fast --locked --no-run
+cargo test --profile build-fast --locked --features testkit --no-run
 cargo build --profile build-fast --locked --bins
 for p in whir flock akita; do RAYON_NUM_THREADS=8 ./target/build-fast/e2e_bench --pcs $p --reps 1; done
 RAYON_NUM_THREADS=8 ./target/build-fast/frontend_bench --reps 1

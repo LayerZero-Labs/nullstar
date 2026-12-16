@@ -21,7 +21,7 @@
 //! carries its fault message instead of a fault class, and the N8/N9 inline-call counters of the retired J2 machine
 //! are gone.
 //!
-//! Driving: `cargo test --release --test j4h_corpus -- --ignored --exact corpus` with J4H_MANIFEST (lines
+//! Driving: `cargo test --release --features testkit --test j4h_corpus -- --ignored --exact corpus` with J4H_MANIFEST (lines
 //! `name<TAB>guest dir<TAB>fixture dir or -`) and J4H_OUT (JSON lines, appended and flushed per entry); options
 //! J4H_N_MIN (default 12), J4H_N_MAX (30) and J4H_MAX_LOG2 (26: the lockstep run streams its cycles; above 2^26
 //! cycles the honest parameters come from the streamed run's statistics instead of `run_with`'s stored run, marked
