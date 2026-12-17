@@ -36,8 +36,9 @@ python3 docs/security/artifacts/ledger_mldsa.py --set 44 --b 0,5,7,10,20
 python3 docs/security/artifacts/ledger_mldsa.py --set 44m --linked --b 0,1,2,10,14,15
 ```
 
-A lane that declares `bitz_r1` (spec V19) is checked with `--r1 r`. Every
-set passes for every r in [12, 20] at b ≤ 14, linked and standalone:
+A lane that declares `bitz_r1` (spec V19) is checked with `--linked --r1 r`.
+Every set passes for every r in [12, 20] at b ≤ 14. The standalone batch always
+runs the shipped profile, so `--r1` requires `--linked`:
 
 ```sh
 python3 docs/security/artifacts/ledger_mldsa.py --set 44m --linked --b 0,1,2,7,10,14 --r1 12

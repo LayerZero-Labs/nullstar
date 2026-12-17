@@ -462,10 +462,9 @@ fn a5_forged_rounds_and_forged_bitz_round1() {
     let lay = Layout::new();
     let cs = pointwise_violation(0xa5);
     let f = cheat_prove(&lay, &cs, &Cheat { forge_rounds: true, fix_eval: Some(I_U), forge_bitz: true, ..Default::default() });
-    match f {
-        Err(e) => eprintln!("[attack] A5: the cheating BitZ prover could not continue: {e:?}"),
-        Ok(f) => expect_reject("A5 forged rounds + forged µ′/fold", verdict(&lay, &cs, &f.narg), "lane rejects"),
-    }
+    // The forgery must reach the verifier: a cheating prover that stops early would test nothing.
+    let f = f.unwrap_or_else(|e| panic!("A5: the cheating BitZ prover did not produce a proof: {e:?}"));
+    expect_reject("A5 forged rounds + forged µ′/fold", verdict(&lay, &cs, &f.narg), "bitz");
 }
 
 /// A6: Decompose violated (r0 + 1, nothing else); forged rounds, r0's final value fixed.
@@ -823,4 +822,27 @@ fn bitz_r1_mismatch_is_rejected() {
                 verdict(&lay, &cs, &narg), "lane rejects")
         });
     }
+}
+
+/// At BitZ's column cap: r₁ = 12 and 2^(25 − LOG_LOCAL) calls give (t, s) = (12, 13), the largest s the t rule
+/// allows (S_MAX). A pointwise violation in the last call, with forged rounds, must fail at the µ′ residue; with a
+/// forged Round 1 as well, at BitZ's GKR. The honest batch verifies at the same shape.
+#[test]
+fn bitz_forgeries_at_the_column_cap() {
+    at_r1(12, || {
+        let lay = Layout::new();
+        let b = 25 - LOG_LOCAL;
+        let p = shape(b).bitz();
+        assert_eq!((p.t, p.s), (12, bitz::Profile::S_MAX));
+        let mut cs = calls(1 << b, 0x5c);
+        assert!(check(&lay, &cs, &honest_narg(&lay, &cs)).is_ok(), "the honest batch at (12, 13)");
+        let last = cs.len() - 1;
+        cs[last].get_mut(Grp::G)[N + 17] += 1;
+        assert!(!relations_hold(&cs[last]));
+        let f = cheat_prove(&lay, &cs, &Cheat { forge_rounds: true, fix_eval: Some(I_WH), ..Default::default() }).unwrap();
+        expect_reject("cap: forged rounds", verdict(&lay, &cs, &f.narg), "µ′ residue");
+        let f = cheat_prove(&lay, &cs, &Cheat { forge_rounds: true, fix_eval: Some(I_U), forge_bitz: true, ..Default::default() })
+            .unwrap_or_else(|e| panic!("cap: the cheating BitZ prover did not produce a proof: {e:?}"));
+        expect_reject("cap: forged rounds + forged µ′/fold", verdict(&lay, &cs, &f.narg), "bitz");
+    });
 }

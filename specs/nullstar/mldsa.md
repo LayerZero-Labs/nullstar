@@ -808,7 +808,8 @@ s = x − t. `prime::bind` already absorbs r, t and s before the prime lane's
 first challenge. The relation, the claims, their order and every other site
 are unchanged.
 
-r matters only while x − 13 < 17. A smaller t draws q′ from a larger range, so
+r changes t only while x − 13 < max(r, 17). An r above 17 only raises t and
+the grinding, so it is never useful. A smaller t draws q′ from a larger range, so
 κ₀ falls by about one bit per step and the seed's grinding ⌈128 + log₂ κ₀⌉
 falls with it. The per-query target is unchanged. The single-copy error falls
 with κ₀, which dominates the lane's: without κ₀ the lane's sum is about

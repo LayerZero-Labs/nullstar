@@ -200,3 +200,30 @@ pub fn program_key_committed<B: crate::pcs::Pcs>(
         Ok((key, table, committed))
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::mldsa_from_program_json;
+    use crate::mldsa::lane::{Lane, Set};
+
+    fn parse(bitz_r1: Option<&str>) -> Result<Option<Lane>, String> {
+        let extra = bitz_r1.map_or(String::new(), |v| format!(", \"bitz_r1\": {v}"));
+        let json = format!("{{\"mldsa_lane\": {{\"set\": 44, \"b\": 3, \"message_bytes\": 512{extra}}}}}");
+        mldsa_from_program_json(json.as_bytes()).map_err(|e| format!("{}: {}", e.row, e.why))
+    }
+
+    /// V19: `bitz_r1` in 12..=20 is the lane's r₁; 17 is the undeclared lane; anything else is a V12 refusal.
+    #[test]
+    fn program_json_bitz_r1() {
+        let plain = Lane::new(Set::Mldsa44Msg, 3);
+        assert_eq!(parse(None).unwrap(), Some(plain));
+        assert_eq!(parse(Some("17")).unwrap(), Some(plain), "the shipped r1 has the undeclared lane's identity");
+        for r1 in [12u8, 15, 20] {
+            assert_eq!(parse(Some(&r1.to_string())).unwrap(), Some(plain.with_bitz_r1(r1).unwrap()));
+        }
+        for bad in ["11", "21", "256", "-1", "\"12\"", "12.5", "null"] {
+            let err = parse(Some(bad)).unwrap_err();
+            assert!(err.starts_with("V12"), "bitz_r1 = {bad}: {err}");
+        }
+    }
+}

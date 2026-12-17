@@ -666,6 +666,8 @@ def main():
     args.set = int(args.set.rstrip("m"))
     c = constants(args.set, args.call_log, pfile)
     if args.r1 is not None:
+        if not args.linked:
+            ap.error("--r1 needs --linked: the standalone batch always runs the shipped profile (batch.rs)")
         c["R1"] = args.r1
     m = args.m if args.m is not None else default_m(args.set)
     bs = [int(x) for x in args.b.split(",")]
