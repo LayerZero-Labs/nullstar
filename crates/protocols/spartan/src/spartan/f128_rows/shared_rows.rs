@@ -399,7 +399,7 @@ pub(in crate::spartan) fn row_moments(
 ) -> (Vec<K>, Vec<Vec<K>>, Vec<K>) {
     let work = planes.words - tail.len();
     let basis = MomentBasis::new(c, packed, planes.z_cols, work);
-    let packed = basis.as_ref().map_or(packed, |basis| &basis.packed);
+    let packed = &basis.packed;
     let mut cols = packed.columns();
     cols.extend(c.f2.iter().flat_map(|r| r[..2].iter().flatten().copied()));
     let plan = planes.plan(&cols);
@@ -599,7 +599,7 @@ pub(in crate::spartan) fn row_moments(
             }
         }
     }
-    if let Some(basis) = basis {
+    if basis.is_reduced() {
         basis.restore(&mut sums[..rows * rows]);
     }
     let m = sums[..rows * rows]
@@ -949,6 +949,26 @@ mod tests {
     }
 
     #[test]
+    fn dropping_c_does_not_count_as_a_basis_saving() {
+        let mut c = Circuit::pair_table();
+        c.z_bits = 6;
+        // Subtracting the shared high bit shrinks the second B to one
+        // bit, but the first B still fills a slot. Only C saves a slot.
+        c.f128 = vec![
+            [vec![(0, 1)], vec![(2, 1 << 63)], vec![(4, 1 << 63)]],
+            [vec![(1, 1)], vec![(2, 1 << 63), (3, 1)], vec![]],
+        ];
+        let packed = F128Rows::new(&c);
+        assert_eq!(packed.slots.len(), 3);
+        for chunks in [1, 512] {
+            let basis = MomentBasis::new(&c, &packed, 64, chunks);
+            assert!(!basis.is_reduced());
+            assert_eq!(basis.packed.slots.len(), 2);
+            assert!(!basis.packed.columns().contains(&4));
+        }
+    }
+
+    #[test]
     fn reduced_b_moments_match_original_matrix() {
         let mut c = Circuit::pair_table();
         c.z_bits = 6;
@@ -965,8 +985,8 @@ mod tests {
             .collect();
         c.f128[4][1] = c.f128[1][1].clone();
         let packed = F128Rows::new(&c);
-        assert!(MomentBasis::new(&c, &packed, 64, 1).is_none());
-        assert!(MomentBasis::new(&c, &packed, 64, 512).is_some());
+        assert!(!MomentBasis::new(&c, &packed, 64, 1).is_reduced());
+        assert!(MomentBasis::new(&c, &packed, 64, 512).is_reduced());
         let data = (1..=512 * 64u64)
             .map(|i| i.wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(i as u32))
             .collect();

@@ -22,17 +22,29 @@ fn cost(row: &[u64]) -> (u32, usize) {
 }
 
 impl MomentBasis {
-    pub(super) fn new(
-        c: &Circuit,
-        original: &F128Rows,
-        cols: usize,
-        chunks: usize,
-    ) -> Option<Self> {
-        let rows = original.rows();
+    pub(super) fn new(c: &Circuit, original: &F128Rows, cols: usize, chunks: usize) -> Self {
+        // C moments come from the diagonal. Exclude C from both the fallback
+        // and the slot count that a change of basis must improve on.
+        let items = c
+            .f128
+            .iter()
+            .enumerate()
+            .map(|(j, row)| (1, j, WordForm::compile(&row[1])))
+            .collect();
+        let mut basis = Self {
+            packed: F128Rows::pack(original.guards.clone(), items),
+            changes: Vec::new(),
+        };
+        basis.reduce(c, cols, chunks);
+        basis
+    }
+
+    fn reduce(&mut self, c: &Circuit, cols: usize, chunks: usize) {
+        let rows = self.packed.rows();
         // Amortize the one-time search over active chunks. This also bounds
         // the dense scratch to at most one word per active chunk.
-        if rows < 2 || chunks < rows.saturating_mul(cols) {
-            return None;
+        if rows < 2 || self.packed.slots.len() <= 1 || chunks < rows.saturating_mul(cols) {
+            return;
         }
         let mut forms = vec![vec![0u64; cols]; rows];
         for (form, row) in forms.iter_mut().zip(&c.f128) {
@@ -75,8 +87,9 @@ impl MomentBasis {
                 }
             }
         }
-        // Only B is needed in this pass. The linear C moments are read
-        // from the diagonal after reconstruction in the original basis.
+        if changes.is_empty() {
+            return;
+        }
         let items = forms
             .into_iter()
             .enumerate()
@@ -90,8 +103,15 @@ impl MomentBasis {
                 (1, j, WordForm::compile(&terms))
             })
             .collect();
-        let packed = F128Rows::pack(original.guards.clone(), items);
-        (packed.slots.len() < original.slots.len()).then_some(Self { packed, changes })
+        let packed = F128Rows::pack(self.packed.guards.clone(), items);
+        if packed.slots.len() < self.packed.slots.len() {
+            self.packed = packed;
+            self.changes = changes;
+        }
+    }
+
+    pub(super) fn is_reduced(&self) -> bool {
+        !self.changes.is_empty()
     }
 
     // For each guard, the weighted sum is linear in B. Undo the changes
