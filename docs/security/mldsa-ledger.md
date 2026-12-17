@@ -36,6 +36,15 @@ python3 docs/security/artifacts/ledger_mldsa.py --set 44 --b 0,5,7,10,20
 python3 docs/security/artifacts/ledger_mldsa.py --set 44m --linked --b 0,1,2,10,14,15
 ```
 
+A lane that declares `bitz_r1` (spec V19) is checked with `--r1 r`. Every
+set passes for every r in [12, 20] at b ≤ 14, linked and standalone:
+
+```sh
+python3 docs/security/artifacts/ledger_mldsa.py --set 44m --linked --b 0,1,2,7,10,14 --r1 12
+```
+
+The saved censuses and the live lane tests are for the shipped r₁ = 17.
+
 For any of the four sets, use `--linked --b 0,1,2,10,15 --census PATH` to
 regenerate that instance's saved census. The [workload script](artifacts/ledger_workloads.py)
 checks all four files, every b through the respective arithmetic bound (82

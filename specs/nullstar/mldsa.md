@@ -22,9 +22,10 @@ The lane has three parts:
 The NTT is never arithmetized step by step. The NTT-domain values are witnesses. Each NTT is one *linear* relation
 mod q, which the prime lane checks under a random combination whose weights are shared by the whole batch (V3.6).
 
-"M9′" is a section of [bitz.md](bitz.md), "J x" of the Jolt spec, "R x.y" of the README. Sections are V0 … V17:
+"M9′" is a section of [bitz.md](bitz.md), "J x" of the Jolt spec, "R x.y" of the README. Sections are V0 … V19:
 V13 is ML-DSA-87, V14 ExpandA's filter sumcheck (which replaced the compaction network), V15 the message (tr in the
-lane, μ in the guest), V16 the Keccak GKR instances and V17 the fixed-length message variant.
+lane, μ in the guest), V16 the Keccak GKR instances, V17 the fixed-length message variant, V18 the shared trace
+layout and V19 the prime lane's BitZ r₁.
 Nothing outside this lane changes. An image or batch without ML-DSA runs no V stage.
 
 ## V0. Decisions
@@ -788,6 +789,50 @@ F2 opening. No relation reads k* as an active wire. The honest witness fills it
 from G. The ordinary claims still constrain these bits independently. Apply the
 actual trace dimension to Mosaic and PCS parameter selection. There is no added
 challenge or evaluation. See the [projection argument](../../docs/notes/signature-aggregation.md#shared-trace-layout).
+
+## V19. BitZ r₁ in the prime lane (opt-in)
+
+The prime lane's BitZ Round 1 (V5 step 3) uses `bitz::Profile::SHIPPED`, r₁ = 17,
+unless the program declares `"bitz_r1": r` inside `mldsa_lane` with r in
+`bitz::Profile::R1_RANGE` = [12, 20]. Refuse any other value. The shipped value
+is the default and declares nothing, so `"bitz_r1": 17` is the V12 lane with
+its identity unchanged. For any other r, append the ASCII bytes `/bitz-r1-v1`
+and the byte r after the lane bytes of V12, V17 and V18 in the program key,
+parameter identity and fork. The verifier takes r from its lane, never from
+the proof.
+
+BitZ's matrix is the prime region, 2^x bits with x = PRIME_LOG + b (PRIME_LOG
+= 19 for set 44 and 20 for set 87). Its shape follows the t rule of
+[bitz.md](bitz.md) with r₁ = r: t = clamp(x − 13, r, 23), at most x, and
+s = x − t. `prime::bind` already absorbs r, t and s before the prime lane's
+first challenge. The relation, the claims, their order and every other site
+are unchanged.
+
+r matters only while x − 13 < 17. A smaller t draws q′ from a larger range, so
+κ₀ falls by about one bit per step and the seed's grinding ⌈128 + log₂ κ₀⌉
+falls with it. The per-query target is unchanged. The single-copy error falls
+with κ₀, which dominates the lane's: without κ₀ the lane's sum is about
+2^-116 at every r. The cost is s: one fold of about 16 bytes per column in the
+proof, and as many fold checks for the verifier. Each step down halves the
+remaining grinding and doubles the folds, so the useful r depends on b.
+
+**Choosing r (set 44).** The saving is the expected grinding removed, about
+2^g / (194 M hashes/s) on a 16-thread M4 Max: 173 ms at the shipped g = 25.
+The rest of the prover does not depend on r within measurement noise.
+
+| b (calls) | r | (t, s) | g | Prove saving | Proof growth |
+| ---: | ---: | --- | ---: | ---: | ---: |
+| 0–3 (≤ 8) | 12 | (12, ≤ 10) | 20 | ≈ 168 ms, 43% at b = 2 | +6 KB at b = 2 |
+| 4 (16) | 14 | (14, 9) | 22 | ≈ 151 ms, ≈ 32% | ≈ +7 KB |
+| 5–7 (32–128) | 15 | (15, 9–11) | 23 | ≈ 130 ms, 15% at b = 7 | +24 KB at b = 7 |
+| ≥ 8 (≥ 256) | 17 | unchanged | 25 | none | none |
+
+At b = 8 the best measured choice saves under 10% for at least 16 KB, and at
+b = 10 one step saves 86 ms (2.6%) for 65 KB. Set 87's prime region is twice
+as large, so the same r doubles the fold bytes; its choices are not measured.
+Measurements: `fresh.py --bitz-r1 r` with Flock Slim, three runs per cell,
+on the same records; the shipped profile's proofs are byte-identical to the
+lane without V19. Verification stays at 25–40 ms.
 
 ## Open questions
 

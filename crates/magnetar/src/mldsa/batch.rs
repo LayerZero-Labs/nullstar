@@ -20,6 +20,7 @@ use super::pcs::{self, WCommitter};
 use crate::field::eq::eq_table_par;
 use crate::pcs::Pcs;
 use crate::protocol::{grind_bits, jt, one, zero, Error, ProverTr, Result, VerifierTr, K};
+use crate::subprotocols::bitz;
 use rayon::prelude::*;
 use sha3::Digest;
 
@@ -164,7 +165,7 @@ pub(crate) fn prove_core<B: Pcs>(
     let (com, data) = pcs::commit(&committer, tr, &flat).map_err(|_| Error::Witness("mldsa batch: commit"))?;
     drop(flat);
     rep.commit = t0.elapsed().as_secs_f64();
-    let (points, values) = prove_lanes(tr, &com, circ, bits, words, rep)?;
+    let (points, values) = prove_lanes(tr, &com, bitz::Profile::SHIPPED.r1, circ, bits, words, rep)?;
     Ok(Core { committer, data, points, values })
 }
 
@@ -173,6 +174,7 @@ pub(crate) fn prove_core<B: Pcs>(
 pub(crate) fn prove_lanes(
     tr: &mut crate::pcs::ProverChannel,
     com: &[u8],
+    r1: usize,
     circ: &Circuit,
     bits: &[Vec<u64>],
     words: &[prime::Words],
@@ -204,7 +206,8 @@ pub(crate) fn prove_lanes(
     rep.keccak = t0.elapsed().as_secs_f64();
     let t0 = std::time::Instant::now();
     let m = crate::runtime::measure::scope("mldsa.prime", None);
-    let pc = prime::prove_with_region(tr, com, &prime::Layout::new(), words, bits)?.0;
+    let shape = prime::Shape { b: words.len().trailing_zeros() as usize, r1 };
+    let pc = prime::prove_with_region_shaped(tr, com, &prime::Layout::new(), words, bits, shape)?.0;
     m.end(None);
     rep.prime = t0.elapsed().as_secs_f64();
     let mut points = vec![f2c.point, prime_point(&pc.point), kc.out_point, kc.in_point];
@@ -222,20 +225,20 @@ pub(crate) fn verify_core<B: Pcs>(tr: &mut crate::pcs::VerifierChannel<'_>, b: u
     let committer = WCommitter::<B>::new(CALL_LOG + b).map_err(|_| Error::Reject("mldsa batch: no PCS row"))?;
     let vc = pcs::receive(&committer, tr).map_err(|_| Error::Reject("mldsa batch: commitment"))?;
     let com = vc.bytes().map_err(|_| Error::Reject("mldsa batch: commitment bytes"))?;
-    let (points, values) = verify_lanes(tr, &com, b, circ)?;
+    let (points, values) = verify_lanes(tr, &com, b, bitz::Profile::SHIPPED.r1, circ)?;
     Ok(VCore { committer, vc, points, values })
 }
 
 /// The part of [`verify_core`] after W's commitment `com`, on any transcript: the F2 lane, the Keccak GKR and the
 /// prime lane. Returns 8 or 14 W claims including the filter and every Keccak region.
-pub(crate) fn verify_lanes<V>(tr: &mut V, com: &[u8], b: usize, circ: &Circuit) -> Result<(Vec<Vec<K>>, Vec<K>)>
+pub(crate) fn verify_lanes<V>(tr: &mut V, com: &[u8], b: usize, r1: usize, circ: &Circuit) -> Result<(Vec<Vec<K>>, Vec<K>)>
 where
     V: crate::protocol::VerifierTr + crate::protocol::Labeled,
 {
     let f2c = super::f2lane::verify(tr, com, circ, b)?;
     let kc = super::keccak_gkr::verify(tr, com, b)?;
     let (fp, fv) = super::expand_filter::verify(tr, com, b)?;
-    let pc = prime::verify(tr, com, &prime::Layout::new(), prime::Shape::new(b))?;
+    let pc = prime::verify(tr, com, &prime::Layout::new(), prime::Shape { b, r1 })?;
     let mut points = vec![f2c.point, prime_point(&pc.point), kc.out_point, kc.in_point];
     let mut values = vec![f2c.value, pc.value, kc.out_value, kc.in_value];
     points.extend(fp);

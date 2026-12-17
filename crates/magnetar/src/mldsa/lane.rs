@@ -104,11 +104,28 @@ pub struct Lane {
     pub b: u8,
     /// Experimental placement chosen by the program, never the proof.
     pub shared_trace: bool,
+    /// BitZ's r₁ for the prime lane, chosen by the program, never the proof. `None` is the shipped profile
+    /// (`bitz::Profile::SHIPPED`); [`Lane::with_bitz_r1`] maps the shipped value to `None`, so one choice has one
+    /// identity.
+    pub bitz_r1: Option<u8>,
 }
 
 impl Lane {
     pub fn new(set: Set, b: u8) -> Self {
-        Lane { set, b, shared_trace: false }
+        Lane { set, b, shared_trace: false, bitz_r1: None }
+    }
+
+    /// The lane with BitZ's r₁ = `r1` in the prime lane. Refuses an r₁ outside `bitz::Profile::R1_RANGE`.
+    pub fn with_bitz_r1(mut self, r1: u8) -> Result<Self> {
+        use crate::subprotocols::bitz::Profile;
+        Profile { r1: r1 as usize }.check()?;
+        self.bitz_r1 = (r1 as usize != Profile::SHIPPED.r1).then_some(r1);
+        Ok(self)
+    }
+
+    /// BitZ's r₁ in the prime lane.
+    pub fn r1(self) -> usize {
+        self.bitz_r1.map_or(crate::subprotocols::bitz::Profile::SHIPPED.r1, usize::from)
     }
 
     pub fn with_shared_trace(mut self) -> Self {
@@ -136,6 +153,10 @@ impl Lane {
         }
         if self.shared_trace {
             v.extend_from_slice(b"/shared-v1");
+        }
+        if let Some(r1) = self.bitz_r1 {
+            v.extend_from_slice(b"/bitz-r1-v1");
+            v.push(r1);
         }
         v
     }
@@ -279,13 +300,13 @@ impl LanePublic {
         if wit.set() != self.lane.set {
             return Err(Error::Witness("mldsa link: the witness is of another parameter set"));
         }
-        of_witness!(wit, v, w => v::link::prove_lane(self.b(), w, seed))
+        of_witness!(wit, v, w => v::link::prove_lane(self.b(), self.lane.r1(), w, seed))
     }
 
     /// The verifier's side of [`LanePublic::prove`] over the lane's NARG string, which must end at the digest: the
     /// claims and δ_V.
     pub fn verify(&self, seed: &[u8; 64], narg: &[u8]) -> Result<(Claims, Vec<K>)> {
-        of_set!(self.lane.set, v => v::link::verify_lane(self.b(), seed, narg))
+        of_set!(self.lane.set, v => v::link::verify_lane(self.b(), self.lane.r1(), seed, narg))
     }
 }
 
@@ -309,5 +330,29 @@ fn shared_trace_is_outside_all_canonical_relations() {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn bitz_r1_is_the_programs_and_has_one_identity() {
+    use crate::subprotocols::bitz::Profile;
+    for set in Set::ALL {
+        let lane = Lane::new(set, 3);
+        assert_eq!(lane.r1(), Profile::SHIPPED.r1);
+        // The shipped value is the default: same lane, same identity.
+        assert_eq!(lane.with_bitz_r1(Profile::SHIPPED.r1 as u8).unwrap(), lane);
+        let mut seen = vec![lane.digest_bytes()];
+        for r1 in Profile::R1_RANGE.filter(|&r| r != Profile::SHIPPED.r1) {
+            let chosen = lane.with_bitz_r1(r1 as u8).unwrap();
+            assert_eq!(chosen.r1(), r1);
+            let id = chosen.digest_bytes();
+            assert!(!seen.contains(&id), "r1 = {r1} shares an identity");
+            seen.push(id);
+            assert_ne!(chosen.with_shared_trace().digest_bytes(), chosen.digest_bytes());
+        }
+        for r1 in [0u8, 11, 21, 255] {
+            assert!(lane.with_bitz_r1(r1).is_err(), "r1 = {r1} is outside the admitted range");
+        }
     }
 }

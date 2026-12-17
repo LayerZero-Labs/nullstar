@@ -132,9 +132,11 @@ fn w_claims(points: Vec<Vec<K>>, values: Vec<K>) -> Vec<Claim> {
 
 /// The lane on `tr`, up to its digest: W's sub-protocols and the two identities, for the 2^b `calls` (padded,
 /// verdicts set) and their witness.
+#[allow(clippy::too_many_arguments)]
 pub fn prove(
     tr: &mut ProverChannel,
     b: usize,
+    r1: usize,
     circ: &Circuit,
     calls: &[Call],
     bits: &[Vec<u64>],
@@ -144,7 +146,7 @@ pub fn prove(
     if calls.len() != 1 << b {
         return Err(Error::Witness("mldsa link: the batch is not 2^b calls"));
     }
-    let (points, values) = prove_lanes(tr, W_IN_MAIN, circ, bits, words, rep)?;
+    let (points, values) = prove_lanes(tr, W_IN_MAIN, r1, circ, bits, words, rep)?;
     tr.grind(g_link(b));
     let rho = tr.challenges(STMT_LOG + b + WORD_LOG);
     let (rho_y, rest) = rho.split_at(STMT_LOG);
@@ -161,8 +163,9 @@ pub fn prove(
 }
 
 /// The verifier's side of [`prove`] on any transcript, against the canonical circuit: the claims for the main proof.
-pub fn verify<V: VerifierTr + Labeled>(tr: &mut V, b: usize) -> Result<Claims> {
-    let (points, values) = verify_lanes(tr, W_IN_MAIN, b, super::circuit::canonical())?;
+/// `r1` is BitZ's r₁ in the prime lane, from the verifier's [`super::lane::Lane`], never from the proof.
+pub fn verify<V: VerifierTr + Labeled>(tr: &mut V, b: usize, r1: usize) -> Result<Claims> {
+    let (points, values) = verify_lanes(tr, W_IN_MAIN, b, r1, super::circuit::canonical())?;
     tr.check_grind(g_link(b))?;
     let rho = tr.challenges(STMT_LOG + b + WORD_LOG);
     let to = tr.recv(2)?;
@@ -224,11 +227,11 @@ impl LaneWitness {
 }
 
 /// The lane from σ_V on its own transcript: [`prove`], then the digest label and δ_V, its last draw.
-pub fn prove_lane(b: usize, wit: &LaneWitness, seed: &[u8; 64]) -> Result<LaneProof> {
+pub fn prove_lane(b: usize, r1: usize, wit: &LaneWitness, seed: &[u8; 64]) -> Result<LaneProof> {
     use crate::protocol::jt;
     let mut tr = jt::mldsa_lane_prover(seed);
     let mut report = Report::default();
-    let claims = prove(&mut tr, b, super::circuit::canonical(), &wit.calls, &wit.bits, &wit.words, &mut report)?;
+    let claims = prove(&mut tr, b, r1, super::circuit::canonical(), &wit.calls, &wit.bits, &wit.words, &mut report)?;
     tr.label(jt::MLDSA_LANE_DIGEST);
     let digest = tr.challenges(DIGEST_ELEMENTS);
     let narg = tr.narg().to_vec();
@@ -238,10 +241,10 @@ pub fn prove_lane(b: usize, wit: &LaneWitness, seed: &[u8; 64]) -> Result<LanePr
 
 /// The verifier's side of [`prove_lane`] over the lane's NARG string, which must end at the digest: the claims and
 /// δ_V.
-pub fn verify_lane(b: usize, seed: &[u8; 64], narg: &[u8]) -> Result<(Claims, Vec<K>)> {
+pub fn verify_lane(b: usize, r1: usize, seed: &[u8; 64], narg: &[u8]) -> Result<(Claims, Vec<K>)> {
     use crate::protocol::jt;
     let mut tr = jt::mldsa_lane_verifier(seed, narg);
-    let claims = verify(&mut tr, b)?;
+    let claims = verify(&mut tr, b, r1)?;
     tr.label(jt::MLDSA_LANE_DIGEST);
     let digest = tr.challenges(DIGEST_ELEMENTS);
     tr.finish()?;
@@ -251,11 +254,11 @@ pub fn verify_lane(b: usize, seed: &[u8; 64], narg: &[u8]) -> Result<(Claims, Ve
 /// [`verify_lane`] with every draw recorded (`zkvm::prover::sites::Recorder`): the census of the lane instance
 /// (specs/nullstar/mldsa.md V12.5; `docs/security/artifacts/ledger_mldsa.py --linked --census`).
 #[cfg(all(test, feature = "pcs-whir"))]
-pub(crate) fn record_lane(b: usize, seed: &[u8; 64], narg: &[u8]) -> Result<(Claims, Vec<crate::zkvm::prover::sites::Draw>)> {
+pub(crate) fn record_lane(b: usize, r1: usize, seed: &[u8; 64], narg: &[u8]) -> Result<(Claims, Vec<crate::zkvm::prover::sites::Draw>)> {
     use crate::protocol::jt;
     use crate::zkvm::prover::sites::Recorder;
     let mut tr = Recorder::new(jt::mldsa_lane_verifier(seed, narg));
-    let claims = verify(&mut tr, b)?;
+    let claims = verify(&mut tr, b, r1)?;
     tr.label(jt::MLDSA_LANE_DIGEST);
     let _ = tr.challenges(DIGEST_ELEMENTS);
     let (inner, draws) = tr.into_parts();
