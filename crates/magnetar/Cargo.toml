@@ -26,6 +26,7 @@ sha3 = { workspace = true }
 tempfile = { workspace = true }
 
 [features]
+mldsa-prime-akita = ["nullstar-composition/mldsa-prime-akita"]
 default = ["pcs-akita", "pcs-whir", "pcs-flock"]
 keccak = ["nullstar-composition/keccak"]
 pcs-akita = ["dep:akita-algebra", "dep:akita-types", "nullstar-pcs-registry/pcs-akita", "nullstar-composition/pcs-akita"]

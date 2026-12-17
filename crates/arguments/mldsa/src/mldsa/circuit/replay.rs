@@ -109,8 +109,8 @@ pub(super) fn generate(w: &mut [u64], trace: &Trace) {
                     st[i / 64] |= (l.eval(&plan.indices, w) as u64) << (i % 64);
                 }
                 assert!(st == trace.perms[*k], "F2 Keccak input differs at slot {k}");
-                let ib = (KECCAK_IN_BASE + (k << STATE_LOG)) / 64;
-                let ob = (KECCAK_OUT_BASE + (k << STATE_LOG)) / 64;
+                let ib = state_base(KECCAK_IN_BASE, *k) / 64;
+                let ob = state_base(KECCAK_OUT_BASE, *k) / 64;
                 w[ib..ib + 25].copy_from_slice(&st);
                 f1600(&mut st);
                 w[ob..ob + 25].copy_from_slice(&st);
@@ -125,7 +125,7 @@ pub(super) fn generate(w: &mut [u64], trace: &Trace) {
     let mut z = [0; 25];
     f1600(&mut z);
     for k in USED_PERMS..super::super::keccak_gkr::KECCAK_COVER {
-        let ob = (KECCAK_OUT_BASE + (k << STATE_LOG)) / 64;
+        let ob = state_base(KECCAK_OUT_BASE, k) / 64;
         w[ob..ob + 25].copy_from_slice(&z);
     }
 }
@@ -156,8 +156,8 @@ pub(in super::super) fn generate64(copies: &mut [Vec<u64>], inputs: &[Vec<[u64; 
             Step::Perm(k, forms) => {
                 // Check every input against the reference stream before
                 // using that permutation's output in subsequent assignments.
-                let ib = KECCAK_IN_BASE + (k << STATE_LOG);
-                let ob = KECCAK_OUT_BASE + (k << STATE_LOG);
+                let ib = state_base(KECCAK_IN_BASE, *k);
+                let ob = state_base(KECCAK_OUT_BASE, *k);
                 let mut states = [[0u64; 25]; 64];
                 assert_eq!(forms.len(), 1600);
                 for (lane, group) in forms.chunks_exact(64).enumerate() {
@@ -201,7 +201,7 @@ pub(in super::super) fn generate64(copies: &mut [Vec<u64>], inputs: &[Vec<[u64; 
     let mut z = [0; 25];
     f1600(&mut z);
     for k in USED_PERMS..super::super::keccak_gkr::KECCAK_COVER {
-        let ob = KECCAK_OUT_BASE + (k << STATE_LOG);
+        let ob = state_base(KECCAK_OUT_BASE, k);
         for i in 0..1600 {
             w[ob + i] = 0u64.wrapping_sub((z[i / 64] >> (i % 64)) & 1);
         }

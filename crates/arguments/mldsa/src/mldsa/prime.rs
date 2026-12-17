@@ -13,7 +13,10 @@
 //! - *linear families*, each X_pk − c_k − Σ_m M_km·Y_pm + q·(F_pk − 1) = 0 with public M (entries in [0, q)):
 //!   ẑ = NTT(γ₁ − ze), ĉ = NTT(c⁺ − c⁻), t̂1 = NTT(2^d·t1), w = NTT⁻¹(ŵ).
 //!
-//! Every relation's integer range is below 2^57 < p ([`ranges_fit`]), so a relation holds over Z iff it holds mod p.
+//! The compact aggregate substitutes forward transforms of z, c and the decomposed w directly into the
+//! pointwise equation. See compact for the single quotient and the transposed linear claim.
+//!
+//! Every relation's integer range is below p/2 ([`ranges_fit`]), so a relation holds over Z iff it holds mod p.
 //! The comparisons against constants (w < q, r0 < 2γ₂, u ≤ 44, ‖z‖∞) and UseHint's logic are the F2 lane's.
 //!
 //! **Protocol.** After W is bound (its commitment is the statement):
@@ -35,6 +38,10 @@
 //! **Binding.** The caller passes W's commitment; [`bind`] absorbs it with the shape before any challenge.
 
 use super::params::*;
+use super::super::{arithmetic, fused, lookup, FoldMode};
+use super::PUBLIC_INPUTS;
+#[path = "prime/compact.rs"]
+mod compact;
 use super::reference::{intt, modq, ntt, Trace};
 use nullstar_transcript::{Error, FpProver, FpVerifier, Labeled, Result, VerifierTr};
 use nullstar_transcript::pow::ParGrind;
@@ -42,8 +49,9 @@ use nullstar_bitz as bitz;
 use nullstar_field::prime::{canon, eq_eval, eq_table, fp, grind_bits_fp, inv, one, zero, Fp};
 use rayon::prelude::*;
 
-/// log₂ of the bits per call (19 for ML-DSA-44, 20 for ML-DSA-87).
+/// log₂ of the prime region per call.
 pub const LOG_LOCAL: usize = super::params::PRIME_LOG;
+const _: () = assert!(!PUBLIC_INPUTS || (LOG_LOCAL == 13 && SET_ID == 44 && K == L));
 /// log₂ of the zerocheck rows per call (K polynomials × 256 slots: 10 for ML-DSA-44, 11 for ML-DSA-87).
 pub const LOG_ROWS: usize = (K * N).trailing_zeros() as usize;
 const _: () = assert!((K * N).is_power_of_two());
@@ -51,8 +59,9 @@ const _: () = assert!((K * N).is_power_of_two());
 const LOG_N: usize = N.trailing_zeros() as usize;
 /// The lane's label.
 pub const LABEL: &[u8] = super::params::PRIME_LABEL;
-/// G's offset (pointwise quotient).
-pub const G_OFF: u64 = 1 << 26;
+/// Offset binary, with enough room for the unreduced NTT products in compact mode.
+const G_BITS: usize = if PUBLIC_INPUTS { compact::QUOTIENT_BITS } else { 27 };
+pub const G_OFF: u64 = 1 << (G_BITS - 1);
 
 /// Word groups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,16 +87,17 @@ pub enum Grp {
     Fc,
     Ft,
     Fw,
-    /// The pointwise quotient G (offset by 2^26), [i·256 + k].
+    /// The pointwise quotient G (offset by G_OFF), [i·256 + k].
     G,
     /// Decompose: u [i·256 + m] and r0 + γ₂ − 1 [i·256 + m].
     U,
     R0,
+    Positive,
 }
 
-pub const GROUPS: usize = 17;
+pub const GROUPS: usize = 18;
 const ALL: [Grp; GROUPS] =
-    [Grp::Ze, Grp::T1, Grp::Cp, Grp::Cn, Grp::Ah, Grp::Zh, Grp::Ch, Grp::Th, Grp::Wh, Grp::W, Grp::Fz, Grp::Fc, Grp::Ft, Grp::Fw, Grp::G, Grp::U, Grp::R0];
+    [Grp::Ze, Grp::T1, Grp::Cp, Grp::Cn, Grp::Ah, Grp::Zh, Grp::Ch, Grp::Th, Grp::Wh, Grp::W, Grp::Fz, Grp::Fc, Grp::Ft, Grp::Fw, Grp::G, Grp::U, Grp::R0, Grp::Positive];
 
 /// (count, width) of every group, in [`Grp`] order. The F widths are the linear families' quotient widths
 /// ([`Family::f_width`]).
@@ -106,10 +116,21 @@ const SHAPE: [(usize, usize); GROUPS] = [
     (N, 1 + 9 + 1),
     (K * N, 10 + 9),
     (K * N, 23 + 9),
-    (K * N, 27),
+    (K * N, G_BITS),
     (K * N, U_BITS),
     (K * N, R0_BITS),
+    (if PUBLIC_INPUTS { K * N } else { 0 }, 1),
 ];
+
+// Public matrix and transformed key are evaluated directly by the verifier.
+// The t1 transform and its quotient are then unnecessary.
+fn committed(g: Grp) -> bool {
+    if PUBLIC_INPUTS {
+        matches!(g, Grp::Cp | Grp::Cn | Grp::U | Grp::Positive)
+    } else {
+        g != Grp::Positive
+    }
+}
 
 /// Where each group lives in a call's bits.
 #[derive(Clone, Debug)]
@@ -124,7 +145,9 @@ impl Layout {
         let mut at = 0;
         for (g, &(n, w)) in SHAPE.iter().enumerate() {
             base[g] = at;
-            at += n * w;
+            if committed(ALL[g]) {
+                at += n * w;
+            }
         }
         assert!(at <= 1 << LOG_LOCAL, "the prime lane's words exceed 2^{LOG_LOCAL} bits");
         Layout { base, used: at }
@@ -137,6 +160,7 @@ impl Layout {
     }
     /// First bit of word n of group g.
     pub fn bit(&self, g: Grp, n: usize) -> usize {
+        debug_assert!(committed(g));
         self.base[g as usize] + n * Self::width(g)
     }
 }
@@ -158,10 +182,15 @@ impl Words {
     pub fn get_mut(&mut self, g: Grp) -> &mut Vec<u64> {
         &mut self.0[g as usize]
     }
+    pub(super) fn range_pair(&self, i: usize) -> [u32; 2] {
+        [(self.get(Grp::Ze)[i] - BETA as u64 - 1) as u32,
+         (self.get(Grp::R0)[i] & ((1 << (R0_BITS-1))-1)) as u32]
+    }
     /// The call's 2^LOG_LOCAL bits as u64 words (bit b of the call at word b/64, bit b%64).
     pub fn bits(&self, lay: &Layout) -> Vec<u64> {
         let mut out = vec![0u64; (1 << LOG_LOCAL) / 64];
         for g in ALL {
+            if !committed(g) { continue; }
             let w = Layout::width(g);
             for (n, &v) in self.get(g).iter().enumerate() {
                 assert!(w == 64 || v >> w == 0, "word {n} of {g:?} exceeds {w} bits");
@@ -212,16 +241,19 @@ impl Family {
 
 /// The four linear families, in transcript order (ẑ, ĉ, t̂1, w).
 pub fn families() -> Vec<Family> {
+    if PUBLIC_INPUTS { return Vec::new(); }
     let (fwd, inv_m) = matrices();
     let neg = |m: &Vec<[u32; N]>| m.iter().map(|r| r.map(|x| (Q - x) % Q)).collect::<Vec<_>>();
     let scaled = |m: &Vec<[u32; N]>, s: u32| m.iter().map(|r| r.map(|x| super::reference::mulq(x, s))).collect::<Vec<_>>();
     let gamma1_rows: [u32; N] = std::array::from_fn(|k| modq(fwd[k].iter().map(|&x| x as i64).sum::<i64>() * GAMMA1 as i64));
-    vec![
+    let mut families = vec![
         Family { out: Grp::Zh, inputs: vec![(Grp::Ze, neg(&fwd))], cst: gamma1_rows, f: Grp::Fz, polys: L },
         Family { out: Grp::Ch, inputs: vec![(Grp::Cp, fwd.clone()), (Grp::Cn, neg(&fwd))], cst: [0; N], f: Grp::Fc, polys: 1 },
         Family { out: Grp::Th, inputs: vec![(Grp::T1, scaled(&fwd, 1 << D))], cst: [0; N], f: Grp::Ft, polys: K },
         Family { out: Grp::W, inputs: vec![(Grp::Wh, inv_m)], cst: [0; N], f: Grp::Fw, polys: K },
-    ]
+    ];
+    families.retain(|f| committed(f.out));
+    families
 }
 
 // Only the public transform matrices are cached. All inputs and all quotients
@@ -272,25 +304,31 @@ fn family_quotients(fam: &Family, w: &Words) -> Option<Vec<u64>> {
 
 /// The honest words of one call from its reference trace.
 pub fn witness(t: &Trace) -> Words {
-    let mut w = Words(ALL.iter().map(|&g| vec![0u64; Layout::count(g)]).collect());
+    let mut w = Words(ALL.iter().map(|&g| {
+        if PUBLIC_INPUTS && matches!(g, Grp::T1 | Grp::W | Grp::Fz | Grp::Fc | Grp::Ft | Grp::Fw) {
+            Vec::new()
+        } else {
+            vec![0u64; Layout::count(g)]
+        }
+    }).collect());
     for j in 0..L {
         for m in 0..N {
             w.get_mut(Grp::Ze)[j * N + m] = t.z_enc[j][m] as u64;
-            w.get_mut(Grp::Zh)[j * N + m] = t.z_hat[j][m] as u64;
+            if !PUBLIC_INPUTS { w.get_mut(Grp::Zh)[j * N + m] = t.z_hat[j][m] as u64; }
         }
     }
     for m in 0..N {
         w.get_mut(Grp::Cp)[m] = (t.c[m] == 1) as u64;
         w.get_mut(Grp::Cn)[m] = (t.c[m] == -1) as u64;
-        w.get_mut(Grp::Ch)[m] = t.c_hat[m] as u64;
+        if !PUBLIC_INPUTS { w.get_mut(Grp::Ch)[m] = t.c_hat[m] as u64; }
     }
     for i in 0..K {
         for m in 0..N {
             let x = i * N + m;
-            w.get_mut(Grp::T1)[x] = t.t1[i][m] as u64;
+            if !PUBLIC_INPUTS { w.get_mut(Grp::T1)[x] = t.t1[i][m] as u64; }
             w.get_mut(Grp::Th)[x] = t.t1_hat[i][m] as u64;
-            w.get_mut(Grp::Wh)[x] = t.w_hat[i][m] as u64;
-            w.get_mut(Grp::W)[x] = t.w[i][m] as u64;
+            if !PUBLIC_INPUTS { w.get_mut(Grp::Wh)[x] = t.w_hat[i][m] as u64; }
+            if !PUBLIC_INPUTS { w.get_mut(Grp::W)[x] = t.w[i][m] as u64; }
             for j in 0..L {
                 w.get_mut(Grp::Ah)[(i * L + j) * N + m] = t.a_hat[i][j][m] as u64;
             }
@@ -302,7 +340,14 @@ pub fn witness(t: &Trace) -> Words {
                 r0 -= a;
             }
             w.get_mut(Grp::U)[x] = ((wv - r0) / a) as u64;
-            w.get_mut(Grp::R0)[x] = (r0 + GAMMA2 as i64 - 1) as u64;
+            let encoded = (r0 + GAMMA2 as i64 - 1) as u64;
+            w.get_mut(Grp::R0)[x] = if PUBLIC_INPUTS && r0 > 0 {
+                (1 << (R0_BITS - 1)) + encoded - GAMMA2 as u64
+            } else { encoded };
+            if PUBLIC_INPUTS {
+                w.get_mut(Grp::Positive)[x] = (r0 > 0) as u64;
+            }
+            if PUBLIC_INPUTS { continue; }
             // Pointwise quotient.
             let mut acc: i128 = t.w_hat[i][m] as i128 + t.c_hat[m] as i128 * t.t1_hat[i][m] as i128;
             for j in 0..L {
@@ -312,6 +357,7 @@ pub fn witness(t: &Trace) -> Words {
             w.get_mut(Grp::G)[x] = (acc / Q as i128 + G_OFF as i128) as u64;
         }
     }
+    if PUBLIC_INPUTS { compact::fill(t, &mut w); }
     for fam in transforms() {
         assert_eq!(fam.f_width(), Layout::width(fam.f), "{:?}", fam.f);
         *w.get_mut(fam.f) = family_quotients(fam, &w).expect("honest family quotients");
@@ -321,6 +367,7 @@ pub fn witness(t: &Trace) -> Words {
 
 /// Every relation's integer range is below p/2 (V4.2 exactness), from the word widths.
 pub fn ranges_fit() -> bool {
+    if PUBLIC_INPUTS { return compact::ranges_fit(); }
     let wmax = |g: Grp| (1u128 << Layout::width(g)) - 1;
     let q = Q as u128;
     let pointwise = wmax(Grp::Wh) + L as u128 * wmax(Grp::Ah) * wmax(Grp::Zh) + wmax(Grp::Ch) * wmax(Grp::Th) + q * (wmax(Grp::G) + G_OFF as u128);
@@ -347,7 +394,7 @@ pub struct Input {
     pub off: usize,
 }
 
-/// The [`INPUTS`] = 2L + 7 inputs: ŵ, Â_0..L−1, ẑ_0..L−1, ĉ, t̂1, G, w, u, r0 (15 for ML-DSA-44, 21 for ML-DSA-87).
+/// Zerocheck columns are ŵ, Â_0..L−1, ẑ_0..L−1, ĉ, t̂1, G and, only for a separate Decompose equation, w, u, r0.
 pub fn inputs() -> Vec<Input> {
     let row = |g| Input { g, si: N, ss: 1, off: 0 };
     let mut v = vec![row(Grp::Wh)];
@@ -358,28 +405,30 @@ pub fn inputs() -> Vec<Input> {
         v.push(Input { g: Grp::Zh, si: 0, ss: 1, off: j * N });
     }
     v.push(Input { g: Grp::Ch, si: 0, ss: 1, off: 0 });
-    v.extend([row(Grp::Th), row(Grp::G), row(Grp::W), row(Grp::U), row(Grp::R0)]);
+    v.extend([row(Grp::Th), row(Grp::G)]);
+    if !PUBLIC_INPUTS { v.extend([row(Grp::W), row(Grp::U), row(Grp::R0)]); }
     v
 }
-pub const INPUTS: usize = 2 * L + 7;
+pub const INPUTS: usize = 2 * L + if PUBLIC_INPUTS { 4 } else { 7 };
 const I_WH: usize = 0;
 const I_AH: usize = 1;
 const I_ZH: usize = I_AH + L;
 const I_CH: usize = I_ZH + L;
 const I_TH: usize = I_CH + 1;
-const I_G: usize = I_TH + 1;
+pub(super) const I_G: usize = I_TH + 1;
 const I_W: usize = I_G + 1;
 const I_U: usize = I_W + 1;
 const I_R0: usize = I_U + 1;
-const _: () = assert!(I_R0 + 1 == INPUTS);
+const _: () = assert!(if PUBLIC_INPUTS { I_G + 1 == INPUTS } else { I_R0 + 1 == INPUTS });
 
-/// c0 + β·c1 at input values x.
+/// c0 + β·c1 at input values x. Compact mode has just c0.
 pub fn constraint(x: &[Fp], beta: Fp) -> Fp {
     let q = fp(Q as u64);
     let mut c0 = x[I_WH] + x[I_CH] * x[I_TH] - q * x[I_G] + q * fp(G_OFF);
     for j in 0..L {
         c0 -= x[I_AH + j] * x[I_ZH + j];
     }
+    if PUBLIC_INPUTS { return c0; }
     let c1 = x[I_W] - fp(2 * GAMMA2 as u64) * x[I_U] - x[I_R0] + fp(GAMMA2 as u64 - 1);
     c0 + beta * c1
 }
@@ -473,8 +522,7 @@ fn flat_matrix(cols: &[Vec<u64>], shape: Shape) -> bitz::BitMatrix {
 /// The rank-one claim's row weights u1 (one per local bit) and its target, from the zerocheck point, the input values,
 /// τ_lin and ρ. Both parties run it; its cost does not depend on the number of calls.
 fn combined_claim(lay: &Layout, r_loc: &[Fp], evals: &[Fp], tau_lin: &[Fp], rho: &[Fp]) -> (Vec<Fp>, Fp) {
-    let mut u1 = vec![zero(); 1 << LOG_LOCAL];
-    let add_word = |u1: &mut Vec<Fp>, g: Grp, n: usize, w: Fp| {
+    let add_word = |u1: &mut [Fp], g: Grp, n: usize, w: Fp| {
         let b = lay.bit(g, n);
         let mut x = w;
         for f in 0..Layout::width(g) {
@@ -482,10 +530,27 @@ fn combined_claim(lay: &Layout, r_loc: &[Fp], evals: &[Fp], tau_lin: &[Fp], rho:
             x = x + x;
         }
     };
+    let mut u1 = vec![zero(); 1 << LOG_LOCAL];
+    if PUBLIC_INPUTS {
+        let shared = 2;
+        let c = evals[shared];
+        for (m, a) in eq_table(&r_loc[..LOG_N]).into_iter().enumerate() {
+            add_word(&mut u1, Grp::Cp, m, a);
+            add_word(&mut u1, Grp::Cn, m, -a);
+        }
+            // t = 2*u + positive. Both also feed the Boolean UseHint circuit.
+            for (i, a) in eq_table(r_loc).into_iter().enumerate() {
+                let w = a*rho[1];
+                add_word(&mut u1, Grp::U, i, w+w);
+                add_word(&mut u1, Grp::Positive, i, w);
+            }
+            return (u1, c + rho[1]*evals[shared+1]);
+    }
     // Zerocheck inputs: in_k~(r_loc ‖ r_call) = Σ_c eq(r_call, c)·Σ_(i,s) eq(r_loc, (s, i))·word(c).
     let e_loc = eq_table(r_loc);
     let mut target = zero();
     for (k, inp) in inputs().iter().enumerate() {
+        if !committed(inp.g) { continue; }
         target += rho[k] * evals[k];
         for i in 0..K {
             for s in 0..N {
@@ -541,6 +606,9 @@ pub struct Times {
     pub reshape: f64,
     pub bitz: bitz::ProveTimes,
     pub bitz_total: f64,
+    pub coefficients: f64,
+    pub(super) openings: Option<arithmetic::Output>,
+    pub(super) quotient: Option<(Vec<Fp>, Fp)>,
 }
 
 /// After the zerocheck: τ_lin ‖ ρ, the rank-one claim, the reshape sumcheck. Returns BitZ's claim and matrix.
@@ -556,7 +624,7 @@ pub(crate) fn tail_prove<T: ParGrind>(
 ) -> Result<(bitz::LinearClaim, bitz::BitMatrix)> {
     let t0 = std::time::Instant::now();
     tr.grind(g_lin());
-    let lin = tr.challenges_fp(LOG_ROWS + INPUTS + transforms().len() - 1);
+    let lin = tr.challenges_fp(LIN_VARS + INPUTS + transforms().len() - 1);
     let (tau_lin, rho) = split_lin(&lin);
     let (u1, target) = combined_claim(lay, &r[..LOG_ROWS], evals, &tau_lin, &rho);
     times.combine = t0.elapsed().as_secs_f64();
@@ -582,7 +650,7 @@ pub(crate) fn tail_prove<T: ParGrind>(
 /// Verifier side of [`tail_prove`].
 fn tail_verify<T: VerifierTr + ?Sized>(tr: &mut T, lay: &Layout, shape: Shape, r: &[Fp], evals: &[Fp]) -> Result<bitz::LinearClaim> {
     tr.check_grind(g_lin())?;
-    let lin = tr.challenges_fp(LOG_ROWS + INPUTS + transforms().len() - 1);
+    let lin = tr.challenges_fp(LIN_VARS + INPUTS + transforms().len() - 1);
     let (tau_lin, rho) = split_lin(&lin);
     let (u1, target) = combined_claim(lay, &r[..LOG_ROWS], evals, &tau_lin, &rho);
     let r_call = &r[LOG_ROWS..];
@@ -616,7 +684,7 @@ pub fn prove_with_region<T>(tr: &mut T, commitment: &[u8], lay: &Layout, calls: 
 where
     T: ParGrind + Labeled,
 {
-    prove_shaped_in(tr, commitment, lay, calls, Some(region), Shape::new(calls.len().trailing_zeros() as usize))
+    prove_shaped_in(tr, commitment, lay, calls, Some(region), Shape::new(calls.len().trailing_zeros() as usize), FoldMode::Dense)
 }
 
 /// [`prove_timed`] under a given shape (its b must be log₂ of the number of calls).
@@ -624,10 +692,18 @@ pub fn prove_shaped<T>(tr: &mut T, commitment: &[u8], lay: &Layout, calls: &[Wor
 where
     T: ParGrind + Labeled,
 {
-    prove_shaped_in(tr, commitment, lay, calls, None, shape)
+    prove_shaped_in(tr, commitment, lay, calls, None, shape, FoldMode::Dense)
 }
 
-fn prove_shaped_in<T>(tr: &mut T, commitment: &[u8], lay: &Layout, calls: &[Words], region: Option<&[Vec<u64>]>, shape: Shape) -> Result<(WClaim, Times)>
+// This file is also compiled into the linked lanes, which use prove_with_region.
+#[allow(dead_code)]
+pub(super) fn prove_scheduled<T: ParGrind + Labeled>(
+    tr: &mut T, commitment: &[u8], lay: &Layout, calls: &[Words], region: &[Vec<u64>], mode: FoldMode
+) -> Result<(WClaim, Times)> {
+    prove_shaped_in(tr, commitment, lay, calls, Some(region), Shape::new(calls.len().ilog2() as usize), mode)
+}
+
+fn prove_shaped_in<T>(tr: &mut T, commitment: &[u8], lay: &Layout, calls: &[Words], region: Option<&[Vec<u64>]>, shape: Shape, mode: FoldMode) -> Result<(WClaim, Times)>
 where
     T: ParGrind + Labeled,
 {
@@ -642,24 +718,37 @@ where
     let ch = tr.challenges_fp(1 + l);
     let (beta, tau) = (ch[0], ch[1..].to_vec());
 
-    // Input tables, row x = s + 256·i + 2^LOG_ROWS·c.
-    let ins = inputs();
-    let mut rows = vec![[zero(); INPUTS]; 1 << l];
-    rows.par_chunks_mut(1 << LOG_ROWS).zip(calls.par_iter()).for_each(|(chunk, w)| {
-        for (k, inp) in ins.iter().enumerate() {
-            let col = w.get(inp.g);
-            for i in 0..K {
-                for s in 0..N {
-                    chunk[s + N * i][k] = fp(col[i * inp.si + s * inp.ss + inp.off]);
-                }
-            }
-        }
-    });
     let mut claim = zero();
     let mut prefix = one();
     let mut r = Vec::with_capacity(l);
     let mut spare = Vec::new();
-    for j in 0..l {
+    let mut rows = if mode != FoldMode::Dense && PUBLIC_INPUTS {
+        let s = compact::first_round(calls, &tau)?;
+        tr.send_fp(&[s[0], s[2], s[3]]);
+        tr.grind(g_round(0));
+        let rv = tr.challenge_fp();
+        claim = interp3(s, rv);
+        prefix = nullstar_field::prime::eq1(tau[0], rv);
+        r.push(rv);
+        compact::first_fold(calls, rv)
+    } else {
+        // Input tables, row x = s + 256·i + 2^LOG_ROWS·c.
+        let ins = inputs();
+        let mut rows = vec![[zero(); INPUTS]; 1 << l];
+        rows.par_chunks_mut(1 << LOG_ROWS).zip(calls.par_iter()).for_each(|(chunk, w)| {
+            for (k, inp) in ins.iter().enumerate() {
+                let col = w.get(inp.g);
+                for i in 0..K {
+                    for s in 0..N {
+                        chunk[s + N * i][k] = fp(col[i * inp.si + s * inp.ss + inp.off]);
+                    }
+                }
+            }
+        });
+        rows
+    };
+    while r.len() < l {
+        let j = r.len();
         let s = nullstar_fpcheck::quadratic::round(&rows, &tau[j..], prefix, |a, b| {
             // The linear relation and all affine terms of c0 vanish in the leading coefficient.
             let d = |k: usize| b[k] - a[k];
@@ -677,20 +766,56 @@ where
         let rv = tr.challenge_fp();
         claim = interp3(s, rv);
         prefix *= nullstar_field::prime::eq1(tau[j], rv);
-        rows.par_chunks_exact(2).with_min_len(512)
-            .map(|pair| std::array::from_fn(|k| pair[0][k] + rv * (pair[1][k] - pair[0][k])))
-            .collect_into_vec(&mut spare);
-        std::mem::swap(&mut rows, &mut spare);
         r.push(rv);
+        if j == 1 && PUBLIC_INPUTS && l >= 16 && mode == FoldMode::FuseBoth {
+            rows = fused::Rounds { tau: &tau, point: &mut r, prefix: &mut prefix, target: &mut claim }
+                .run(tr, &mut rows, l, g_round, |x| constraint(x, beta), |a, b| {
+                    let d = |k: usize| b[k] - a[k];
+                    let mut lead = d(I_CH) * d(I_TH);
+                    for k in 0..L {
+                        lead -= d(I_AH + k) * d(I_ZH + k);
+                    }
+                    lead
+                })?;
+        } else {
+            rows.par_chunks_exact(2).with_min_len(512)
+                .map(|pair| std::array::from_fn(|k| pair[0][k] + rv * (pair[1][k] - pair[0][k])))
+                .collect_into_vec(&mut spare);
+            std::mem::swap(&mut rows, &mut spare);
+        }
     }
     let evals = rows[0];
     drop(spare);
     drop(rows);
     tr.send_fp(&evals);
+    if PUBLIC_INPUTS {
+        times.quotient = Some((r.clone(), evals[I_G]));
+    }
     times.zerocheck = t0.elapsed().as_secs_f64();
     drop(span);
+    let openings = if PUBLIC_INPUTS {
+        let start = std::time::Instant::now();
+        let claims = compact::coefficients(&r, &evals);
+        let output = {
+            let fuse = mode == FoldMode::FuseBoth;
+            lookup::fast::prove_scheduled(tr, claims, fuse, |i| {
+                let w = &calls[i >> LOG_ROWS];
+                let j = i % (K*N);
+                let c = w.get(Grp::Cp)[j%N] as i8 - w.get(Grp::Cn)[j%N] as i8;
+                let t = 2*w.get(Grp::U)[j] + w.get(Grp::Positive)[j];
+                (w.range_pair(j), c, t)
+            })?
+        };
+        times.coefficients = start.elapsed().as_secs_f64();
+        Some(output)
+    } else { None };
+    let (r, evals) = match &openings {
+        Some(output) => (output.point.as_slice(), output.values.as_slice()),
+        None => (r.as_slice(), evals.as_slice()),
+    };
     let span = nullstar_runtime::measure::span("prime.reshape");
-    let (lc, bits) = tail_prove(tr, lay, calls, region, shape, &r, &evals, &mut times)?;
+    let (lc, bits) = tail_prove(tr, lay, calls, region, shape, r, evals, &mut times)?;
+    times.openings = openings;
     let t0 = std::time::Instant::now();
     drop(span);
     let _span = nullstar_runtime::measure::span("prime.bitz");
@@ -700,10 +825,14 @@ where
     Ok((out, times))
 }
 
+// No independent transform tests in the compact variant. Keep the existing
+// grinding budget and bind all non-public evaluations with rho at r itself.
+const LIN_VARS: usize = if PUBLIC_INPUTS { 0 } else { LOG_ROWS };
+
 fn split_lin(lin: &[Fp]) -> (Vec<Fp>, Vec<Fp>) {
-    let tau_lin = lin[..LOG_ROWS].to_vec();
+    let tau_lin = lin[..LIN_VARS].to_vec();
     let mut rho = vec![one()];
-    rho.extend_from_slice(&lin[LOG_ROWS..]);
+    rho.extend_from_slice(&lin[LIN_VARS..]);
     (tau_lin, rho)
 }
 
@@ -713,6 +842,18 @@ pub fn verify<T>(tr: &mut T, commitment: &[u8], lay: &Layout, shape: Shape) -> R
 where
     T: VerifierTr + Labeled,
 {
+    if PUBLIC_INPUTS {
+        return Err(Error::Reject("aggregate requires public key evaluations"));
+    }
+    verify_with_inputs(tr, commitment, lay, shape, |_, _| Ok(())).map(|(w, _)| w)
+}
+
+/// The aggregate checks the uncommitted matrix and key columns at the
+/// zerocheck point before reducing the remaining evaluations to BitZ.
+pub(super) fn verify_with_inputs<T: VerifierTr + Labeled>(
+    tr: &mut T, commitment: &[u8], lay: &Layout, shape: Shape,
+    check: impl FnOnce(&[Fp], &[Fp]) -> Result<()>,
+) -> Result<(WClaim, Option<arithmetic::Output>)> {
     let l = LOG_ROWS + shape.b;
     bind(tr, commitment, shape)?;
     tr.check_grind(g_tau(l))?;
@@ -731,13 +872,22 @@ where
     if eq_eval(&tau, &r) * constraint(&evals, beta) != claim {
         return Err(Error::Reject("mldsa prime lane: zerocheck final evaluation"));
     }
-    let lc = tail_verify(tr, lay, shape, &r, &evals)?;
-    bitz::verify(tr, &shape.bitz(), &lc)
+    check(&r, &evals)?;
+    let (lc, digits) = if PUBLIC_INPUTS {
+        let claims = compact::coefficients(&r, &evals);
+        let output = lookup::fast::verify(tr, claims)?;
+        let lc = tail_verify(tr, lay, shape, &output.point, &output.values)?;
+        (lc, Some(output))
+    } else {
+        (tail_verify(tr, lay, shape, &r, &evals)?, None)
+    };
+    Ok((bitz::verify(tr, &shape.bitz(), &lc)?, digits))
 }
 
 #[cfg(test)]
-#[path = "prime/tests.rs"]
-mod tests;
-#[cfg(test)]
-#[path = "prime/attacks.rs"]
-mod attacks;
+record_tests! {
+    #[path = "prime/tests.rs"]
+    mod tests;
+    #[path = "prime/attacks.rs"]
+    mod attacks;
+}

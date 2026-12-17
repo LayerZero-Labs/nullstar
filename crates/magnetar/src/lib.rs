@@ -7,6 +7,8 @@ pub use zkvm::prover::{e2e, e2e::{prove, verify}, inputs, keygen, plan::ProofPla
 
 /// Retain the SDK's WHIR aliases without binding the ML-DSA argument to a backend.
 pub mod mldsa {
+    #[cfg(feature = "mldsa-prime-akita")]
+    pub use nullstar_composition::mldsa::aggregate44_sample_joint;
     pub use nullstar_composition::mldsa::{keccak, lane, Set};
     macro_rules! expose_set {
         ($set:ident) => {

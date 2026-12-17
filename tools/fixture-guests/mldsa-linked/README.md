@@ -154,3 +154,46 @@ rsync -a <build-dir>/out/mldsa-linked-<N>/ tests/fixtures/mldsa-linked-guests/ml
 
 Needs git, rustup (Rust 1.99.1, Jolt's toolchain) and network access. `JOLT_REPO` may point at a local Jolt clone
 that has the pin.
+
+## Experimental standalone ML-DSA-44 aggregation
+
+The `--aggregate-sample-joint` option uses the same fresh records as the linked
+benchmark. It proves that each ordered public key and 512-byte message has a
+valid signature with an empty context. Only the prover receives signatures.
+The verifier derives the public matrix, transformed key and message digest.
+The proof covers the signature-dependent Keccak calls and the bounded
+SampleInBall computation. A valid signature that exceeds the fixed stream
+limits can fail to produce a proof.
+
+This CPU profile uses an 8 KiB binary trace per padded slot. Flock Fast
+opens the sampler checkpoints with the other binary claims. BitZ covers
+8,192 bits per slot. A single prime Akita opening covers the quotient,
+interleaved range queries and lookup counts. The profile has its own
+transcript domain and does not prove guest execution. Its security analysis
+and independent review are pending.
+
+Run from the repository root. The driver generates fresh inputs and verifies
+each proof before it prints the JSON result.
+
+```sh
+export RUSTFLAGS="-Ctarget-cpu=native"
+cargo build --release --locked -p nullstar-cli --bin mldsa_fresh_bench \
+  --no-default-features --features pcs-flock,mldsa-prime-akita
+python3 tools/fixture-guests/mldsa-linked/fresh.py target/release/mldsa_fresh_bench \
+  --aggregate-sample-joint --counts 3
+```
+
+Use `--counts 32768` for a full batch. Allow tens of GiB of RAM.
+`prover_s` includes witness generation and grinding. `prove_s` excludes
+witness generation. `verify_s` includes the public input work.
+`end_to_end_s` is the sum of `prover_s` and `verify_s`. Phase times overlap.
+
+Run the library tests and compare the five checked-in schedules with the
+output of the pinned planner. Append `-- --write` to the second command
+to regenerate the files.
+
+```sh
+cargo test --release --locked -p nullstar-mldsa --lib --features pcs-flock,mldsa-prime-akita
+cargo run --release --locked -p nullstar-mldsa --example mldsa_batch_schedule \
+  --features mldsa-prime-akita
+```

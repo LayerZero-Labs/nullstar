@@ -5,7 +5,7 @@
 //!
 //! The generic reduction returns two claims. The adapter maps both to W,
 //! covers each used slot, and binds the unused regions separately.
-use super::f2::{CALL_LOG, KECCAK_IN_BASE, KECCAK_OUT_BASE, PERMS_LOG, STATE_LOG};
+use super::f2::{state_base, CALL_LOG, KECCAK_IN_BASE, KECCAK_OUT_BASE, PERMS_LOG, STATE_LOG};
 use super::params::{KECCAK_GKR, KECCAK_ZERO};
 use super::f2lane::Prover;
 use nullstar_transcript::{grind_bits, one, zero, Error, Labeled, ProverTr, Result, VerifierTr, K};
@@ -32,6 +32,8 @@ const _: () = {
     while i < KECCAK_GKR.len() {
         let (s, l) = KECCAK_GKR[i];
         assert!(s == at && s % (1 << l) == 0);
+        assert!(state_base(KECCAK_IN_BASE, s).is_multiple_of(1 << (STATE_LOG + l)));
+        assert!(state_base(KECCAK_OUT_BASE, s).is_multiple_of(1 << (STATE_LOG + l)));
         at = s + (1 << l);
         i += 1;
     }
@@ -40,10 +42,12 @@ const _: () = {
     while i < KECCAK_ZERO.len() {
         let (s, l) = KECCAK_ZERO[i];
         assert!(s == at && s % (1 << l) == 0);
+        assert!(state_base(KECCAK_IN_BASE, s).is_multiple_of(1 << (STATE_LOG + l)));
+        assert!(state_base(KECCAK_OUT_BASE, s).is_multiple_of(1 << (STATE_LOG + l)));
         at = s + (1 << l);
         i += 1;
     }
-    assert!(at == 1 << PERMS_LOG);
+    assert!(at == super::f2::SLOTS);
 };
 const WORDS: usize = 1 << (STATE_LOG - 6); // 32 u64 words per state
 
@@ -92,7 +96,7 @@ fn states_with(calls: &[Vec<u64>], slot0: usize, log: usize, checkpoint: bool) -
     let plan = Plan::new(slots, if repeated { used } else { slots }, calls.len());
     States::new(plan, checkpoint, |ci| {
         let (k, c) = (ci % slots, ci / slots);
-        let base = (KECCAK_IN_BASE + ((slot0 + k) << STATE_LOG)) / 64;
+        let base = (state_base(KECCAK_IN_BASE, slot0 + k)) / 64;
         std::array::from_fn(|l| calls[c][base + l])
     })
 }
@@ -204,13 +208,13 @@ fn prove_instance<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8],
     // Compare every committed output including all duplicate slots.
     if check && (0..calls.len() * slots).into_par_iter().any(|ci| {
         let (k, c) = (ci % slots, ci / slots);
-        let base = (KECCAK_OUT_BASE + ((slot0 + k) << STATE_LOG)) / 64;
+        let base = (state_base(KECCAK_OUT_BASE, slot0 + k)) / 64;
         calls[c][base..base+25] != st.at(24, plan.index(ci))[..] || calls[c][base+25..base+WORDS].iter().any(|&w| w != 0)
     }) {
         return Err(Error::Witness("keccak GKR: an output slot is not Keccak-f of its input"));
     }
     let gkr::Endpoints { out_point: top, out_value, in_point: z, in_value: claim } = gkr::prove(tr, lc, st, how)?;
-    let (ob, ib) = (KECCAK_OUT_BASE + (slot0 << STATE_LOG), KECCAK_IN_BASE + (slot0 << STATE_LOG));
+    let (ob, ib) = (state_base(KECCAK_OUT_BASE, slot0), state_base(KECCAK_IN_BASE, slot0));
     Ok(KeccakClaims { out_point: w_point_at(ob, log, &top, b), out_value, in_point: w_point_at(ib, log, &z, b), in_value: claim, more: Vec::new() })
 }
 
@@ -233,7 +237,7 @@ pub fn verify<V: VerifierTr + Labeled + ?Sized>(tr: &mut V, commitment: &[u8], b
 fn verify_instance<V: VerifierTr + Labeled + ?Sized>(tr: &mut V, commitment: &[u8], b: usize, slot0: usize, log: usize) -> Result<KeccakClaims> {
     bind(tr, commitment, b, slot0, log);
     let gkr::Endpoints { out_point: top, out_value, in_point: z, in_value: claim } = gkr::verify(tr, log + b)?;
-    let (ob, ib) = (KECCAK_OUT_BASE + (slot0 << STATE_LOG), KECCAK_IN_BASE + (slot0 << STATE_LOG));
+    let (ob, ib) = (state_base(KECCAK_OUT_BASE, slot0), state_base(KECCAK_IN_BASE, slot0));
     Ok(KeccakClaims { out_point: w_point_at(ob, log, &top, b), out_value, in_point: w_point_at(ib, log, &z, b), in_value: claim, more: Vec::new() })
 }
 
@@ -253,7 +257,7 @@ mod tests {
                 let mut w = vec![0u64; (1 << CALL_LOG) / 64];
                 for k in 0..KECCAK_COVER {
                     let mut a: [u64; 25] = std::array::from_fn(|_| if k < super::super::circuit::USED_PERMS { rng.next_u64() } else { 0 });
-                    let (ib, ob) = ((KECCAK_IN_BASE + (k << STATE_LOG)) / 64, (KECCAK_OUT_BASE + (k << STATE_LOG)) / 64);
+                    let (ib, ob) = ((state_base(KECCAK_IN_BASE, k)) / 64, (state_base(KECCAK_OUT_BASE, k)) / 64);
                     w[ib..ib + 25].copy_from_slice(&a);
                     super::super::keccak::f1600(&mut a);
                     w[ob..ob + 25].copy_from_slice(&a);
@@ -282,7 +286,7 @@ mod tests {
     #[test]
     fn replayed_intervals_match_every_layer() {
         let mut rng = TestRng(0x9a2);
-        for log in [3, 6, 7] {
+        for log in [3, 6, 7].into_iter().filter(|&l| l <= LOG0) {
             let mut input = vec![vec![0; (1 << CALL_LOG) / 64]];
             for word in &mut input[0][KECCAK_IN_BASE / 64..][..WORDS << log] {
                 *word = rng.next_u64();
@@ -302,7 +306,16 @@ mod tests {
         let &(base, log) = KECCAK_GKR.last().unwrap();
         let slots = 1usize << log;
         let used = super::super::circuit::USED_PERMS - base;
-        assert!(used < slots);
+        if used == slots {
+            // No padding in the packed layout. Both last-slot endpoints must bind.
+            for region in [KECCAK_IN_BASE, KECCAK_OUT_BASE] {
+                let wi = state_base(region, base) / 64 + 24;
+                cs[1][wi] ^= 1 << 63;
+                assert!(prove(&mut jt::prover(b"last"), b"last", &cs).is_err());
+                cs[1][wi] ^= 1 << 63;
+            }
+            return;
+        }
         let mut st = states_with(&cs, base, log, true);
         assert_eq!(st.len(), 2 * used + 1);
         let mut literal: Vec<State> = cs.iter().flat_map(|call| {

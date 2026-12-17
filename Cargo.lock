@@ -1723,6 +1723,15 @@ dependencies = [
 name = "nullstar-mldsa"
 version = "0.1.0"
 dependencies = [
+ "akita-config",
+ "akita-cpu-backend",
+ "akita-params",
+ "akita-pcs",
+ "akita-planner",
+ "akita-prover",
+ "akita-serialization",
+ "akita-types",
+ "akita-verifier",
  "ml-dsa",
  "nullstar-bitz",
  "nullstar-circuit",
