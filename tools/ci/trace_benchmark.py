@@ -14,7 +14,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/fixture-guests/asm"))
 sys.path.insert(0, str(ROOT / ".github/scripts"))
-from benchmark_cases import APPLICATIONS, SYNTHETIC, DENSE_STEPS, DENSE_MULS, LINKED, KECCAK_CALLS, PHASES, PROFILE
+from benchmark_cases import APPLICATIONS, SYNTHETIC, DENSE_STEPS, DENSE_MULS, LINKED, LINKED_R1, KECCAK_CALLS, PHASES, PROFILE
 import gen_review_elfs as rv
 from gen_mul_chain import MUL_INSTRUCTIONS
 from gen_keccak_shout import generate as generate_keccak
@@ -162,6 +162,14 @@ def application(directory, kind):
         metadata = json.loads((guest / "program.json").read_text())["mldsa_linked"]
         if expected["n"] != count or expected["valid_count"] != count:
             raise ValueError("expected an all-valid linked signature fixture")
+        if kind in LINKED_R1:
+            # Declare r1 in a copy; the checked-in fixture stays the shipped lane.
+            copy = directory / "guest"
+            shutil.copytree(guest, copy)
+            program = json.loads((copy / "program.json").read_text())
+            program["mldsa_lane"]["bitz_r1"] = LINKED_R1[kind]
+            (copy / "program.json").write_text(json.dumps(program))
+            guest = copy
         return [guest, str(count), "--linked"], expected["outputs_hex"], {
             "count": str(count), "set": str(scheme), "message_bytes": "0",
             "steps": str(metadata["riscv_instructions"]),

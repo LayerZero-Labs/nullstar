@@ -125,6 +125,21 @@ class BenchmarkTests(unittest.TestCase):
                     self.assertNotIn("prove_peak_bytes", local)
                     self.assertNotIn("verify_peak_bytes", local)
 
+    def test_linked_r1_declares_bitz_r1_in_a_copy(self):
+        for kind, r1 in cases.LINKED_R1.items():
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                command, _, checks = bench.application(Path(tmp) / "app", kind)
+                guest = Path(command[0])
+                self.assertEqual(guest, Path(tmp) / "app" / "guest")
+                self.assertEqual(json.loads((guest / "program.json").read_text())["mldsa_lane"]["bitz_r1"], r1)
+                scheme, count = cases.LINKED[kind]
+                self.assertEqual((checks["set"], checks["count"]), (str(scheme), str(count)))
+                prefix = "mldsa-linked" if scheme == 44 else "mldsa87-linked"
+                fixture = bench.ROOT / f"tests/fixtures/{prefix}-guests/{prefix}-{count}/program.json"
+                self.assertNotIn("bitz_r1", json.loads(fixture.read_text())["mldsa_lane"], "the fixture stays shipped")
+        command, _, _ = bench.application(Path(tempfile.mkdtemp()) / "app", "mldsa44-4")
+        self.assertNotIn("bitz_r1", json.loads((Path(command[0]) / "program.json").read_text())["mldsa_lane"])
+
     @patch.dict(os.environ, GITHUB_REPOSITORY="org/repo", GITHUB_RUN_ID="123")
     def test_matrix_report(self):
         with tempfile.TemporaryDirectory() as tmp:

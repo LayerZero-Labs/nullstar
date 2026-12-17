@@ -7,7 +7,7 @@ import statistics
 import subprocess
 
 from benchmark_cases import (APPLICATIONS, BACKENDS, DENSE_STEPS, KECCAK_CALLS,
-                             LINKED, PHASES, PROFILE, RETH, SYNTHETIC)
+                             LINKED, LINKED_R1, PHASES, PROFILE, RETH, SYNTHETIC)
 
 MARKER = "<!-- trace-benchmarks-v1 -->"
 TIMES = (("prove_ms", "Prove ms", 1, 1), ("normalized_prove_ms", "Normalized prove ms", 1, 1),
@@ -84,6 +84,8 @@ def table(lines, results, cases, metrics):
         elif kind in LINKED:
             scheme, count = LINKED[kind]
             label = f"ML-DSA-{scheme} × {count}"
+            if kind in LINKED_R1:
+                label += f", r₁ = {LINKED_R1[kind]}"
         elif kind == "keccak":
             label = f"Keccak-256 × {KECCAK_CALLS:,}"
         for backend, name in BACKENDS.items():
