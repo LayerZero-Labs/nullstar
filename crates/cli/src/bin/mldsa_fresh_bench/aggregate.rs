@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Prove and verify an aggregate from a fresh-key fixture.
 use super::{sha256, HashSet, Instant, Path};
+use magnetar::mldsa::{aggregate44_sample_joint as agg, v44m::params::*};
 use magnetar::pcs::{self, flock::FlockFast};
-use nullstar_mldsa::{aggregate44_sample_joint as agg, v44m::params::*};
 use serde_json::json;
 
 pub fn run(dir: &Path, live: usize) -> pcs::Result<()> {

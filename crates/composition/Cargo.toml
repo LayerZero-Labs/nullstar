@@ -55,6 +55,7 @@ nullstar-testkit = { workspace = true }
 nullstar-witness = { workspace = true, features = ["test-support"] }
 
 [features]
+mldsa-prime-akita = ["nullstar-mldsa/mldsa-prime-akita"]
 default = ["pcs-akita", "pcs-whir", "pcs-flock"]
 keccak = ["nullstar-keccak/compact"]
 pcs-akita = ["nullstar-pcs-registry/pcs-akita", "nullstar-mldsa/pcs-akita"]

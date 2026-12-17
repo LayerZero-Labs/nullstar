@@ -1599,7 +1599,6 @@ name = "nullstar-cli"
 version = "0.1.0"
 dependencies = [
  "libc",
- "nullstar-mldsa",
  "nullstar-sdk",
  "rayon",
  "serde_json",
