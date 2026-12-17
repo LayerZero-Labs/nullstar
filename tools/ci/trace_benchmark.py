@@ -247,6 +247,8 @@ def run_application(binary, directory, args, prepared, replay=None):
         sample["calls"] = KECCAK_CALLS
     if args.kind in LINKED:
         sample["set"], sample["count"] = LINKED[args.kind]
+        # The prime lane's BitZ r1 as the driver ran it. A driver from before V19 prints none and runs the shipped 17.
+        sample["bitz_r1"] = int(fields.get("bitz_r1", 17))
     return sample
 
 
@@ -290,6 +292,11 @@ def compare(args, work):
                       bitz_attempts=sum(s["nonce"] + 1 for s in sites),
                       bitz_expected_attempts=sum(1 << s["bits"] for s in sites),
                       bitz_expected_ms=sum(s["ns"] for s in fixed["bitz"]) / 1e6)
+    if args.kind in LINKED_R1:
+        # The head must run the declared r1; a base without V19 ignores the field and runs 17.
+        ran = {s["bitz_r1"] for s in results["head"]["samples"]}
+        if ran != {LINKED_R1[args.kind]}:
+            raise ValueError(f"head ran BitZ r1 {sorted(ran)}, not the declared {LINKED_R1[args.kind]}")
     return dict(backend=args.backend, log=args.log, guest=args.kind, **results)
 
 

@@ -89,9 +89,10 @@ fn run<B: Pcs>(dir: &Path, arg: &str, mode: &str) -> pcs::Result<()> {
             pre.push(commitment.pre(&env)?);
             trusted = Some(commitment.encoding);
             details = format!(
-                "set={} count={count} message_bytes={}",
+                "set={} count={count} message_bytes={} bitz_r1={}",
                 lane.set.id(),
-                lane.set.message_bytes()
+                lane.set.message_bytes(),
+                lane.r1()
             );
             (parts, facts)
         }
