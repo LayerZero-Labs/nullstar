@@ -19,7 +19,7 @@ LINK = re.compile(r"(?<!\!)\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)|\!\[[^\]]*\
 VERSION = re.compile(r"v[3]\.[0-9]|\bv[3][-_]|\bv[3]\b|_v[3][0-9]?\b|\bV[3][0-9]|v[3][0-9]-|\bv[3][0-9]_|_v[3][0-9]")
 PLACEHOLDER = re.compile(r"<[A-Za-z0-9_.-]+-TBD>")
 # Upstream and vendored code keeps its own names; the nullstar sources, specs and docs are scanned.
-VERSION_SCOPE = ("crates/magnetar/", "specs/", "docs/", "tools/", "artifacts/", "tests/", "README.md", "MODIFICATIONS.md", "NOTICE")
+VERSION_SCOPE = ("crates/", "specs/", "docs/", "tools/", "artifacts/", "tests/", "README.md", "MODIFICATIONS.md", "NOTICE")
 # Register names and format tags that only look like version labels.
 VERSION_KEEP = re.compile(r"\bv[0-3]\.\.v[3]\b|\bv[3] = |jolt-exec/(state/)?v[3]\b|S\{W,D\} v[3]|low w bytes of v[3]|\bv[3][2-9]\b|\bv[4-6][0-9]\b")
 # Documents copied verbatim from another tree: they say so in their first lines, and their relative links resolve there.
@@ -62,7 +62,7 @@ def main():
                     resolved = os.path.normpath(target.lstrip("/") if target.startswith("/") else os.path.join(os.path.dirname(path), target))
                     if not os.path.exists(resolved):
                         findings.append(f"{path}:{n}: broken relative link: {target}")
-        if path.startswith(VERSION_SCOPE) and not path.startswith(("third-party/",)):
+        if path.startswith(VERSION_SCOPE) and not path.startswith(("third-party/", "crates/jolt-", "crates/flock-core/")):
             for n, line in enumerate(lines, 1):
                 if VERSION.search(line) and not VERSION_KEEP.search(line):
                     findings.append(f"{path}:{n}: version label: {line.strip()[:120]}")

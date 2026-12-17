@@ -1,0 +1,24 @@
+[package]
+name = "nullstar-bitz"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "../../build.rs"
+
+[dependencies]
+jolt-algebra = { workspace = true }
+nullstar-field = { workspace = true }
+nullstar-fpcheck = { workspace = true }
+nullstar-polynomial = { workspace = true }
+nullstar-runtime = { workspace = true }
+nullstar-sumcheck = { workspace = true }
+nullstar-transcript = { workspace = true }
+rayon = { workspace = true }
+sha3 = { workspace = true }
+
+[features]
+test-support = []
+
+[dev-dependencies]
+nullstar-runtime = { workspace = true, features = ["test-support"] }

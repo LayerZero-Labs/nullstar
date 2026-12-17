@@ -25,7 +25,7 @@ At this pin, regenerate the flock schedule directly as well. The checked-in floc
 
 ~~~sh
 set -e
-(cd crates/magnetar && cargo build --locked --bin e2e_bench --target-dir "$report_build")
+(cargo build --locked --bin e2e_bench --target-dir "$report_build")
 for profile in slim fast ud
 do
   "$report_build/debug/e2e_bench" --pcs-sites --pcs "flock-$profile" --logs 15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31 > "$report_build/flock-$profile.json"
@@ -100,14 +100,14 @@ commands at the repository root with `report_build` set as above.
 
 ```sh
 set -e
-(cd crates/magnetar && cargo build --locked --profile build-fast --target-dir "$report_build" \
+(cargo build --locked --profile build-fast --target-dir "$report_build" \
   --bin e2e_bench --example guest_layout --example whir_sites)
 bin="$report_build/build-fast"
 "$bin/e2e_bench" --pcs-sites --pcs akita --logs 18,19,20,21,22,23,24,25,26,27,28,29,30,31,32 > "$report_build/akita.json"
 "$bin/examples/whir_sites" > "$report_build/whir.json"
 python3 docs/security/artifacts/ledger_keccak.py
 python3 docs/security/artifacts/ledger_workloads.py --sites-dir "$report_build"
-(cd crates/magnetar && cargo test --locked --profile build-fast --target-dir "$report_build" --lib -- \
+(cargo test --locked --profile build-fast --target-dir "$report_build" --workspace --lib -- \
   keccak_shout::census keccak_shout::endpoint transpose_matches_literal_wiring fixed_equality_coordinates \
   the_lane_transcript_is_the_ledgers_census the_linked_lane_changes_the_main_transcript_only_at_its_fork_and_join \
   shared_trace repeated_blocks_merge scaled_children_match_gate_products replayed_intervals_match_every_layer \
@@ -119,7 +119,7 @@ Run the generic guest census as well. The large cases are ignored by
 default and can run one at a time to limit peak memory.
 
 ```sh
-(cd crates/magnetar && cargo test --locked --profile build-fast --target-dir "$report_build" \
+(cargo test --locked --profile build-fast --target-dir "$report_build" \
   --features testkit --test fs_census_jolt -- --include-ignored --test-threads=1)
 ```
 

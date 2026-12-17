@@ -1,0 +1,160 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/arguments/cpu",
+    "crates/arguments/keccak",
+    "crates/arguments/mldsa",
+    "crates/arguments/multiplication",
+    "crates/cli",
+    "crates/composition",
+    "crates/magnetar",
+    "crates/pcs/akita",
+    "crates/pcs/core",
+    "crates/pcs/flock",
+    "crates/pcs/registry",
+    "crates/pcs/whir",
+    "crates/primitives/field",
+    "crates/primitives/polynomial",
+    "crates/primitives/runtime",
+    "crates/primitives/transcript",
+    "crates/protocols/bitz",
+    "crates/protocols/fpcheck",
+    "crates/protocols/mosaic",
+    "crates/protocols/shout",
+    "crates/protocols/spartan",
+    "crates/protocols/sumcheck",
+    "crates/protocols/twist",
+    "crates/testkit",
+    "crates/vm/circuit",
+    "crates/vm/executor",
+    "crates/vm/riscv",
+    "crates/vm/witness",
+]
+exclude = ["crates/jolt-field", "crates/jolt-transcript", "third-party", "tools"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+nullstar-bitz = { path = "crates/protocols/bitz", default-features = false }
+nullstar-circuit = { path = "crates/vm/circuit", default-features = false }
+nullstar-composition = { path = "crates/composition", default-features = false }
+nullstar-cpu = { path = "crates/arguments/cpu", default-features = false }
+nullstar-executor = { path = "crates/vm/executor", default-features = false }
+nullstar-field = { path = "crates/primitives/field", default-features = false }
+nullstar-fpcheck = { path = "crates/protocols/fpcheck", default-features = false }
+nullstar-keccak = { path = "crates/arguments/keccak", default-features = false }
+nullstar-mldsa = { path = "crates/arguments/mldsa", default-features = false }
+nullstar-mosaic = { path = "crates/protocols/mosaic", default-features = false }
+nullstar-multiplication = { path = "crates/arguments/multiplication", default-features = false }
+nullstar-pcs = { path = "crates/pcs/core", default-features = false }
+nullstar-pcs-akita = { path = "crates/pcs/akita", default-features = false }
+nullstar-pcs-flock = { path = "crates/pcs/flock", default-features = false }
+nullstar-pcs-registry = { path = "crates/pcs/registry", default-features = false }
+nullstar-pcs-whir = { path = "crates/pcs/whir", default-features = false }
+nullstar-polynomial = { path = "crates/primitives/polynomial", default-features = false }
+nullstar-riscv = { path = "crates/vm/riscv", default-features = false }
+nullstar-runtime = { path = "crates/primitives/runtime", default-features = false }
+nullstar-sdk = { path = "crates/magnetar", default-features = false }
+nullstar-shout = { path = "crates/protocols/shout", default-features = false }
+nullstar-spartan = { path = "crates/protocols/spartan", default-features = false }
+nullstar-sumcheck = { path = "crates/protocols/sumcheck", default-features = false }
+nullstar-testkit = { path = "crates/testkit", default-features = false }
+nullstar-transcript = { path = "crates/primitives/transcript", default-features = false }
+nullstar-twist = { path = "crates/protocols/twist", default-features = false }
+nullstar-witness = { path = "crates/vm/witness", default-features = false }
+
+# The guest tracer and its inline registry must match the Jolt execution-semantics pin.
+jolt-tracer = { git = "https://github.com/a16z/jolt", rev = "708e6a0519e372065b0f504e31c85fb7fe5b5bba", package = "tracer" }
+jolt-common = { git = "https://github.com/a16z/jolt", rev = "708e6a0519e372065b0f504e31c85fb7fe5b5bba", package = "common" }
+jolt-inlines-fixtures = { git = "https://github.com/a16z/jolt", rev = "708e6a0519e372065b0f504e31c85fb7fe5b5bba" }
+# `solinas` + `asm`: the fp128 prime field of the fpcheck zerocheck (BitZ round). Both features touch only
+# the Fp128 code. The same package as Akita's `jolt-field` (the ../jolt-field re-export), so the field types are shared.
+jolt-algebra = { git = "https://github.com/a16z/jolt", rev = "92688c2d4618a84e2012cc72c1c46fc2bb1b587b", default-features = false, features = ["binary", "parallel", "solinas", "asm"] }
+jolt-transcript = { path = "crates/jolt-transcript", default-features = false, features = ["transcript-keccak", "binary", "prover-grinding"] }
+jolt-riscv = { git = "https://github.com/a16z/jolt", rev = "708e6a0519e372065b0f504e31c85fb7fe5b5bba" }
+jolt-program = { git = "https://github.com/a16z/jolt", rev = "708e6a0519e372065b0f504e31c85fb7fe5b5bba", features = ["image"] }
+tempfile = "3"
+libc = "0.2"
+rayon = "1.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Statement binding (README 8): SHA3-256 is jolt-transcript's digest hash; SHA-256 checks the
+# circuit manifest's artifact pins.
+sha2 = "0.11"
+sha3 = "0.12"
+
+# The end-to-end composition (`pcs` module, e2e_bench): Akita's binary-source (LaBinius) PCS from the
+# `experimental` branch of https://github.com/LayerZero-Labs/akita (Akita's dev branch at #400 plus the
+# changes magnetar needs), pinned by revision. Experimental: upstream Akita makes no security claim for this
+# route. Lineage, the [patch] of the Jolt crates and the security status: docs/third-party-provenance.md.
+# Each backend's dependencies are optional (features pcs-akita, pcs-whir, pcs-flock below).
+akita-pcs = { git = "https://github.com/LayerZero-Labs/akita", rev = "90af197f0671d5ddbfaa531597d8a8b66048734e", features = ["binary"] }
+akita-algebra = { git = "https://github.com/LayerZero-Labs/akita", rev = "90af197f0671d5ddbfaa531597d8a8b66048734e" }
+akita-challenges = { git = "https://github.com/LayerZero-Labs/akita", rev = "90af197f0671d5ddbfaa531597d8a8b66048734e", default-features = false, features = ["binary"] }
+akita-config = { git = "https://github.com/LayerZero-Labs/akita", rev = "90af197f0671d5ddbfaa531597d8a8b66048734e", default-features = false }
+akita-cpu-backend = { git = "https://github.com/LayerZero-Labs/akita", rev = "90af197f0671d5ddbfaa531597d8a8b66048734e", default-features = false }
+akita-error = { git = "https://github.com/LayerZero-Labs/akita", rev = "90af197f0671d5ddbfaa531597d8a8b66048734e" }
+akita-params = { git = "https://github.com/LayerZero-Labs/akita", rev = "90af197f0671d5ddbfaa531597d8a8b66048734e", default-features = false }
+akita-planner = { git = "https://github.com/LayerZero-Labs/akita", rev = "90af197f0671d5ddbfaa531597d8a8b66048734e", features = ["binary"] }
+akita-prover = { git = "https://github.com/LayerZero-Labs/akita", rev = "90af197f0671d5ddbfaa531597d8a8b66048734e", default-features = false }
+akita-schedules = { git = "https://github.com/LayerZero-Labs/akita", rev = "90af197f0671d5ddbfaa531597d8a8b66048734e", default-features = false }
+akita-serialization = { git = "https://github.com/LayerZero-Labs/akita", rev = "90af197f0671d5ddbfaa531597d8a8b66048734e" }
+akita-transcript = { git = "https://github.com/LayerZero-Labs/akita", rev = "90af197f0671d5ddbfaa531597d8a8b66048734e", default-features = false }
+akita-types = { git = "https://github.com/LayerZero-Labs/akita", rev = "90af197f0671d5ddbfaa531597d8a8b66048734e", default-features = false }
+akita-verifier = { git = "https://github.com/LayerZero-Labs/akita", rev = "90af197f0671d5ddbfaa531597d8a8b66048734e", default-features = false }
+tracing = { version = "0.1" }
+# The binary-WHIR backend (`pcs::hash::whir`): Plonky3 @ 0d803737 with a small local
+# diff, vendored in third-party/plonky3-0d803737 (MIT OR Apache-2.0; docs/third-party-provenance.md).
+p3-binary-dft = { path = "third-party/plonky3-0d803737/binary-dft" }
+p3-binary-field = { path = "third-party/plonky3-0d803737/binary-field" }
+p3-binary-pcs = { path = "third-party/plonky3-0d803737/binary-pcs", features = ["parallel"] }
+p3-challenger = { path = "third-party/plonky3-0d803737/challenger" }
+p3-commit = { path = "third-party/plonky3-0d803737/commit" }
+p3-field = { path = "third-party/plonky3-0d803737/field" }
+p3-keccak = { path = "third-party/plonky3-0d803737/keccak" }
+p3-matrix = { path = "third-party/plonky3-0d803737/matrix" }
+p3-maybe-rayon = { path = "third-party/plonky3-0d803737/maybe-rayon", features = ["parallel"] }
+p3-merkle-tree = { path = "third-party/plonky3-0d803737/merkle-tree" }
+p3-multilinear-util = { path = "third-party/plonky3-0d803737/multilinear-util" }
+p3-sumcheck = { path = "third-party/plonky3-0d803737/sumcheck" }
+p3-symmetric = { path = "third-party/plonky3-0d803737/symmetric" }
+p3-util = { path = "third-party/plonky3-0d803737/util" }
+p3-whir = { path = "third-party/plonky3-0d803737/whir" }
+num-bigint = { version = "0.5.1", default-features = false }
+rand = { version = "0.10.1", default-features = false, features = ["std_rng"] }
+
+# Flock's binary Ligerito (`pcs::flock`), the fork vendored in third-party/flock-d5050a6b (upstream
+# succinctlabs/flock @ d5050a6b, Apache-2.0 OR MIT, plus magnetar's changes; third-party/flock-d5050a6b/FORK.md). Path
+# dependencies only: nothing is fetched from the upstream repository at build time.
+flock-core = { path = "third-party/flock-d5050a6b/crates/flock-core" }
+flock-multilinear = { path = "third-party/flock-d5050a6b/crates/flock-multilinear" }
+
+ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc"] }
+
+[profile.release]
+debug = 1
+lto = "thin"
+codegen-units = 16
+
+# Release optimization for local guest proofs, with faster links and incremental rebuilds.
+[profile.build-fast]
+inherits = "release"
+debug = 0
+lto = "off"
+incremental = true
+
+[profile.test]
+opt-level = 3
+
+# Akita pins jolt-field, jolt-poly and jolt-transcript at Jolt 1976ced1. jolt-field (then a crate of its own, since
+# renamed jolt-algebra) is redirected to a re-export of the jolt-algebra above, so magnetar and Akita share one
+# field-type identity; jolt-transcript to the local fork, which carries the transcript API Akita and magnetar need
+# (MODIFICATIONS.md). jolt-poly stays at Akita's pin: Akita uses only its univariate types, unchanged up to 92688c2d.
+# Cargo refuses a patch whose source is the patched Git URL itself, so the jolt-field redirect has to be a path crate.
+[patch."https://github.com/a16z/jolt"]
+jolt-field = { path = "crates/jolt-field" }
+jolt-transcript = { path = "crates/jolt-transcript" }

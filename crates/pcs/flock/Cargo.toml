@@ -1,0 +1,22 @@
+[package]
+name = "nullstar-pcs-flock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nullstar-field = { workspace = true, features = ["flock"] }
+flock-core = { workspace = true }
+flock-multilinear = { workspace = true }
+jolt-transcript = { workspace = true }
+nullstar-pcs = { workspace = true }
+nullstar-polynomial = { workspace = true }
+nullstar-runtime = { workspace = true }
+nullstar-transcript = { workspace = true }
+rayon = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+nullstar-pcs = { workspace = true, features = ["test-support"] }
+nullstar-runtime = { workspace = true, features = ["test-support"] }

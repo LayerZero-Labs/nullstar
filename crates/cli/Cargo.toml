@@ -1,0 +1,41 @@
+[package]
+name = "nullstar-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libc = { workspace = true }
+nullstar-sdk = { workspace = true }
+rayon = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sha3 = { workspace = true }
+tempfile = { workspace = true }
+
+[features]
+default = ["pcs-akita", "pcs-whir", "pcs-flock"]
+pcs-akita = ["nullstar-sdk/pcs-akita"]
+pcs-flock = ["nullstar-sdk/pcs-flock"]
+pcs-whir = ["nullstar-sdk/pcs-whir"]
+
+[[bin]]
+name = "module_bench"
+path = "src/bin/module_bench.rs"
+required-features = ["pcs-flock"]
+
+[[bin]]
+name = "keccak_bench"
+path = "src/bin/keccak_bench.rs"
+required-features = ["pcs-flock"]
+
+[[bin]]
+name = "slhdsa_bench"
+path = "src/bin/slhdsa_bench.rs"
+required-features = ["pcs-flock"]
+
+[[bin]]
+name = "mldsa_fresh_bench"
+path = "src/bin/mldsa_fresh_bench.rs"
+required-features = ["pcs-flock"]

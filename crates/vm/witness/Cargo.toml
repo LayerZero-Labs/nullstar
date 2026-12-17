@@ -1,0 +1,13 @@
+[package]
+name = "nullstar-witness"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nullstar-circuit = { workspace = true }
+rayon = { workspace = true }
+
+[features]
+test-support = []

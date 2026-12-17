@@ -12,14 +12,14 @@ Ordinary RV64 execution, Ethereum blocks and signature verification use the same
 The program key and public parameters determine the optional circuits and their layout.
 The verifier reconstructs the obligations independently of the prover's schedule.
 
-* [Binary sumcheck](../../crates/magnetar/src/subprotocols/sumcheck) operates on packed
+* [Binary sumcheck](../../crates/protocols/sumcheck/src/sumcheck) operates on packed
   words for early rounds and folds repeated states using their combined equality weights.
   The cyclic kernel retains one 25-word state and at most 13 folded triples.
-* [Address trees](../../crates/magnetar/src/subprotocols/tree) accumulate group weights
+* [Address trees](../../crates/arguments/cpu/src/tree) accumulate group weights
   in parallel. Lookup tables precompute products within a byte and retain cross-byte terms
-  when factors span bytes. The [RAM prover](../../crates/magnetar/src/subprotocols/twist/guest_ram.rs)
+  when factors span bytes. The [RAM prover](../../crates/composition/src/zkvm/prover/ram/guest_ram.rs)
   defers untouched 1,024-word pages and restores their folded values before pages interact.
-* [Keccak GKR](../../crates/magnetar/src/subprotocols/keccak_gkr.rs) checks 24 rounds
+* [Keccak GKR](../../crates/arguments/keccak/src/keccak_gkr.rs) checks 24 rounds
   and returns input and output claims. The ML-DSA adapter binds both to W and covers
   unused slots. The [guest adapter](../../specs/nullstar/jolt/keccak-endpoints.md) binds
   both to committed advice, checks padding and links loads through Shout or protected

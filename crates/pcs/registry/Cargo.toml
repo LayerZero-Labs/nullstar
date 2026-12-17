@@ -1,0 +1,18 @@
+[package]
+name = "nullstar-pcs-registry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nullstar-pcs.workspace = true
+nullstar-pcs-akita = { workspace = true, optional = true }
+nullstar-pcs-flock = { workspace = true, optional = true }
+nullstar-pcs-whir = { workspace = true, optional = true }
+
+[features]
+default = ["pcs-akita", "pcs-whir", "pcs-flock"]
+pcs-akita = ["dep:nullstar-pcs-akita", "nullstar-pcs/pcs-akita"]
+pcs-flock = ["dep:nullstar-pcs-flock", "nullstar-pcs/pcs-flock"]
+pcs-whir = ["dep:nullstar-pcs-whir", "nullstar-pcs/pcs-whir"]

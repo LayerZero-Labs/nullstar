@@ -58,9 +58,9 @@ PCS costs separately from the linked lane. Use the fresh Akita, WHIR and flock e
 described in [the guide](../report/MAINTAINING.md). The standalone script
 uses the saved backend exports. Its PCS rows do not certify a linked guest.
 
-The live lane tests in [link/tests.rs](../../crates/magnetar/src/mldsa/link/tests.rs)
+The live lane tests in [link/tests.rs](../../crates/arguments/mldsa/src/mldsa/link/tests.rs)
 compare m against the canonical circuit and check each draw at b = 0, 1, 2.
-The [guest test](../../crates/magnetar/src/zkvm/prover/e2e.rs) separately
+The [guest test](../../crates/composition/src/zkvm/prover/e2e.rs) separately
 compares the changes to the main transcript. Larger shapes in the inventory
 are arithmetic evaluations of the same site formulas.
 

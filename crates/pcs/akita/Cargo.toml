@@ -1,0 +1,38 @@
+[package]
+name = "nullstar-pcs-akita"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+akita-algebra = { workspace = true }
+akita-challenges = { workspace = true }
+akita-config = { workspace = true }
+akita-cpu-backend = { workspace = true }
+akita-error = { workspace = true }
+akita-params = { workspace = true }
+akita-pcs = { workspace = true }
+akita-planner = { workspace = true }
+akita-prover = { workspace = true }
+akita-schedules = { workspace = true }
+akita-serialization = { workspace = true }
+akita-transcript = { workspace = true }
+akita-types = { workspace = true }
+akita-verifier = { workspace = true }
+jolt-algebra = { workspace = true }
+libc = { workspace = true }
+nullstar-pcs = { workspace = true }
+nullstar-polynomial = { workspace = true }
+nullstar-runtime = { workspace = true }
+nullstar-transcript = { workspace = true }
+rayon = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+nullstar-pcs = { workspace = true, features = ["test-support"] }
+nullstar-runtime = { workspace = true, features = ["test-support"] }

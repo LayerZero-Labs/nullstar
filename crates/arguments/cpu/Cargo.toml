@@ -1,0 +1,25 @@
+[package]
+name = "nullstar-cpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "../../build.rs"
+
+[dependencies]
+jolt-algebra = { workspace = true }
+nullstar-circuit = { workspace = true }
+nullstar-field = { workspace = true }
+nullstar-polynomial = { workspace = true }
+nullstar-riscv = { workspace = true }
+nullstar-runtime = { workspace = true }
+nullstar-spartan = { workspace = true }
+nullstar-sumcheck = { workspace = true }
+nullstar-transcript = { workspace = true }
+nullstar-twist = { workspace = true }
+nullstar-witness = { workspace = true }
+rayon = { workspace = true }
+
+[dev-dependencies]
+nullstar-runtime = { workspace = true, features = ["test-support"] }
+nullstar-testkit = { workspace = true }
