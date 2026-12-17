@@ -829,13 +829,27 @@ three proofs per revision:
 | ML-DSA-87 × 4 | 12 | 25 → 20 | not measured | −39% / −44% / −20% | +2.6–4.7% |
 | ML-DSA-44 × 128 | 15 | 25 → 23 | −11 to −15% | −3.5% / −3.8% / −2.7% | +3.8–8.4% |
 
-Declare r = 12 for batches of at most 16 (b ≤ 4): every host measured gains 17% or
-more for a few kilobytes. From 32 records on keep the shipped profile. There the
-gain depends on the host (−11 to −15% on Apple silicon, about −3% on x86) and the
-proof grows faster than the time falls. At b = 10 one step saves 2.6% on the M4
-Max for 65 KB. The CI benchmark
-cases `mldsa44-4-r12`, `mldsa87-4-r12` and `mldsa44-128-r15` track these rows;
-the shipped profile's proofs are byte-identical to the lane without V19.
+Declare r = 12 for batches of at most 4 records (b ≤ 2), where both sets were
+measured and every host gains 17% or more. The cost grows with b, because the folds
+double with each step while the grinding saved (2^25 − 2^20 hashes) does not. The
+proof gains 16·(2^s(r) − 2^s(17)) bytes:
+
+| b | set 44, r = 12 | set 44, r = 15 | set 87, r = 12 | set 87, r = 15 |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 1.9 KiB | 0.2 KiB | 3.9 KiB | 0.4 KiB |
+| 1 | 3.9 KiB | 0.4 KiB | 7.8 KiB | 0.8 KiB |
+| 2 | 7.8 KiB | 0.8 KiB | 15.5 KiB | 1.5 KiB |
+| 3 | 15.5 KiB | 1.5 KiB | 31 KiB | 3.0 KiB |
+| 4 | 31 KiB | 3.0 KiB | 62 KiB | 6.0 KiB |
+
+At b = 3–4 neither set was measured at r = 12. The one data point there is set 44 at
+16 records with r = 15 on the M4 Max (−30%, +2.3 KiB), so r = 15 is the cheaper
+choice to test first. From 32 records on keep the shipped profile. There the gain
+depends on the host (−11 to −15% on Apple silicon, about −3% on x86) and the proof
+grows faster than the time falls. At b = 10 one step saves 2.6% on the M4 Max for
+65 KB. The CI benchmark cases `mldsa44-4-r12`, `mldsa87-4-r12` and
+`mldsa44-128-r15` track the measured rows; the shipped profile's proofs are
+byte-identical to the lane without V19.
 
 ## Open questions
 
