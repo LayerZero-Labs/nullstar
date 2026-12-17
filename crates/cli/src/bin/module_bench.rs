@@ -88,11 +88,20 @@ fn run<B: Pcs>(dir: &Path, arg: &str, mode: &str) -> pcs::Result<()> {
             }
             pre.push(commitment.pre(&env)?);
             trusted = Some(commitment.encoding);
+            // BitZ's r1 as the key's lane carries it (mldsa.md V19): its identity ends in "/bitz-r1-v1" and r1 when
+            // r1 is not the shipped 17. CI also builds this driver against the target revision, so use only the
+            // identity, which every revision has.
+            let id = lane.digest_bytes();
+            let tag = b"/bitz-r1-v1";
+            let bitz_r1 = id
+                .windows(tag.len())
+                .position(|w| w == tag)
+                .and_then(|i| id.get(i + tag.len()).copied())
+                .unwrap_or(17);
             details = format!(
-                "set={} count={count} message_bytes={} bitz_r1={}",
+                "set={} count={count} message_bytes={} bitz_r1={bitz_r1}",
                 lane.set.id(),
-                lane.set.message_bytes(),
-                lane.r1()
+                lane.set.message_bytes()
             );
             (parts, facts)
         }
