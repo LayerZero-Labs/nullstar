@@ -13,6 +13,11 @@ RETH = [(25, 26439257), (26, 26447715), (27, 26442479), (27, 26633558)]
 # The linked guests hash 512-byte messages in the VM and verify the batch in the lane.
 LINKED = {f"mldsa{scheme}-{count}": (scheme, count)
           for scheme in (44, 87) for count in (4, 128)}
+# The same guests declaring BitZ's r1 in their lane (mldsa.md V19): r1 = 12 where V19 recommends it, and r1 = 15 at
+# 128 records, where the gain depends on the host and V19 keeps the shipped profile.
+# The harness adds "bitz_r1" to a copy of program.json; a target revision without V19 ignores it and runs r1 = 17.
+LINKED_R1 = {"mldsa44-4-r12": 12, "mldsa44-128-r15": 15, "mldsa87-4-r12": 12}
+LINKED.update({kind: LINKED[kind.rsplit("-r", 1)[0]] for kind in LINKED_R1})
 APPLICATIONS = [(log, f"reth-{number}") for log, number in RETH]
 APPLICATIONS += [(17 if count == 4 else 22, kind) for kind, (_, count) in LINKED.items()]
 APPLICATIONS += [(23, "keccak")]

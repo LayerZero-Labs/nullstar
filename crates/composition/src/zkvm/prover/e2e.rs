@@ -1092,6 +1092,51 @@ mod tests {
         assert!(verify_unadmitted::<B>(&old_vk, &parts.public(), Some(&trusted.encoding), &proof).is_err());
     }
 
+    /// V19 end to end: a program.json declaring `bitz_r1` gives a key whose lane carries it; the linked guest proves and
+    /// verifies at r₁ = 12; the parser refuses inadmissible values; 17 is the undeclared lane; and the r₁ = 12 proof
+    /// does not verify under the program without the declaration.
+    #[test]
+    fn declared_bitz_r1_proves_end_to_end_and_binds_the_program() {
+        use crate::mldsa::lane::{Lane, Set};
+        use crate::zkvm::prover::assemble;
+        type B = crate::pcs::flock::FlockSlim;
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/mldsa-linked-guests/mldsa-linked-m512-4");
+        let (elf, config, fixture) = crate::zkvm::prover::inputs::load_guest(&dir, None).unwrap();
+        let scratch_dir = scratch::<B>("bitz-r1");
+        let env = KeyEnv { scratch: &scratch_dir };
+        let trusted = assemble::TrustedCommitment::<B>::new(&config, &fixture.trusted_advice, &env).unwrap();
+        let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("program.json")).unwrap()).unwrap();
+        let prepare = |v: &serde_json::Value| assemble::Preprocessed::<B>::full_from_json(&elf, &serde_json::to_vec(v).unwrap(), STANDARD_PROVIDERS);
+        let plain = Lane::new(Set::Mldsa44Msg, 2);
+        for bad in [serde_json::json!(11), serde_json::json!(21), serde_json::json!(256), serde_json::json!("12"), serde_json::json!(12.5)] {
+            json["mldsa_lane"]["bitz_r1"] = bad.clone();
+            let err = prepare(&json).map(|_| ()).unwrap_err();
+            assert!(err.contains("V12"), "bitz_r1 = {bad}: {err}");
+        }
+        json["mldsa_lane"]["bitz_r1"] = 17.into();
+        let (parts, _, _) = prepare(&json).unwrap().parts_trusted(&fixture, &trusted).unwrap();
+        assert_eq!(parts.key.mldsa_lane(), Some(plain), "the shipped r1 is the undeclared lane");
+        json["mldsa_lane"]["bitz_r1"] = 12.into();
+        let (mut parts, _, _) = prepare(&json).unwrap().parts_trusted(&fixture, &trusted).unwrap();
+        let low = plain.with_bitz_r1(12).unwrap();
+        assert_eq!(parts.key.mldsa_lane(), Some(low));
+        assert_eq!(parts.params.mldsa, Some(low));
+        let (pk, vk) = keys::<B>(&parts.slots.pcs, &env);
+        let g = parts.take_g();
+        let proof = prove::<B>(&pk, &parts.public(), &parts.witness(), g, vec![trusted.pre(&env).unwrap()]).unwrap().0;
+        verify_unadmitted::<B>(&vk, &parts.public(), Some(&trusted.encoding), &proof).expect("the r1 = 12 proof verifies");
+        let mut damaged = proof.clone();
+        *damaged.last_mut().unwrap() ^= 1;
+        assert!(verify_unadmitted::<B>(&vk, &parts.public(), Some(&trusted.encoding), &damaged).is_err());
+        // Replay under the program without the declaration: the key, the proof's parameters and the lane all say 17.
+        parts.key = key_with_lane(&parts, plain);
+        parts.params.mldsa = Some(plain);
+        parts.mldsa.as_mut().unwrap().0.lane = plain;
+        parts.slots = SlotLayout::for_program::<B>(&parts.key, &parts.params, &parts.statement).unwrap();
+        let (_, plain_vk) = keys::<B>(&parts.slots.pcs, &env);
+        assert!(verify_unadmitted::<B>(&plain_vk, &parts.public(), Some(&trusted.encoding), &proof).is_err());
+    }
+
     /// The production assembly of a linked guest (V12.8): the key from program.json declares the lane, and the
     /// assembly refuses what it cannot prove: the run without trusted advice (row V12 at check_proof), and untrusted
     /// advice whose verdict word is not the lane's. The honest assembly gives the key's lane, T and W.

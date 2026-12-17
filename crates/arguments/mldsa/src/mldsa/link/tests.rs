@@ -5,6 +5,8 @@
 use super::*;
 use super::super::tests::signed;
 use nullstar_transcript::{jt, Labeled};
+/// The shipped BitZ r₁: the ledger's census cases and the pinned proofs are for it.
+const R1: usize = nullstar_bitz::Profile::SHIPPED.r1;
 
 /// Three records (valid, valid, invalid) in T; slot 3 is left zero.
 fn advice() -> Vec<u8> {
@@ -39,7 +41,7 @@ fn prove_from(t: &[u8], b: usize, circ: &Circuit, force_out: Option<(usize, bool
     let (bits, words) = witness(&calls);
     let mut tr = jt::prover(b"test/mldsa-link");
     let mut rep = Report::default();
-    let claims = prove(&mut tr, b, circ, &calls, &bits, &words, &mut rep)?;
+    let claims = prove(&mut tr, b, R1, circ, &calls, &bits, &words, &mut rep)?;
     tr.label(DIGEST);
     let digest = tr.challenges(4);
     Ok((tr.narg().to_vec(), claims, digest, w_bytes(&bits)))
@@ -50,7 +52,7 @@ fn prove_from(t: &[u8], b: usize, circ: &Circuit, force_out: Option<(usize, bool
 #[allow(clippy::too_many_arguments)]
 fn verify_with(narg: &[u8], b: usize, digest: &[K], w: &[u8], t: &[u8], u: &[u8], n_t: usize, n_u: usize) -> Result<()> {
     let mut tr = jt::verifier(b"test/mldsa-link", narg);
-    let claims = verify(&mut tr, b)?;
+    let claims = verify(&mut tr, b, R1)?;
     tr.label(DIGEST);
     if tr.challenges(4) != digest {
         return Err(Error::Reject("digest"));
@@ -148,8 +150,19 @@ struct LaneCase {
 /// squeeze run formed from the recording's own boundaries is within 2^-128 per query with the ledger's losses.
 #[test]
 fn the_lane_transcript_is_the_ledgers_census() {
+    census_at(R1, super::super::params::CENSUS_FILE);
+}
+
+/// The same census for a lane that declares BitZ r₁ = 12 (spec V19): BitZ's (t, s), the seed's lowered grinding and
+/// every other draw against `ledger_mldsa.py --linked --b 0,1,2 --r1 12 --census` (the set's file with `-r1-12`).
+#[test]
+fn the_lane_transcript_is_the_ledgers_census_at_r1_12() {
+    census_at(12, &super::super::params::CENSUS_FILE.replace(".json", "-r1-12.json"));
+}
+
+fn census_at(r1: usize, file: &str) {
     use nullstar_transcript::sites::{check_runs, compare};
-    let path = format!("{}{}{}", env!("CARGO_MANIFEST_DIR"), "/../../../docs/security/artifacts/", super::super::params::CENSUS_FILE);
+    let path = format!("{}{}{}", env!("CARGO_MANIFEST_DIR"), "/../../../docs/security/artifacts/", file);
     #[derive(serde::Deserialize)]
     struct Data {
         cases: Vec<LaneCase>,
@@ -162,8 +175,8 @@ fn the_lane_transcript_is_the_ledgers_census() {
         assert_eq!(case.m, circ.log_rows().max(6), "the F2 circuit's rows are the ledger's m");
         let wit = LaneWitness::from_advice(&t, b).unwrap();
         let seed = [b as u8 ^ 0x3c; 64];
-        let proof = prove_lane(b, &wit, &seed).unwrap();
-        let (claims, draws) = record_lane(b, &seed, &proof.narg).expect("the honest lane verifies");
+        let proof = prove_lane(b, r1, &wit, &seed).unwrap();
+        let (claims, draws) = record_lane(b, r1, &seed, &proof.narg).expect("the honest lane verifies");
         assert_eq!(claims, proof.claims);
         assert_eq!(draws.len(), case.draws, "b = {b}: the draw count");
         compare(&draws, &case.sites).unwrap_or_else(|e| panic!("b = {b}: {e}"));
@@ -183,7 +196,7 @@ fn profile_lane_verify() {
         let t = trusted_advice(&calls);
         let wit = LaneWitness::from_advice(&t, b).unwrap();
         let seed = [9u8; 64];
-        let proof = prove_lane(b, &wit, &seed).unwrap();
+        let proof = prove_lane(b, R1, &wit, &seed).unwrap();
         for _ in 0..2 {
             let mut tr = jt::mldsa_lane_verifier(&seed, &proof.narg);
             let t0 = std::time::Instant::now();
@@ -196,9 +209,27 @@ fn profile_lane_verify() {
             let _ = super::super::prime::verify(&mut tr, W_IN_MAIN, &super::super::prime::Layout::new(), super::super::prime::Shape::new(b)).unwrap();
             let p = t0.elapsed();
             let t0 = std::time::Instant::now();
-            verify_lane(b, &seed, &proof.narg).unwrap();
+            verify_lane(b, R1, &seed, &proof.narg).unwrap();
             let all = t0.elapsed();
             eprintln!("PROFILE b={b}: f2 {f2:?} keccak {k:?} prime {p:?} whole {all:?} narg {} B", proof.narg.len());
         }
     }
+}
+
+/// A lane proved at one r₁ verifies only at that r₁: the verifier takes r₁ from its own lane, and the prime lane binds
+/// it with t and s before any challenge.
+#[test]
+fn the_lane_binds_bitz_r1() {
+    let t = advice();
+    let b = 2;
+    let wit = LaneWitness::from_advice(&t, b).unwrap();
+    let seed = [0x5au8; 64];
+    let low = prove_lane(b, 12, &wit, &seed).unwrap();
+    let (claims, digest) = verify_lane(b, 12, &seed, &low.narg).expect("the honest lane verifies at its r1");
+    assert_eq!(claims, low.claims);
+    assert_eq!(digest, low.digest);
+    assert!(verify_lane(b, R1, &seed, &low.narg).is_err(), "a proof at r1 = 12 verifies under the shipped r1");
+    let shipped = prove_lane(b, R1, &wit, &seed).unwrap();
+    assert!(verify_lane(b, 12, &seed, &shipped.narg).is_err(), "a shipped proof verifies under r1 = 12");
+    assert_ne!(low.narg, shipped.narg);
 }

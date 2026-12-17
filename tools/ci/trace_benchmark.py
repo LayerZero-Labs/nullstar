@@ -14,7 +14,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/fixture-guests/asm"))
 sys.path.insert(0, str(ROOT / ".github/scripts"))
-from benchmark_cases import APPLICATIONS, SYNTHETIC, DENSE_STEPS, DENSE_MULS, LINKED, KECCAK_CALLS, PHASES, PROFILE
+from benchmark_cases import APPLICATIONS, SYNTHETIC, DENSE_STEPS, DENSE_MULS, LINKED, LINKED_R1, KECCAK_CALLS, PHASES, PROFILE
 import gen_review_elfs as rv
 from gen_mul_chain import MUL_INSTRUCTIONS
 from gen_keccak_shout import generate as generate_keccak
@@ -165,6 +165,14 @@ def application(directory, kind):
         metadata = json.loads((guest / "program.json").read_text())["mldsa_linked"]
         if expected["n"] != count or expected["valid_count"] != count:
             raise ValueError("expected an all-valid linked signature fixture")
+        if kind in LINKED_R1:
+            # Declare r1 in a copy; the checked-in fixture stays the shipped lane.
+            copy = directory / "guest"
+            shutil.copytree(guest, copy)
+            program = json.loads((copy / "program.json").read_text())
+            program["mldsa_lane"]["bitz_r1"] = LINKED_R1[kind]
+            (copy / "program.json").write_text(json.dumps(program))
+            guest = copy
         return [guest, str(count), "--linked"], expected["outputs_hex"], {
             "count": str(count), "set": str(scheme), "message_bytes": "0",
             "steps": str(metadata["riscv_instructions"]),
@@ -239,6 +247,8 @@ def run_application(binary, directory, args, prepared, replay=None):
         sample["calls"] = KECCAK_CALLS
     if args.kind in LINKED:
         sample["set"], sample["count"] = LINKED[args.kind]
+        # The prime lane's BitZ r1 as the driver ran it. A driver from before V19 prints none and runs the shipped 17.
+        sample["bitz_r1"] = int(fields.get("bitz_r1", 17))
     return sample
 
 
@@ -282,6 +292,11 @@ def compare(args, work):
                       bitz_attempts=sum(s["nonce"] + 1 for s in sites),
                       bitz_expected_attempts=sum(1 << s["bits"] for s in sites),
                       bitz_expected_ms=sum(s["ns"] for s in fixed["bitz"]) / 1e6)
+    if args.kind in LINKED_R1:
+        # The head must run the declared r1; a base without V19 ignores the field and runs 17.
+        ran = {s["bitz_r1"] for s in results["head"]["samples"]}
+        if ran != {LINKED_R1[args.kind]}:
+            raise ValueError(f"head ran BitZ r1 {sorted(ran)}, not the declared {LINKED_R1[args.kind]}")
     return dict(backend=args.backend, log=args.log, guest=args.kind, **results)
 
 

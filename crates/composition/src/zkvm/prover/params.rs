@@ -243,7 +243,14 @@ impl ProgramKey {
         if !(self.text_start..self.text_end).contains(&self.entry) || !self.entry.is_multiple_of(2) {
             return Err(refuse("Π1", format!("e_entry {:#x} odd or outside the text", self.entry)));
         }
-        if let Some(crate::mldsa::lane::Lane { set, b, .. }) = self.mldsa {
+        if let Some(crate::mldsa::lane::Lane { set, b, bitz_r1, .. }) = self.mldsa {
+            // V19: an explicit r1 is admitted and not the shipped one, which has exactly one identity (no suffix).
+            if let Some(r1) = bitz_r1 {
+                let shipped = crate::subprotocols::bitz::Profile::SHIPPED.r1;
+                if !crate::subprotocols::bitz::Profile::R1_RANGE.contains(&(r1 as usize)) || r1 as usize == shipped {
+                    return Err(refuse("V12", format!("{set} lane with BitZ r1 = {r1}: not in 12..=20 or the shipped {shipped} spelled out")));
+                }
+            }
             // V12.5: the lane covers the 2^b records at the start of T (2^b · record size <= s_T), b <= B_MAX, and U
             // holds the 2^b verdict words.
             let b = b as usize;
@@ -369,8 +376,18 @@ mod tests {
         let k87 = ProgramKey { mldsa: Some(Lane::new(Set::Mldsa87, 6)), ..key() };
         let k87b = ProgramKey { mldsa: Some(Lane::new(Set::Mldsa87, 5)), ..key() };
         let shared = ProgramKey { mldsa: Some(Lane::new(Set::Mldsa87, 6).with_shared_trace()), ..key() };
-        let ds = [&plain, &k44, &k87, &k87b, &shared].map(|k| program_key_digest(k).unwrap());
-        assert!((0..ds.len()).all(|i| (0..i).all(|j| ds[i] != ds[j])), "set, b and layout are bound");
+        let low_r1 = Lane::new(Set::Mldsa87, 6).with_bitz_r1(12).unwrap();
+        let k87r = ProgramKey { mldsa: Some(low_r1), ..key() };
+        let k87r15 = ProgramKey { mldsa: Some(Lane::new(Set::Mldsa87, 6).with_bitz_r1(15).unwrap()), ..key() };
+        let ds = [&plain, &k44, &k87, &k87b, &shared, &k87r, &k87r15].map(|k| program_key_digest(k).unwrap());
+        assert!((0..ds.len()).all(|i| (0..i).all(|j| ds[i] != ds[j])), "set, b, layout and BitZ r1 are bound");
+        assert!(k87r.check().is_ok());
+        // V19: a hand-built lane can spell out neither the shipped r1 (a second identity) nor one outside 12..=20.
+        for r1 in [17u8, 11, 21, 0] {
+            let mut lane = Lane::new(Set::Mldsa87, 6);
+            lane.bitz_r1 = Some(r1);
+            assert_eq!(ProgramKey { mldsa: Some(lane), ..key() }.check().unwrap_err().row, "V12", "r1 = {r1}");
+        }
         // s_T = 512 KiB holds 128 ML-DSA-44 records (b = 7) or 64 ML-DSA-87 records (b = 6); fewer leave room for
         // the guest's data (V15).
         assert_eq!(plain.mldsa_lane(), None);
@@ -386,8 +403,13 @@ mod tests {
         let s = JoltStatement { inputs: vec![], outputs: vec![0; 1], panic: false, trusted_advice: Some([1; 32]), d_u: Some(24) };
         let p = |l: Option<Lane>| ProofParams { n: 20, l_ram: 20, l: NO_TABLE, lp: NO_TABLE, l_g: NO_TABLE, bitz: Profile::SHIPPED, a_mode: 1, backend: Backend::Akita, mldsa: l };
         assert!(k87.check_proof(&p(Some(Lane::new(Set::Mldsa87, 6))), &s).is_ok());
-        for wrong in [None, shared.mldsa, Some(Lane::new(Set::Mldsa87, 5)), Some(Lane::new(Set::Mldsa44, 6))] {
+        for wrong in [None, shared.mldsa, Some(Lane::new(Set::Mldsa87, 5)), Some(Lane::new(Set::Mldsa44, 6)), Some(low_r1)] {
             assert_eq!(k87.check_proof(&p(wrong), &s).unwrap_err().row, "V12", "{wrong:?}");
+        }
+        // A proof must carry the key's r1, and a key with r1 refuses the shipped lane.
+        assert!(k87r.check_proof(&p(Some(low_r1)), &s).is_ok());
+        for wrong in [Some(Lane::new(Set::Mldsa87, 6)), k87r15.mldsa] {
+            assert_eq!(k87r.check_proof(&p(wrong), &s).unwrap_err().row, "V12", "{wrong:?}");
         }
         assert_eq!(plain.check_proof(&p(Some(Lane::new(Set::Mldsa87, 6))), &s).unwrap_err().row, "V12");
         assert_eq!(k87.check_proof(&p(Some(Lane::new(Set::Mldsa87, 6))), &JoltStatement { trusted_advice: None, ..s.clone() }).unwrap_err().row, "V12");

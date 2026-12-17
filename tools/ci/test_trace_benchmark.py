@@ -125,6 +125,22 @@ class BenchmarkTests(unittest.TestCase):
                     self.assertNotIn("prove_peak_bytes", local)
                     self.assertNotIn("verify_peak_bytes", local)
 
+    def test_linked_r1_declares_bitz_r1_in_a_copy(self):
+        for kind, r1 in cases.LINKED_R1.items():
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                command, _, checks = bench.application(Path(tmp) / "app", kind)
+                guest = Path(command[0])
+                self.assertEqual(guest, Path(tmp) / "app" / "guest")
+                self.assertEqual(json.loads((guest / "program.json").read_text())["mldsa_lane"]["bitz_r1"], r1)
+                scheme, count = cases.LINKED[kind]
+                self.assertEqual((checks["set"], checks["count"]), (str(scheme), str(count)))
+                prefix = "mldsa-linked" if scheme == 44 else "mldsa87-linked"
+                fixture = bench.ROOT / f"tests/fixtures/{prefix}-guests/{prefix}-{count}/program.json"
+                self.assertNotIn("bitz_r1", json.loads(fixture.read_text())["mldsa_lane"], "the fixture stays shipped")
+        with tempfile.TemporaryDirectory() as tmp:
+            command, _, _ = bench.application(Path(tmp) / "app", "mldsa44-4")
+            self.assertNotIn("bitz_r1", json.loads((Path(command[0]) / "program.json").read_text())["mldsa_lane"])
+
     @patch.dict(os.environ, GITHUB_REPOSITORY="org/repo", GITHUB_RUN_ID="123")
     def test_matrix_report(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -153,10 +169,16 @@ class BenchmarkTests(unittest.TestCase):
                 if kind.startswith("reth-"):
                     data["head"]["samples"] = [dict(sample, prove_peak_bytes=mib << 20, verify_peak_bytes=384 << 20)
                                                for mib in (3072, 8192, 2048)]
+                if kind in cases.LINKED_R1:
+                    # A base without V19 reports no r1 (the shipped 17); the head reports the declared one.
+                    data["head"]["samples"] = [dict(sample, bitz_r1=cases.LINKED_R1[kind])] * 3
                 (directory / "benchmark.json").write_text(json.dumps(data))
             body = report.render(root, "old", "new")
             for backend in cases.BACKENDS.values():
                 self.assertIn(f"Keccak-256 × 100,000 | 2^23 | {backend}", body)
+                self.assertIn(f"ML-DSA-44 × 4, r₁ = 17 → 12 | 2^17 | {backend}", body)
+                self.assertIn(f"ML-DSA-44 × 128, r₁ = 17 → 15 | 2^22 | {backend}", body)
+                self.assertIn(f"ML-DSA-44 × 4 | 2^17 | {backend}", body)
             self.assertLess(len(body), 65536)
             self.assertIn("Normalized prove ms", body)
             self.assertIn("Nonce attempts", body)

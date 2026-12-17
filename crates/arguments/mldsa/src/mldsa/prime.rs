@@ -616,7 +616,15 @@ pub fn prove_with_region<T>(tr: &mut T, commitment: &[u8], lay: &Layout, calls: 
 where
     T: ParGrind + Labeled,
 {
-    prove_shaped_in(tr, commitment, lay, calls, Some(region), Shape::new(calls.len().trailing_zeros() as usize))
+    prove_with_region_shaped(tr, commitment, lay, calls, region, Shape::new(calls.len().trailing_zeros() as usize))
+}
+
+/// [`prove_with_region`] under a given shape (its b must be log₂ of the number of calls).
+pub fn prove_with_region_shaped<T>(tr: &mut T, commitment: &[u8], lay: &Layout, calls: &[Words], region: &[Vec<u64>], shape: Shape) -> Result<(WClaim, Times)>
+where
+    T: ParGrind + Labeled,
+{
+    prove_shaped_in(tr, commitment, lay, calls, Some(region), shape)
 }
 
 /// [`prove_timed`] under a given shape (its b must be log₂ of the number of calls).

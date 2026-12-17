@@ -149,6 +149,10 @@ def run(args):
                         program["mldsa_lane"]["trace_layout"] = "shared-v1"
                     else:
                         program["mldsa_lane"].pop("trace_layout", None)
+                    if args.bitz_r1 is not None:
+                        program["mldsa_lane"]["bitz_r1"] = args.bitz_r1
+                    else:
+                        program["mldsa_lane"].pop("bitz_r1", None)
                     path.write_text(json.dumps(program))
                     backend = os.environ.get("MAGNETAR_PCS", "flock")
                     flags = ["--flock-fast"] if backend == "flock-fast" else []
@@ -159,6 +163,8 @@ def run(args):
                     row = json.loads(run.splitlines()[-1])
                     if row.get("trace_layout", "legacy") != ("shared-v1" if shared else "legacy"):
                         raise ValueError("driver did not use the requested trace layout")
+                    if row.get("bitz_r1", 17) != (17 if args.bitz_r1 is None else args.bitz_r1):
+                        raise ValueError("driver did not use the requested BitZ r1")
                     if row["backend"] != ("flock-slim" if backend == "flock" else backend):
                         raise ValueError("driver used the wrong backend")
                     if (row["records_sha256"] != expected or row["set"] != args.set
@@ -196,6 +202,8 @@ if __name__ == "__main__":
     parser.add_argument("--counts", type=int, nargs="+", required=True)
     parser.add_argument("--shared-trace", action="store_true",
                         help="pin shared-v1 in the guest program (requires enough reserved space)")
+    parser.add_argument("--bitz-r1", type=int, choices=range(12, 21), metavar="12..20",
+                        help="pin BitZ's r1 in the guest program's ML-DSA lane (default: shipped 17)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--baseline", type=Path,
                       help="alternate two provers on identical inputs and require matching proof digests")

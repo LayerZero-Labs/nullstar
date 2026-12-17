@@ -7,7 +7,7 @@ import statistics
 import subprocess
 
 from benchmark_cases import (APPLICATIONS, BACKENDS, DENSE_STEPS, KECCAK_CALLS,
-                             LINKED, PHASES, PROFILE, RETH, SYNTHETIC)
+                             LINKED, LINKED_R1, PHASES, PROFILE, RETH, SYNTHETIC)
 
 MARKER = "<!-- trace-benchmarks-v1 -->"
 TIMES = (("prove_ms", "Prove ms", 1, 1), ("normalized_prove_ms", "Normalized prove ms", 1, 1),
@@ -41,6 +41,8 @@ def read_case(directory, base, head, log, backend, kind):
                 raise ValueError(f"{path}: invalid active rows")
             if kind == "keccak" and s["calls"] != KECCAK_CALLS:
                 raise ValueError(f"{path}: wrong Keccak chain length")
+            if kind in LINKED and s.get("bitz_r1", 17) not in range(12, 21):
+                raise ValueError(f"{path}: invalid BitZ r1")
             if kind in LINKED and (s["set"], s["count"]) != LINKED[kind]:
                 raise ValueError(f"{path}: wrong ML-DSA batch")
             if kind.startswith("reth-"):
@@ -88,8 +90,13 @@ def table(lines, results, cases, metrics):
             label = f"Keccak-256 × {KECCAK_CALLS:,}"
         for backend, name in BACKENDS.items():
             data = results[log, kind, backend]
+            row = label
+            if kind in LINKED_R1:
+                # The r1 each side ran: a base without V19 ignores the declaration and runs the shipped 17.
+                base_r1, head_r1 = (data[side]["samples"][0].get("bitz_r1", 17) for side in ("base", "head"))
+                row += f", r₁ = {head_r1}" if base_r1 == head_r1 else f", r₁ = {base_r1} → {head_r1}"
             cells = [metric(data, key, divisor, precision) for key, _, divisor, precision in metrics]
-            lines.append(f"| {label} | 2^{log} | {name} | " + " | ".join(cells) + " |")
+            lines.append(f"| {row} | 2^{log} | {name} | " + " | ".join(cells) + " |")
 
 
 def render(directory, base, head):
