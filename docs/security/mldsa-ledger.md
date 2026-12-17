@@ -43,7 +43,11 @@ set passes for every r in [12, 20] at b ≤ 14, linked and standalone:
 python3 docs/security/artifacts/ledger_mldsa.py --set 44m --linked --b 0,1,2,7,10,14 --r1 12
 ```
 
-The saved censuses and the live lane tests are for the shipped r₁ = 17.
+Each set also has a saved census at r₁ = 12 (`ledger-mldsa*-census-r1-12.json`,
+regenerated with `--linked --b 0,1,2 --r1 12 --census PATH`). The live test
+`the_lane_transcript_is_the_ledgers_census_at_r1_12` compares the verifier's draws
+with it, including the seed's 20 grinding bits. The prime-lane attack suite runs
+at r₁ = 12, 15, 17 and 20 (`bitz_attacks_at_every_declared_r1`).
 
 For any of the four sets, use `--linked --b 0,1,2,10,15 --census PATH` to
 regenerate that instance's saved census. The [workload script](artifacts/ledger_workloads.py)

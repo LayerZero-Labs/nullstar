@@ -150,8 +150,19 @@ struct LaneCase {
 /// squeeze run formed from the recording's own boundaries is within 2^-128 per query with the ledger's losses.
 #[test]
 fn the_lane_transcript_is_the_ledgers_census() {
+    census_at(R1, super::super::params::CENSUS_FILE);
+}
+
+/// The same census for a lane that declares BitZ r₁ = 12 (spec V19): BitZ's (t, s), the seed's lowered grinding and
+/// every other draw against `ledger_mldsa.py --linked --b 0,1,2 --r1 12 --census` (the set's file with `-r1-12`).
+#[test]
+fn the_lane_transcript_is_the_ledgers_census_at_r1_12() {
+    census_at(12, &super::super::params::CENSUS_FILE.replace(".json", "-r1-12.json"));
+}
+
+fn census_at(r1: usize, file: &str) {
     use crate::zkvm::prover::sites::{check_runs, compare};
-    let path = format!("{}{}{}", env!("CARGO_MANIFEST_DIR"), "/../../docs/security/artifacts/", super::super::params::CENSUS_FILE);
+    let path = format!("{}{}{}", env!("CARGO_MANIFEST_DIR"), "/../../docs/security/artifacts/", file);
     #[derive(serde::Deserialize)]
     struct Data {
         cases: Vec<LaneCase>,
@@ -164,8 +175,8 @@ fn the_lane_transcript_is_the_ledgers_census() {
         assert_eq!(case.m, circ.log_rows().max(6), "the F2 circuit's rows are the ledger's m");
         let wit = LaneWitness::from_advice(&t, b).unwrap();
         let seed = [b as u8 ^ 0x3c; 64];
-        let proof = prove_lane(b, R1, &wit, &seed).unwrap();
-        let (claims, draws) = record_lane(b, R1, &seed, &proof.narg).expect("the honest lane verifies");
+        let proof = prove_lane(b, r1, &wit, &seed).unwrap();
+        let (claims, draws) = record_lane(b, r1, &seed, &proof.narg).expect("the honest lane verifies");
         assert_eq!(claims, proof.claims);
         assert_eq!(draws.len(), case.draws, "b = {b}: the draw count");
         compare(&draws, &case.sites).unwrap_or_else(|e| panic!("b = {b}: {e}"));
