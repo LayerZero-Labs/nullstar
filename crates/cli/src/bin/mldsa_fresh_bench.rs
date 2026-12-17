@@ -9,6 +9,9 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, path::Path, time::Instant};
 
+#[cfg(feature = "mldsa-prime-akita")]
+#[path = "mldsa_fresh_bench/aggregate.rs"]
+mod aggregate;
 #[path = "mldsa_fresh_bench/public_work.rs"]
 mod public_work;
 
@@ -30,6 +33,10 @@ fn main() -> pcs::Result<()> {
         }
     }
     if let [flag, dir, live] = args.as_slice() {
+        #[cfg(feature = "mldsa-prime-akita")]
+        if flag == "--aggregate-sample-joint" {
+            return aggregate::run(Path::new(dir), live.parse()?);
+        }
         if flag == "--flock-fast" {
             return run::<pcs::flock::FlockFast>(Path::new(dir), live.parse()?, true);
         }

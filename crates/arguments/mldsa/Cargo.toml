@@ -6,6 +6,15 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+akita-config = { workspace = true, optional = true }
+akita-cpu-backend = { workspace = true, optional = true }
+akita-params = { workspace = true, optional = true }
+akita-pcs = { workspace = true, optional = true }
+akita-planner = { workspace = true, optional = true }
+akita-prover = { workspace = true, optional = true }
+akita-serialization = { workspace = true, optional = true }
+akita-types = { workspace = true, optional = true }
+akita-verifier = { workspace = true, optional = true }
 ml-dsa = { workspace = true, optional = true }
 nullstar-bitz = { workspace = true }
 nullstar-circuit = { workspace = true }
@@ -36,3 +45,19 @@ pcs-akita = []
 pcs-flock = []
 pcs-whir = []
 test-support = ["dep:ml-dsa"]
+mldsa-prime-akita = [
+    "dep:akita-config",
+    "dep:akita-cpu-backend",
+    "dep:akita-params",
+    "dep:akita-pcs",
+    "dep:akita-planner",
+    "dep:akita-prover",
+    "dep:akita-serialization",
+    "dep:akita-types",
+    "dep:akita-verifier",
+    "akita-config/test-support",
+]
+
+[[example]]
+name = "mldsa_batch_schedule"
+required-features = ["mldsa-prime-akita"]

@@ -7,11 +7,11 @@ use rayon::prelude::*;
 /// `evaluate` gives Q(0), Q(1), [t²]Q on a line through two adjacent rows.
 /// Sum these before extrapolating. The outer equality factor is common to
 /// every row and the remaining factors separate across tiles.
-pub fn round<const N: usize>(
-    rows: &[[Fp; N]],
+pub fn round<R: Sync>(
+    rows: &[R],
     tau: &[Fp],
     prefix: Fp,
-    evaluate: impl Fn(&[Fp; N], &[Fp; N]) -> [Fp; 3] + Sync,
+    evaluate: impl Fn(&R, &R) -> [Fp; 3] + Sync,
 ) -> [Fp; 4] {
     assert_eq!(rows.len(), 1 << tau.len());
     let (head, rest) = tau.split_first().unwrap();

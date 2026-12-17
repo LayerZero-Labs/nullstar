@@ -7,6 +7,9 @@ pub mod params;
 
 pub use super::keccak;
 
+const PUBLIC_INPUTS: bool = false;
+const SAMPLE_BITS: usize = 0;
+
 #[path = "batch.rs"]
 pub mod batch;
 #[path = "circuit.rs"]

@@ -41,7 +41,7 @@ fn bind<T: Labeled + ?Sized>(tr: &mut T, commitment: &[u8], m: usize, b: usize) 
 }
 
 /// Bit tables of A·z, B·z, C·z over x = i + 2^m·c (packed u64).
-fn bit_tables(circ: &Circuit, m: usize, calls: &[Vec<u64>]) -> [Vec<u64>; 3] {
+pub(super) fn bit_tables(circ: &Circuit, m: usize, calls: &[Vec<u64>]) -> [Vec<u64>; 3] {
     let rows = 1usize << m;
     let _span = nullstar_runtime::measure::span("binary.apply_rows");
     if calls.len() >= 64 && calls.len().is_multiple_of(64) && rows >= calls[0].len() {
@@ -78,8 +78,11 @@ fn bit_tables(circ: &Circuit, m: usize, calls: &[Vec<u64>]) -> [Vec<u64>; 3] {
 /// The verifier-side weights u(b) (2^21 entries) and constant κ from the circuit, at the row point and γ:
 /// u = u_A + γ·u_B + γ²·u_C with u_M(b) = Σ_i eq(r_row, i)·M[i][b], one dense accumulator per matrix (3 threads).
 pub fn weights(circ: &Circuit, r_row: &[K], gamma: K) -> (Vec<K>, K) {
+    layer_weights(circ, r_row, gamma, 1 << CALL_LOG)
+}
+
+fn layer_weights(circ: &Circuit, r_row: &[K], gamma: K, n: usize) -> (Vec<K>, K) {
     let e = eq_table_par(r_row);
-    let n = 1usize << CALL_LOG;
     let acc = |sel: fn(&super::f2::Row) -> &Lin| -> (Vec<K>, K) {
         let mut u = vec![zero(); n];
         let mut k = zero();
@@ -131,14 +134,22 @@ pub(crate) fn prove_with<T: ProverTr + Labeled + ?Sized>(
     if ta.par_iter().zip(tb.par_iter()).zip(tc.par_iter()).any(|((&a, &b), &c)| (a & b) ^ c != 0) {
         return Err(Error::Witness("mldsa F2 lane: a row is violated"));
     }
-    let (r, [va, vb, vc]) = zerocheck_bits(tr, &tau, tables, zero(), how)?;
+    reduce_layer(tr, circ, calls, tables, WEval { point: tau, value: zero() }, how)
+}
+
+/// Reduce one claim on the layer of A·B+C gates to a claim on its input.
+pub(super) fn reduce_layer<T: ProverTr + ?Sized>(
+    tr: &mut T, circ: &Circuit, calls: &[Vec<u64>], tables: [Vec<u64>; 3], output: WEval, how: Prover,
+) -> Result<WEval> {
+    let m = circ.log_rows().max(6);
+    let (r, [va, vb, vc]) = zerocheck_bits(tr, &output.point, tables, output.value, how)?;
     tr.send(&[va, vb, vc]);
     tr.grind(grind_bits(2));
     let gamma = tr.challenge();
     // Reshape: Σ_x u(x)·Wc(x) with Wc = W~(·, r_call).
     let (r_row, r_call) = r.split_at(m);
     let _span = nullstar_runtime::measure::span("binary.weights_and_fold");
-    let ((u, kappa), wc) = rayon::join(|| weights(circ, r_row, gamma), || fold_calls_k(calls, r_call));
+    let ((u, kappa), wc) = rayon::join(|| layer_weights(circ, r_row, gamma, calls[0].len() * 64), || fold_calls_k(calls, r_call));
     drop(_span);
     let target = va + gamma * vb + gamma * gamma * vc + kappa;
     let (r_star, v) = reshape_prove(tr, u, wc, target)?;
@@ -193,8 +204,16 @@ pub fn verify<V: VerifierTr + Labeled + ?Sized>(tr: &mut V, commitment: &[u8], c
     bind(tr, commitment, m, b);
     tr.check_grind(g_tau(l))?;
     let tau = tr.challenges(l);
+    verify_layer(tr, circ, 1 << CALL_LOG, WEval { point: tau, value: zero() })
+}
+
+pub(super) fn verify_layer<V: VerifierTr + ?Sized>(
+    tr: &mut V, circ: &Circuit, width: usize, output: WEval,
+) -> Result<WEval> {
+    let m = circ.log_rows().max(6);
+    let WEval { point: tau, value: mut claim } = output;
+    let l = tau.len();
     let g3 = grind_bits(3);
-    let mut claim = zero();
     let mut r = Vec::with_capacity(l);
     for _ in 0..l {
         let msg = tr.recv(3)?;
@@ -211,7 +230,7 @@ pub fn verify<V: VerifierTr + Labeled + ?Sized>(tr: &mut V, commitment: &[u8], c
     tr.check_grind(grind_bits(2))?;
     let gamma = tr.challenge();
     let (r_row, r_call) = r.split_at(m);
-    let (u, kappa) = weights(circ, r_row, gamma);
+    let (u, kappa) = layer_weights(circ, r_row, gamma, width);
     let target = v[0] + gamma * v[1] + gamma * gamma * v[2] + kappa;
     let (r_star, val) = reshape_verify(tr, &u, target)?;
     Ok(WEval { point: r_star.into_iter().chain(r_call.iter().copied()).collect(), value: val })

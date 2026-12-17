@@ -46,10 +46,11 @@
 //! bits, so it is constrained in both directions.
 
 use super::f2::{
-    self, Builder, Circuit, Lin, CALL_LOG, KECCAK_IN_BASE, KECCAK_OUT_BASE, PERMS_LOG, PRIME_BASE, STATE_LOG, STMT_BASE, STMT_BYTES, STMT_LOG, STMT_MU, STMT_OUT, STMT_PK, STMT_SIG, STMT_TR, STMT_MSG,
+    self, state_base, Builder, Circuit, Lin, CALL_LOG, KECCAK_IN_BASE, KECCAK_OUT_BASE, PERMS_LOG, PRIME_BASE, STATE_LOG, STMT_BASE, STMT_BYTES, STMT_LOG, STMT_MU, STMT_OUT, STMT_PK, STMT_SIG, STMT_TR, STMT_MSG,
 };
 use super::keccak::f1600;
 use super::params::*;
+use super::PUBLIC_INPUTS;
 use super::prime::{self, Grp};
 use super::reference::Trace;
 use std::ops::Range;
@@ -62,7 +63,8 @@ const STATE_BITS: usize = 1600;
 
 /// Permutations per call: K·L ExpandA entries × 5, SampleInBall 2, the challenge hash, tr's hash (ML-DSA-44: 80 + 2
 /// + 7 + 10 = 99; ML-DSA-87: 280 + 2 + 9 + 20 = 311).
-pub const USED_PERMS: usize = K * L * EXPANDA_BLOCKS + BALL_BLOCKS + CHALLENGE_BLOCKS + TR_BLOCKS + MSG_BLOCKS;
+pub const USED_PERMS: usize = BALL_BLOCKS + CHALLENGE_BLOCKS
+    + if PUBLIC_INPUTS { 0 } else { K * L * EXPANDA_BLOCKS + TR_BLOCKS + MSG_BLOCKS };
 /// SHAKE256 blocks of tr = SHAKE256(pk, 64): PK_BYTES at rate 136 plus padding (ML-DSA-44: 10; ML-DSA-87: 20); the
 /// 64 output bytes are the last block's first.
 pub const TR_BLOCKS: usize = PK_BYTES / 136 + 1;
@@ -93,6 +95,11 @@ pub enum Perm {
 /// SampleInBall's 2, then the challenge hash's 7 (the order of `Trace::perms`).
 pub fn perm_order() -> Vec<Perm> {
     let mut v = Vec::with_capacity(USED_PERMS);
+    if PUBLIC_INPUTS {
+        v.extend((0..BALL_BLOCKS).map(|block| Perm::Ball { block }));
+        v.extend((0..CHALLENGE_BLOCKS).map(|block| Perm::Challenge { block }));
+        return v;
+    }
     for r in 0..K {
         for s in 0..L {
             v.extend((0..EXPANDA_BLOCKS).map(|block| Perm::ExpandA { r, s, block }));
@@ -171,7 +178,7 @@ pub fn canonical() -> &'static Circuit {
 pub fn build() -> (Circuit, CircuitLayout) {
     let tw = Tweak::default();
     let mut cx = Cx::new(None, &tw);
-    cx.b.circuit.rows.reserve(1_400_000);
+    cx.b.circuit.rows.reserve(if PUBLIC_INPUTS { 300_000 } else { 1_400_000 });
     define(&mut cx);
     let lay = cx.finish();
     (cx.b.circuit, lay)
@@ -192,12 +199,25 @@ pub(super) fn initial_bits(pk: &[u8; PK_BYTES], mu: &[u8; 64], sig: &[u8; SIG_BY
     let pb = words.bits(&prime::Layout::new());
     w[PRIME_BASE / 64..PRIME_BASE / 64 + pb.len()].copy_from_slice(&pb);
     let mut stmt = Vec::with_capacity(f2::STMT_BYTES);
-    stmt.extend_from_slice(pk);
-    stmt.extend_from_slice(sig);
-    stmt.extend_from_slice(mu);
-    stmt.extend_from_slice(&trace.map_or_else(|| super::reference::tr_of(pk).0, |t| t.tr));
-    stmt.extend_from_slice(&trace.map_or([0; MSG_BYTES], |t| t.msg));
-    stmt.push(out as u8);
+    if PUBLIC_INPUTS {
+        stmt.extend_from_slice(mu);
+        stmt.extend_from_slice(&sig[..CTILDE_BYTES]);
+        {
+            let h = trace.and_then(|t| t.hint).expect("valid aggregate hint");
+            for row in &h {
+                for byte in row.chunks_exact(8) {
+                    stmt.push(byte.iter().enumerate().fold(0, |x, (k, &v)| x | ((v as u8) << k)));
+                }
+            }
+        }
+    } else {
+        stmt.extend_from_slice(pk);
+        stmt.extend_from_slice(sig);
+        stmt.extend_from_slice(mu);
+        stmt.extend_from_slice(&trace.map_or_else(|| super::reference::tr_of(pk).0, |t| t.tr));
+        stmt.extend_from_slice(&trace.map_or([0; MSG_BYTES], |t| t.msg));
+        stmt.push(out as u8);
+    }
     debug_assert_eq!(stmt.len(), f2::STMT_BYTES);
     for (word, bytes) in w[STMT_BASE / 64..].iter_mut().zip(stmt.chunks(8)) {
         let mut le = [0u8; 8];
@@ -541,8 +561,8 @@ impl<'t> Cx<'t> {
     fn perm(&mut self, input: &[Lin]) -> usize {
         assert_eq!(input.len(), STATE_BITS);
         let k = self.lay.keccak_in.len();
-        assert!(k < 1 << PERMS_LOG, "more permutations than GKR slots");
-        let (ib, ob) = (KECCAK_IN_BASE + (k << STATE_LOG), KECCAK_OUT_BASE + (k << STATE_LOG));
+        assert!(k < f2::SLOTS, "more permutations than GKR slots");
+        let (ib, ob) = (state_base(KECCAK_IN_BASE, k), state_base(KECCAK_OUT_BASE, k));
         let r0 = self.nrows;
         if let Some(p) = &mut self.plan {
             p.perm(k, input);
@@ -578,7 +598,7 @@ impl<'t> Cx<'t> {
         // The instances' unused slots (below KECCAK_COVER): zero input, Keccak-f(0) output, proved by the GKR. The slots
         // above hold zeros in both regions, proved by the zero claims (V16), with no rows.
         for k in self.lay.keccak_in.len()..super::keccak_gkr::KECCAK_COVER {
-            let (ib, ob) = (KECCAK_IN_BASE + (k << STATE_LOG), KECCAK_OUT_BASE + (k << STATE_LOG));
+            let (ib, ob) = (state_base(KECCAK_IN_BASE, k), state_base(KECCAK_OUT_BASE, k));
             if let Some(w) = self.w.as_mut() {
                 w[ob / 64..ob / 64 + 25].copy_from_slice(&z);
             }
@@ -788,6 +808,12 @@ impl<'t> Cx<'t> {
     fn ball(&mut self) -> Lin {
         let msg: Vec<Lin> = (0..8 * CTILDE_BYTES).map(|k| stmt_bit(STMT_SIG + k / 8, k % 8)).collect();
         let outs = self.sponge(136, &msg, BALL_BLOCKS);
+        if super::SAMPLE_BITS != 0 {
+            // The separate sampler proof checks success and binds both Cp/Cn
+            // to the squeeze outputs. Reserve its checkpoints before all other gates.
+            assert_eq!(self.b.alloc(super::SAMPLE_BITS), self.plo.used);
+            return Lin::one();
+        }
         let sbit = |k: usize| bit(outs[k / 1088] + k % 1088);
         let nb = BALL_BLOCKS * 136 - 8;
         let mut thr: Vec<Lin> = (0..9).map(|j| cst(((N - TAU) >> j) & 1 == 1)).collect();
@@ -838,6 +864,31 @@ impl<'t> Cx<'t> {
             }
         }
         ok
+    }
+
+    /// For an existential signature, any Boolean hint vector of weight ≤ Ω
+    /// has a canonical HintBitPack encoding. Count in a balanced tree with a
+    /// full carry at every level. This needs no decoder or padding witness.
+    fn aggregate_hint(&mut self) -> (Lin, Vec<Lin>) {
+        let h: Vec<_> = (0..K * N).map(|i| {
+            stmt_bit(STMT_SIG + CTILDE_BYTES + i / 8, i % 8)
+        }).collect();
+        let mut level: Vec<_> = h.iter().map(|v| vec![v.clone()]).collect();
+        while level.len() > 1 {
+            level = level.chunks_exact(2).map(|pair| {
+                let mut carry = Lin::zero();
+                let mut sum = Vec::new();
+                for (x, y) in pair[0].iter().zip(&pair[1]) {
+                    sum.push(self.commit(x.clone().xor(y).xor(&carry)));
+                    let p = self.mul(&x.clone().xor(&carry), &y.clone().xor(&carry));
+                    carry = self.commit(p.xor(&carry));
+                }
+                sum.push(carry);
+                sum
+            }).collect();
+        }
+        let ok = self.lt_const(&level[0], OMEGA as u64 + 1);
+        (ok, h)
     }
 
     /// hok and the gated hint bits h[i·256 + m].
@@ -950,6 +1001,36 @@ impl<'t> Cx<'t> {
         out
     }
 
+    // ML-DSA-44. Enforce u <= 44 and exclude positive low parts for u=44.
+    // Increment or decrement with a shared carry, then correct 44 and -1.
+    fn fast_hint(&mut self, i: usize, h: &Lin) -> Vec<Lin> {
+        let u = self.word(Grp::U, i);
+        let pos = self.word(Grp::Positive, i)[0].clone();
+        let both = self.mul(&u[3], &u[2]);
+        let top = self.mul(&u[4].clone().not(), &both.not()).not();
+        let ge = self.mul(&u[5], &top);
+        for invalid in [&u[4], &u[1], &u[0], &pos] {
+            self.row(ge.clone(), invalid.clone(), Lin::zero());
+        }
+        let mut carry = h.clone();
+        let mut s = Vec::with_capacity(6);
+        for (j, bit) in u.iter().enumerate() {
+            s.push(bit.clone().xor(&carry));
+            if j < 5 {
+                carry = self.mul(&bit.clone().xor(&pos).not(), &carry);
+            }
+        }
+        // s is in [0,44] or 63. Only 44 and 63 have bits 5,3,2 all set.
+        let pair = self.mul(&s[5], &s[3]);
+        let wrap = self.mul(&pair, &s[2]);
+        let negative = self.mul(&wrap, &s[4]);
+        for (j, bit) in s.iter_mut().enumerate() {
+            if (44 >> j) & 1 != 0 { *bit = bit.clone().xor(&wrap); }
+            if (56 >> j) & 1 != 0 { *bit = bit.clone().xor(&negative); }
+        }
+        s
+    }
+
     fn challenge(&mut self, w1: &[Vec<Lin>]) -> Lin {
         let mut msg: Vec<Lin> = (0..512).map(|k| stmt_bit(STMT_MU + k / 8, k % 8)).collect();
         for c in w1 {
@@ -1000,13 +1081,31 @@ fn hint_bits(w: &mut [u64], base: usize, u: &[Lin], hp: &Lin, hn: &Lin, forced: 
 }
 
 fn define(cx: &mut Cx) {
-    cx.section("bind", |cx| cx.bind());
-    let expa = cx.section("expand_a", |cx| cx.expand_a());
+    // The aggregate binds the response through the prime lookup.
+    if !PUBLIC_INPUTS {
+        cx.section("bind", |cx| cx.bind());
+    }
+    let expa = if PUBLIC_INPUTS { Lin::one() } else { cx.section("expand_a", |cx| cx.expand_a()) };
     let ball = cx.section("ball", |cx| cx.ball());
-    let (hok, h) = cx.section("hint", |cx| cx.hint());
-    let zok = cx.section("norm", |cx| cx.norm_check());
-    let w1 = cx.section("decompose", |cx| cx.decompose(&h));
+    let (hok, h) = cx.section("hint", |cx| if PUBLIC_INPUTS { cx.aggregate_hint() } else { cx.hint() });
+    let (zok, w1) = if PUBLIC_INPUTS {
+        let high = cx.section("use_hint", |cx| h.iter().enumerate().map(|(i,h)| cx.fast_hint(i,h)).collect());
+        (Lin::one(), high)
+    } else {
+        (cx.section("norm", |cx| cx.norm_check()), cx.section("decompose", |cx| cx.decompose(&h)))
+    };
     let eq = cx.section("challenge", |cx| cx.challenge(&w1));
+    if PUBLIC_INPUTS {
+        // All calls, including copies of call zero used for padding, must verify.
+        cx.section("accept", |cx| {
+            for flag in [hok, zok, eq, ball] {
+                cx.eq(flag, &Lin::one());
+            }
+        });
+        assert_eq!(cx.lay.keccak_in.len(), USED_PERMS);
+        cx.section("keccak_slots", |cx| cx.unused_slots());
+        return;
+    }
     let tr = cx.section("tr", |cx| cx.tr());
     let msg = if MSG_BYTES != 0 { cx.section("message", |cx| cx.message()) } else { Lin::one() };
     cx.section("out", |cx| {
@@ -1029,5 +1128,58 @@ fn define(cx: &mut Cx) {
 }
 
 #[cfg(test)]
-#[path = "circuit/tests.rs"]
-mod tests;
+record_tests! {
+    #[path = "circuit/tests.rs"]
+    mod tests;
+}
+
+#[cfg(test)]
+pub fn check_aggregate_weight(weight: usize) -> bool {
+    assert!(PUBLIC_INPUTS);
+    let tweak = Tweak::default();
+    let mut w = vec![0; (1 << CALL_LOG) / 64];
+    let base = STMT_BASE + 8 * (STMT_SIG + CTILDE_BYTES);
+    for i in 0..weight {
+        // Odd stride distributes set bits over the entire power-of-two domain.
+        f2::set(&mut w, base + (i * 137) % (K * N), true);
+    }
+    let mut witness = Cx::new(Some(w), &tweak);
+    witness.aggregate_hint();
+    let mut rows = Cx::new(None, &tweak);
+    let (ok, _) = rows.aggregate_hint();
+    rows.eq(ok, &Lin::one());
+    rows.b.circuit.check(witness.w.as_ref().unwrap()).is_ok()
+}
+
+#[cfg(test)]
+pub fn check_fast_hint() {
+    let tweak = Tweak::default();
+    let mut rows = Cx::new(None, &tweak);
+    let hint = bit(STMT_BASE);
+    let high = rows.fast_hint(0, &hint);
+    for u in 0..64u32 {
+        for p in [false, true] {
+            for h in [false, true] {
+                let mut w = vec![0u64; (1 << CALL_LOG) / 64];
+                for j in 0..6 {
+                    f2::set(&mut w, rows.plo.bit(Grp::U, 0) + j, u >> j & 1 == 1);
+                }
+                f2::set(&mut w, rows.plo.bit(Grp::Positive, 0), p);
+                f2::set(&mut w, STMT_BASE, h);
+                let mut witness = Cx::new(Some(w), &tweak);
+                witness.fast_hint(0, &hint);
+                let bits = witness.w.as_ref().unwrap();
+                let valid = u < W1_MOD || (u == W1_MOD && !p);
+                assert_eq!(rows.b.circuit.check(bits).is_ok(), valid, "{u} {p} {h}");
+                if valid {
+                    let actual = high.iter().enumerate().fold(0, |a, (j, bit)| a | ((bit.eval(bits) as u32) << j));
+                    for m in [0, GAMMA2 - 1] {
+                        let t = (2*u + p as u32) as i64;
+                        let w = (GAMMA2 as i64*(t-1) + m as i64 + 1).rem_euclid(Q as i64);
+                        assert_eq!(actual, super::reference::use_hint(h, w as u32), "{u} {p} {h}");
+                    }
+                }
+            }
+        }
+    }
+}

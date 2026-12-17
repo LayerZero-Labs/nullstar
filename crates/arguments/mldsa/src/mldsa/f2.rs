@@ -22,17 +22,29 @@ pub const PRIME_BASE: usize = 0;
 /// (lane x + 5y < 25, so g < 1600; positions 1600..2047 are zero). Unused slots (k ≥ the call's 89 permutations) hold
 /// input 0 and output Keccak-f(0).
 pub const STATE_LOG: usize = 11;
-const KECCAK_LOG: usize = STATE_LOG + PERMS_LOG;
+const KECCAK_LOG: usize = if super::PUBLIC_INPUTS { FIRST_LOG } else { STATE_LOG + PERMS_LOG };
 pub const KECCAK_IN_BASE: usize = (1usize << PRIME_LOG).next_multiple_of(1 << KECCAK_LOG);
-pub const KECCAK_OUT_BASE: usize = KECCAK_IN_BASE + (1 << KECCAK_LOG);
-pub const STMT_BASE: usize = (KECCAK_OUT_BASE + (1 << KECCAK_LOG)).next_multiple_of(1 << STMT_LOG);
+// Packed ML-DSA-44 lays out eight inputs, eight outputs, then the last
+// input and output. Every GKR claim still opens an aligned subcube.
+pub const SLOTS: usize = if super::PUBLIC_INPUTS { 9 } else { 1 << PERMS_LOG };
+const FIRST_LOG: usize = STATE_LOG + super::params::KECCAK_GKR[0].1;
+pub const KECCAK_OUT_BASE: usize = KECCAK_IN_BASE + if super::PUBLIC_INPUTS { 1 << FIRST_LOG } else { 1 << KECCAK_LOG };
+pub const STMT_BASE: usize = (KECCAK_IN_BASE + (2 * SLOTS << STATE_LOG)).next_multiple_of(1 << STMT_LOG);
+
+pub const fn state_base(region: usize, slot: usize) -> usize {
+    if super::PUBLIC_INPUTS && slot == 8 {
+        KECCAK_IN_BASE + ((16 + (region == KECCAK_OUT_BASE) as usize) << STATE_LOG)
+    } else {
+        region + (slot << STATE_LOG)
+    }
+}
 /// The rest of the F2 witness (comparators, compaction, hint, …): allocated by [`Builder`] from here.
 pub const F2_REST_BASE: usize = STMT_BASE + (1 << STMT_LOG);
 const _: () = {
     // Aligned, disjoint sub-cubes: prime [0, 2^PRIME_LOG), Keccak in/out, statement, then the rest.
     assert!(PRIME_BASE.is_multiple_of(1 << PRIME_LOG));
-    assert!(KECCAK_IN_BASE.is_multiple_of(1 << KECCAK_LOG) && KECCAK_OUT_BASE.is_multiple_of(1 << KECCAK_LOG));
-    assert!(KECCAK_IN_BASE >= PRIME_BASE + (1 << PRIME_LOG) && KECCAK_OUT_BASE + (1 << KECCAK_LOG) <= STMT_BASE);
+    assert!(KECCAK_IN_BASE.is_multiple_of(1 << KECCAK_LOG) && KECCAK_OUT_BASE.is_multiple_of(1 << FIRST_LOG));
+    assert!(KECCAK_IN_BASE >= PRIME_BASE + (1 << PRIME_LOG) && state_base(KECCAK_OUT_BASE, SLOTS - 1) + (1 << STATE_LOG) <= STMT_BASE);
     assert!(STMT_BASE.is_multiple_of(1 << STMT_LOG) && F2_REST_BASE < 1 << CALL_LOG);
 };
 /// ExpandA's filter columns (specs/nullstar/mldsa.md V14.3), two aligned blocks at the top of the call: the flattened
@@ -44,20 +56,22 @@ pub const SAMPLES: usize = super::params::K * super::params::L * SAMPLES_PER_ENT
 /// Samples per ExpandA entry (5 SHAKE128 blocks of 56 three-byte samples).
 pub const SAMPLES_PER_ENTRY: usize = super::params::EXPANDA_BLOCKS * 56;
 pub const SAMPLES_LOG: usize = SAMPLES.next_power_of_two().trailing_zeros() as usize;
-pub const RANK_BASE: usize = (1 << CALL_LOG) - (1 << (SAMPLES_LOG + 3));
-pub const ACC_BASE: usize = RANK_BASE - (1 << SAMPLES_LOG);
+// Public aggregates compute ExpandA outside W. Both absent regions start at the end.
+pub const RANK_BASE: usize = if super::PUBLIC_INPUTS { 1 << CALL_LOG } else { (1 << CALL_LOG) - (1 << (SAMPLES_LOG + 3)) };
+pub const ACC_BASE: usize = if super::PUBLIC_INPUTS { 1 << CALL_LOG } else { RANK_BASE - (1 << SAMPLES_LOG) };
 const _: () = assert!(ACC_BASE > F2_REST_BASE && RANK_BASE.is_multiple_of(1 << (SAMPLES_LOG + 3)) && ACC_BASE.is_multiple_of(1 << SAMPLES_LOG));
 
 /// Statement byte offsets.
 pub const STMT_PK: usize = 0;
-pub const STMT_SIG: usize = STMT_PK + super::params::PK_BYTES;
-pub const STMT_MU: usize = STMT_SIG + super::params::SIG_BYTES;
+// The aggregate has only μ (an aligned 512-bit opening) and private c-tilde and hint bits.
+pub const STMT_SIG: usize = if super::PUBLIC_INPUTS { 64 } else { STMT_PK + super::params::PK_BYTES };
+pub const STMT_MU: usize = if super::PUBLIC_INPUTS { 0 } else { STMT_SIG + super::params::SIG_BYTES };
 /// tr = SHAKE256(pk, 64) (FIPS 204's public-key hash), which the circuit computes and the record must hold.
 pub const STMT_TR: usize = STMT_MU + 64;
 /// The fixed-length variant's message (V17), MSG_BYTES bytes (none in the default variant).
 pub const STMT_MSG: usize = STMT_TR + 64;
 pub const STMT_OUT: usize = STMT_MSG + super::params::MSG_BYTES;
-pub const STMT_BYTES: usize = STMT_OUT + 1;
+pub const STMT_BYTES: usize = if super::PUBLIC_INPUTS { STMT_SIG + super::params::CTILDE_BYTES + super::params::K * super::params::N / 8 } else { STMT_OUT + 1 };
 const _: () = assert!(STMT_BYTES * 8 <= 1 << STMT_LOG);
 
 /// An affine form over GF(2): ⊕ of the listed call bits, ⊕ 1 if `one`. Bits may repeat (they cancel in pairs).
@@ -135,7 +149,7 @@ pub struct Builder {
 
 /// The F2 witness's ranges of a call, in allocation order.
 pub fn f2_ranges() -> [std::ops::Range<usize>; 2] {
-    [PRIME_BASE + super::prime::Layout::new().used..PRIME_BASE + (1 << PRIME_LOG), F2_REST_BASE..ACC_BASE]
+    [PRIME_BASE + super::prime::Layout::new().used..KECCAK_IN_BASE, F2_REST_BASE..if super::PUBLIC_INPUTS { 1 << CALL_LOG } else { ACC_BASE }]
 }
 
 impl Default for Builder {

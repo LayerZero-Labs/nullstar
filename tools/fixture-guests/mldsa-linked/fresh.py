@@ -50,7 +50,7 @@ def generate(out, scheme, n):
     return records
 
 
-def build(directory, scheme, live, records):
+def write_records(directory, scheme, live, records):
     if live <= 0 or len(records) != live * STRIDE:
         raise ValueError("expected exactly one record per live signature")
     slots = 1 << (live - 1).bit_length()
@@ -60,6 +60,11 @@ def build(directory, scheme, live, records):
     (directory / "program.json").write_text(json.dumps(dict(mem_conf=conf, mldsa_lane=lane)))
     trusted = records.ljust(STRIDE * slots, b"\0")
     (directory / "trusted_advice.bin").write_bytes(trusted)
+    return hashlib.sha256(trusted).hexdigest(), conf, slots
+
+
+def build(directory, scheme, live, records):
+    digest, conf, slots = write_records(directory, scheme, live, records)
     (directory / "untrusted_advice.bin").write_bytes(struct.pack("<Q", 1) * live + bytes(8 * (slots - live)))
 
     # OR the mismatches over all slots. An invalid live record cannot be offset by a
@@ -96,7 +101,7 @@ _start:
     subprocess.run(["rustc", "--edition=2021", "--target=riscv64imac-unknown-none-elf",
                     "-Cpanic=abort", "-Copt-level=3", "-Clink-arg=-Ttext=0x80000000",
                     src, "-o", directory / "program.elf"], check=True)
-    return hashlib.sha256(trusted).hexdigest()
+    return digest
 
 
 def partitions(n):
@@ -120,6 +125,19 @@ def run(args):
         records = generate(directory / "gen", args.set, end)
         first = args.first
         for n in args.counts:
+            if args.aggregate_sample_joint:
+                digest, _, _ = write_records(directory, 44, n, records[first * STRIDE:(first + n) * STRIDE])
+                result = subprocess.check_output(
+                    [args.binary.resolve(), "--aggregate-sample-joint", directory, str(n)])
+                row = json.loads(result.splitlines()[-1])
+                if (row["variant"] != "aggregate-sample-joint" or row["records_sha256"] != digest
+                        or row["live"] != n or row["slots"] != 1 << (n - 1).bit_length()):
+                    raise ValueError("driver proved the wrong aggregate")
+                row.update(first=first, prover_per_second=n / row["prover_s"],
+                           verified_per_second=n / row["end_to_end_s"])
+                print(json.dumps(row, separators=(",", ":")), flush=True)
+                first += n
+                continue
             if args.public_work_only:
                 path = directory / "live.bin"
                 data = records[first * STRIDE:(first + n) * STRIDE]
@@ -205,7 +223,11 @@ if __name__ == "__main__":
                       help="also prove disjoint power-of-two slices of the same batch separately")
     mode.add_argument("--public-work-only", action="store_true",
                       help="time uncached public derivations only, without generating a proof")
+    mode.add_argument("--aggregate-sample-joint", action="store_true",
+                      help="prove the standalone ML-DSA-44 aggregate with Flock Fast and prime Akita")
     args = parser.parse_args()
+    if args.aggregate_sample_joint and (args.set != 44 or args.shared_trace):
+        parser.error("--aggregate-sample-joint requires set 44 and excludes --shared-trace")
     if args.shared_trace and (args.public_work_only or args.layout_baseline):
         parser.error("--shared-trace requires a proof and --layout-baseline selects it automatically")
     run(args)

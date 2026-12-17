@@ -17,9 +17,35 @@
 
 pub mod keccak;
 pub mod lane;
+// Record tests depend on the linked layout, the ExpandA filter and verdict semantics.
+#[cfg(test)]
+macro_rules! record_tests {
+    ($($item:item)*) => { $($item)* };
+}
+
 pub mod v44;
 pub mod v44m;
 
 pub use lane::Set;
 pub mod v87;
 pub mod v87m;
+
+mod arithmetic;
+mod fused;
+mod lookup;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FoldMode {
+    Dense,
+    #[cfg(all(test, feature = "mldsa-prime-akita", feature = "pcs-flock"))]
+    Streamed,
+    FuseBoth,
+}
+
+#[cfg(feature = "mldsa-prime-akita")]
+mod quotient_akita;
+
+/// Experimental public-input ML-DSA-44 proof with a single batched Akita opening.
+#[cfg(feature = "mldsa-prime-akita")]
+#[allow(dead_code)]
+pub mod aggregate44_sample_joint;
