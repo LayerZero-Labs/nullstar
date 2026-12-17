@@ -61,10 +61,18 @@ fn mldsa_from_program_json(json: &[u8]) -> Result<Option<crate::mldsa::lane::Lan
     match (set, b) {
         (Some(set), Some(b)) => {
             let lane = crate::mldsa::lane::Lane::new(set, b);
-            match x.get("trace_layout") {
+            let lane = match x.get("trace_layout") {
+                None => lane,
+                Some(v) if v == "shared-v1" => lane.with_shared_trace(),
+                Some(_) => return Err(refuse("V12", "unknown ML-DSA trace layout")),
+            };
+            // `bitz_r1`: BitZ's r₁ in the prime lane (bitz::Profile::R1_RANGE); absent for the shipped profile.
+            match x.get("bitz_r1") {
                 None => Ok(Some(lane)),
-                Some(v) if v == "shared-v1" => Ok(Some(lane.with_shared_trace())),
-                Some(_) => Err(refuse("V12", "unknown ML-DSA trace layout")),
+                Some(v) => {
+                    let r1 = v.as_u64().and_then(|r| u8::try_from(r).ok()).ok_or_else(|| refuse("V12", "invalid BitZ r1"))?;
+                    lane.with_bitz_r1(r1).map(Some).map_err(|e| refuse("V12", format!("BitZ r1 = {r1}: {e:?}")))
+                }
             }
         }
         _ => Err(refuse("V12", format!("program.json: mldsa_lane = {x} is not {{\"set\": 44 or 87, \"b\": b, optionally \"message_bytes\": 512}}"))),
@@ -191,4 +199,31 @@ pub fn program_key_committed<B: crate::pcs::Pcs>(
         key.check()?;
         Ok((key, table, committed))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mldsa_from_program_json;
+    use crate::mldsa::lane::{Lane, Set};
+
+    fn parse(bitz_r1: Option<&str>) -> Result<Option<Lane>, String> {
+        let extra = bitz_r1.map_or(String::new(), |v| format!(", \"bitz_r1\": {v}"));
+        let json = format!("{{\"mldsa_lane\": {{\"set\": 44, \"b\": 3, \"message_bytes\": 512{extra}}}}}");
+        mldsa_from_program_json(json.as_bytes()).map_err(|e| format!("{}: {}", e.row, e.why))
+    }
+
+    /// V19: `bitz_r1` in 12..=20 is the lane's r₁; 17 is the undeclared lane; anything else is a V12 refusal.
+    #[test]
+    fn program_json_bitz_r1() {
+        let plain = Lane::new(Set::Mldsa44Msg, 3);
+        assert_eq!(parse(None).unwrap(), Some(plain));
+        assert_eq!(parse(Some("17")).unwrap(), Some(plain), "the shipped r1 has the undeclared lane's identity");
+        for r1 in [12u8, 15, 20] {
+            assert_eq!(parse(Some(&r1.to_string())).unwrap(), Some(plain.with_bitz_r1(r1).unwrap()));
+        }
+        for bad in ["11", "21", "256", "-1", "\"12\"", "12.5", "null"] {
+            let err = parse(Some(bad)).unwrap_err();
+            assert!(err.starts_with("V12"), "bitz_r1 = {bad}: {err}");
+        }
+    }
 }

@@ -17,6 +17,25 @@ use sha3::Digest;
 // The test harness (as in `tests`).
 // ---------------------------------------------------------------------------------------------------------------
 
+thread_local! {
+    /// BitZ's r₁ for this thread's attacks (spec V19): the shipped 17 unless [`at_r1`] sets another. Each test runs
+    /// on its own thread, so a value never leaks into another test.
+    static R1: std::cell::Cell<usize> = const { std::cell::Cell::new(bitz::Profile::SHIPPED.r1) };
+}
+
+/// The shape both the cheating prover and the verifier use for 2^b calls.
+fn shape(b: usize) -> Shape {
+    Shape { b, r1: R1.with(|r| r.get()) }
+}
+
+/// Run `attack` with prover and verifier at BitZ r₁ = `r1`.
+fn at_r1(r1: usize, attack: impl FnOnce()) {
+    let old = R1.with(|r| r.replace(r1));
+    eprintln!("[attack] --- BitZ r1 = {r1} ---");
+    attack();
+    R1.with(|r| r.set(old));
+}
+
 fn calls(n: usize, seed: u64) -> Vec<Words> {
     (0..n)
         .map(|i| {
@@ -56,7 +75,7 @@ fn w_mle(m: &bitz::BitMatrix, point: &[K]) -> K {
 fn check_at(lay: &Layout, stmt: &[Words], b: usize, narg: &[u8]) -> Result<WClaim> {
     let st = statement(lay, stmt);
     let mut v = jt::verifier(&st, narg);
-    let out = verify(&mut v, &st, lay, Shape::new(b))?;
+    let out = verify(&mut v, &st, lay, shape(b))?;
     v.finish()?;
     Ok(out)
 }
@@ -172,7 +191,7 @@ fn cheat_prove(lay: &Layout, stmt: &[Words], c: &Cheat) -> Result<Forged> {
     let st = statement(lay, stmt);
     let calls = c.witness.as_deref().unwrap_or(stmt);
     let mut tr = jt::prover(&st);
-    let shape = Shape::new(calls.len().trailing_zeros() as usize);
+    let shape = shape(calls.len().trailing_zeros() as usize);
     let l = LOG_ROWS + shape.b;
     bind(&mut tr, &st, shape)?;
     tr.grind(g_tau(l));
@@ -443,10 +462,9 @@ fn a5_forged_rounds_and_forged_bitz_round1() {
     let lay = Layout::new();
     let cs = pointwise_violation(0xa5);
     let f = cheat_prove(&lay, &cs, &Cheat { forge_rounds: true, fix_eval: Some(I_U), forge_bitz: true, ..Default::default() });
-    match f {
-        Err(e) => eprintln!("[attack] A5: the cheating BitZ prover could not continue: {e:?}"),
-        Ok(f) => expect_reject("A5 forged rounds + forged µ′/fold", verdict(&lay, &cs, &f.narg), "lane rejects"),
-    }
+    // The forgery must reach the verifier: a cheating prover that stops early would test nothing.
+    let f = f.unwrap_or_else(|e| panic!("A5: the cheating BitZ prover did not produce a proof: {e:?}"));
+    expect_reject("A5 forged rounds + forged µ′/fold", verdict(&lay, &cs, &f.narg), "bitz");
 }
 
 /// A6: Decompose violated (r0 + 1, nothing else); forged rounds, r0's final value fixed.
@@ -757,4 +775,74 @@ fn f2_layout_disjoint_and_ranges_below_p() {
         assert!(pos.max(neg) < P, "{:?}", f.out);
         eprintln!("[attack] F2 family {:?}: range < 2^{}", f.out, 128 - pos.max(neg).leading_zeros());
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// V19. The same attacks at every BitZ shape a program can declare.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Every attack that reaches BitZ (forged rounds caught at the µ′ residue, a forged Round 1, wrong calls or families,
+/// substituted witnesses, transcript tampering) at r₁ = 12, 15 and 20 as well as the shipped 17. At b ≤ 2 a lower r₁
+/// gives BitZ a smaller t, a larger s and fewer seed grinding bits (t = r₁ while r₁ ≤ log₂ bits).
+#[test]
+fn bitz_attacks_at_every_declared_r1() {
+    for r1 in [12, 15, 20] {
+        at_r1(r1, || {
+            let b = 1;
+            let (t, s) = (shape(b).bitz().t, shape(b).bitz().s);
+            assert_eq!(t + s, LOG_LOCAL + b);
+            eprintln!("[attack] r1 = {r1}: BitZ (t, s) = ({t}, {s}) at b = {b}");
+            a1_forged_rounds_absorbed_in_w_hat();
+            a2_arbitrary_s0_and_noncanonical_zero();
+            a3_final_value_not_matching();
+            a4_final_values_consistent_but_false();
+            a5_forged_rounds_and_forged_bitz_round1();
+            a6_decompose_violation_forged();
+            a7_family_violation_with_shifted_values();
+            c1_one_wrong_call_of_four_forged();
+            c2_one_wrong_family_of_four();
+            d1_prove_for_valid_w_prime_present_violating_w();
+            d2_reordered_calls_in_the_witness();
+            e_transcript_tampering();
+        });
+    }
+}
+
+/// A proof at one r₁ is rejected by a verifier at another, in both directions, even on the honest statement.
+#[test]
+fn bitz_r1_mismatch_is_rejected() {
+    let lay = Layout::new();
+    let cs = calls(2, 0x19);
+    for (prove_r1, verify_r1) in [(12, 17), (17, 12), (15, 20)] {
+        let mut narg = Vec::new();
+        at_r1(prove_r1, || narg = honest_narg(&lay, &cs));
+        at_r1(prove_r1, || assert!(check(&lay, &cs, &narg).is_ok(), "honest at r1 = {prove_r1}"));
+        at_r1(verify_r1, || {
+            expect_reject(&format!("V19 proof at r1 = {prove_r1} checked at {verify_r1}"),
+                verdict(&lay, &cs, &narg), "lane rejects")
+        });
+    }
+}
+
+/// At BitZ's column cap: r₁ = 12 and 2^(25 − LOG_LOCAL) calls give (t, s) = (12, 13), the largest s the t rule
+/// allows (S_MAX). A pointwise violation in the last call, with forged rounds, must fail at the µ′ residue; with a
+/// forged Round 1 as well, at BitZ's GKR. The honest batch verifies at the same shape.
+#[test]
+fn bitz_forgeries_at_the_column_cap() {
+    at_r1(12, || {
+        let lay = Layout::new();
+        let b = 25 - LOG_LOCAL;
+        let p = shape(b).bitz();
+        assert_eq!((p.t, p.s), (12, bitz::Profile::S_MAX));
+        let mut cs = calls(1 << b, 0x5c);
+        assert!(check(&lay, &cs, &honest_narg(&lay, &cs)).is_ok(), "the honest batch at (12, 13)");
+        let last = cs.len() - 1;
+        cs[last].get_mut(Grp::G)[N + 17] += 1;
+        assert!(!relations_hold(&cs[last]));
+        let f = cheat_prove(&lay, &cs, &Cheat { forge_rounds: true, fix_eval: Some(I_WH), ..Default::default() }).unwrap();
+        expect_reject("cap: forged rounds", verdict(&lay, &cs, &f.narg), "µ′ residue");
+        let f = cheat_prove(&lay, &cs, &Cheat { forge_rounds: true, fix_eval: Some(I_U), forge_bitz: true, ..Default::default() })
+            .unwrap_or_else(|e| panic!("cap: the cheating BitZ prover did not produce a proof: {e:?}"));
+        expect_reject("cap: forged rounds + forged µ′/fold", verdict(&lay, &cs, &f.narg), "bitz");
+    });
 }

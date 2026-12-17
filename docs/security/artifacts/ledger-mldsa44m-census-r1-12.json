@@ -1,0 +1,6281 @@
+{
+ "schema": "ledger-mldsa-census/1: per case (b, m, linked) the lane instance's challenge sites in transcript order, W's commitment exchange and the backend's opening excluded (the backend's table): index, stage, role, field, kind, elements, multiplicity (consecutive equal draws), loss per draw, degree (a sumcheck round's: its message is degree words), grind_bits, fresh (a message or a nonce absorbed before each draw), runs = [first, last]; then sigma_l (sum of losses over K without the seed) and sigma_l_fp",
+ "cases": [
+  {
+   "b": 0,
+   "m": 20,
+   "linked": true,
+   "draws": 1025,
+   "sigma_l": 2766,
+   "sigma_l_fp": 90,
+   "sites": [
+    {
+     "index": 0,
+     "stage": "F2 lane",
+     "role": "tau (20 elements)",
+     "field": "K",
+     "kind": "site",
+     "elements": 20,
+     "multiplicity": 1,
+     "loss": 20,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 5,
+     "fresh": true,
+     "runs": [
+      0,
+      0
+     ]
+    },
+    {
+     "index": 1,
+     "stage": "F2 lane",
+     "role": "zerocheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      1,
+      20
+     ]
+    },
+    {
+     "index": 2,
+     "stage": "F2 lane",
+     "role": "gamma",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      21,
+      21
+     ]
+    },
+    {
+     "index": 3,
+     "stage": "F2 lane",
+     "role": "reshape round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 21,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      22,
+      42
+     ]
+    },
+    {
+     "index": 4,
+     "stage": "Keccak GKR",
+     "role": "z (18 elements)",
+     "field": "K",
+     "kind": "site",
+     "elements": 18,
+     "multiplicity": 1,
+     "loss": 18,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 5,
+     "fresh": true,
+     "runs": [
+      43,
+      43
+     ]
+    },
+    {
+     "index": 5,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      44,
+      61
+     ]
+    },
+    {
+     "index": 6,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      62,
+      62
+     ]
+    },
+    {
+     "index": 7,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      63,
+      73
+     ]
+    },
+    {
+     "index": 8,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      74,
+      91
+     ]
+    },
+    {
+     "index": 9,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      92,
+      92
+     ]
+    },
+    {
+     "index": 10,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      93,
+      103
+     ]
+    },
+    {
+     "index": 11,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      104,
+      121
+     ]
+    },
+    {
+     "index": 12,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      122,
+      122
+     ]
+    },
+    {
+     "index": 13,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      123,
+      133
+     ]
+    },
+    {
+     "index": 14,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      134,
+      151
+     ]
+    },
+    {
+     "index": 15,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      152,
+      152
+     ]
+    },
+    {
+     "index": 16,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      153,
+      163
+     ]
+    },
+    {
+     "index": 17,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      164,
+      181
+     ]
+    },
+    {
+     "index": 18,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      182,
+      182
+     ]
+    },
+    {
+     "index": 19,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      183,
+      193
+     ]
+    },
+    {
+     "index": 20,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      194,
+      211
+     ]
+    },
+    {
+     "index": 21,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      212,
+      212
+     ]
+    },
+    {
+     "index": 22,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      213,
+      223
+     ]
+    },
+    {
+     "index": 23,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      224,
+      241
+     ]
+    },
+    {
+     "index": 24,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      242,
+      242
+     ]
+    },
+    {
+     "index": 25,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      243,
+      253
+     ]
+    },
+    {
+     "index": 26,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      254,
+      271
+     ]
+    },
+    {
+     "index": 27,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      272,
+      272
+     ]
+    },
+    {
+     "index": 28,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      273,
+      283
+     ]
+    },
+    {
+     "index": 29,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      284,
+      301
+     ]
+    },
+    {
+     "index": 30,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      302,
+      302
+     ]
+    },
+    {
+     "index": 31,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      303,
+      313
+     ]
+    },
+    {
+     "index": 32,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      314,
+      331
+     ]
+    },
+    {
+     "index": 33,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      332,
+      332
+     ]
+    },
+    {
+     "index": 34,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      333,
+      343
+     ]
+    },
+    {
+     "index": 35,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      344,
+      361
+     ]
+    },
+    {
+     "index": 36,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      362,
+      362
+     ]
+    },
+    {
+     "index": 37,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      363,
+      373
+     ]
+    },
+    {
+     "index": 38,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      374,
+      391
+     ]
+    },
+    {
+     "index": 39,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      392,
+      392
+     ]
+    },
+    {
+     "index": 40,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      393,
+      403
+     ]
+    },
+    {
+     "index": 41,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      404,
+      421
+     ]
+    },
+    {
+     "index": 42,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      422,
+      422
+     ]
+    },
+    {
+     "index": 43,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      423,
+      433
+     ]
+    },
+    {
+     "index": 44,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      434,
+      451
+     ]
+    },
+    {
+     "index": 45,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      452,
+      452
+     ]
+    },
+    {
+     "index": 46,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      453,
+      463
+     ]
+    },
+    {
+     "index": 47,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      464,
+      481
+     ]
+    },
+    {
+     "index": 48,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      482,
+      482
+     ]
+    },
+    {
+     "index": 49,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      483,
+      493
+     ]
+    },
+    {
+     "index": 50,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      494,
+      511
+     ]
+    },
+    {
+     "index": 51,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      512,
+      512
+     ]
+    },
+    {
+     "index": 52,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      513,
+      523
+     ]
+    },
+    {
+     "index": 53,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      524,
+      541
+     ]
+    },
+    {
+     "index": 54,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      542,
+      542
+     ]
+    },
+    {
+     "index": 55,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      543,
+      553
+     ]
+    },
+    {
+     "index": 56,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      554,
+      571
+     ]
+    },
+    {
+     "index": 57,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      572,
+      572
+     ]
+    },
+    {
+     "index": 58,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      573,
+      583
+     ]
+    },
+    {
+     "index": 59,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      584,
+      601
+     ]
+    },
+    {
+     "index": 60,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      602,
+      602
+     ]
+    },
+    {
+     "index": 61,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      603,
+      613
+     ]
+    },
+    {
+     "index": 62,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      614,
+      631
+     ]
+    },
+    {
+     "index": 63,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      632,
+      632
+     ]
+    },
+    {
+     "index": 64,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      633,
+      643
+     ]
+    },
+    {
+     "index": 65,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      644,
+      661
+     ]
+    },
+    {
+     "index": 66,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      662,
+      662
+     ]
+    },
+    {
+     "index": 67,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      663,
+      673
+     ]
+    },
+    {
+     "index": 68,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      674,
+      691
+     ]
+    },
+    {
+     "index": 69,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      692,
+      692
+     ]
+    },
+    {
+     "index": 70,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      693,
+      703
+     ]
+    },
+    {
+     "index": 71,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      704,
+      721
+     ]
+    },
+    {
+     "index": 72,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      722,
+      722
+     ]
+    },
+    {
+     "index": 73,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      723,
+      733
+     ]
+    },
+    {
+     "index": 74,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      734,
+      751
+     ]
+    },
+    {
+     "index": 75,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      752,
+      752
+     ]
+    },
+    {
+     "index": 76,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      753,
+      763
+     ]
+    },
+    {
+     "index": 77,
+     "stage": "ExpandA filter",
+     "role": "zeta (17 elements)",
+     "field": "K",
+     "kind": "site",
+     "elements": 17,
+     "multiplicity": 1,
+     "loss": 17,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 5,
+     "fresh": true,
+     "runs": [
+      764,
+      764
+     ]
+    },
+    {
+     "index": 78,
+     "stage": "ExpandA filter",
+     "role": "filter round (degree 11)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 13,
+     "loss": 11,
+     "degree": 11,
+     "round_message_words": null,
+     "grind_bits": 4,
+     "fresh": true,
+     "runs": [
+      765,
+      777
+     ]
+    },
+    {
+     "index": 79,
+     "stage": "ExpandA filter",
+     "role": "xi (3 elements)",
+     "field": "K",
+     "kind": "site",
+     "elements": 3,
+     "multiplicity": 1,
+     "loss": 3,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      778,
+      778
+     ]
+    },
+    {
+     "index": 80,
+     "stage": "ExpandA filter",
+     "role": "A^ gather round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      779,
+      797
+     ]
+    },
+    {
+     "index": 81,
+     "stage": "ExpandA filter",
+     "role": "sample gather round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      798,
+      815
+     ]
+    },
+    {
+     "index": 82,
+     "stage": "prime lane",
+     "role": "beta || tau (11 elements)",
+     "field": "Fp",
+     "kind": "site",
+     "elements": 11,
+     "multiplicity": 1,
+     "loss": 11,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 4,
+     "fresh": true,
+     "runs": [
+      816,
+      816
+     ]
+    },
+    {
+     "index": 83,
+     "stage": "prime lane",
+     "role": "zerocheck row round (degree 3)",
+     "field": "Fp",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 10,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      817,
+      826
+     ]
+    },
+    {
+     "index": 84,
+     "stage": "prime lane",
+     "role": "tau_lin || rho (28 elements)",
+     "field": "Fp",
+     "kind": "site",
+     "elements": 28,
+     "multiplicity": 1,
+     "loss": 11,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 4,
+     "fresh": true,
+     "runs": [
+      827,
+      827
+     ]
+    },
+    {
+     "index": 85,
+     "stage": "prime lane",
+     "role": "reshape round (degree 2)",
+     "field": "Fp",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      828,
+      846
+     ]
+    },
+    {
+     "index": 86,
+     "stage": "BitZ",
+     "role": "Round 1 seed (q' in [2^93, 2^116))",
+     "field": "K",
+     "kind": "seed",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 650588,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 20,
+     "fresh": true,
+     "runs": [
+      847,
+      847
+     ]
+    },
+    {
+     "index": 87,
+     "stage": "BitZ",
+     "role": "zeta (7 elements)",
+     "field": "K",
+     "kind": "site",
+     "elements": 7,
+     "multiplicity": 1,
+     "loss": 7,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 3,
+     "fresh": true,
+     "runs": [
+      848,
+      848
+     ]
+    },
+    {
+     "index": 88,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 7,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      849,
+      855
+     ]
+    },
+    {
+     "index": 89,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      856,
+      856
+     ]
+    },
+    {
+     "index": 90,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 8,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      857,
+      864
+     ]
+    },
+    {
+     "index": 91,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      865,
+      865
+     ]
+    },
+    {
+     "index": 92,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 9,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      866,
+      874
+     ]
+    },
+    {
+     "index": 93,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      875,
+      875
+     ]
+    },
+    {
+     "index": 94,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 10,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      876,
+      885
+     ]
+    },
+    {
+     "index": 95,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      886,
+      886
+     ]
+    },
+    {
+     "index": 96,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      887,
+      897
+     ]
+    },
+    {
+     "index": 97,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      898,
+      898
+     ]
+    },
+    {
+     "index": 98,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 12,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      899,
+      910
+     ]
+    },
+    {
+     "index": 99,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      911,
+      911
+     ]
+    },
+    {
+     "index": 100,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 13,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      912,
+      924
+     ]
+    },
+    {
+     "index": 101,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      925,
+      925
+     ]
+    },
+    {
+     "index": 102,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 14,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      926,
+      939
+     ]
+    },
+    {
+     "index": 103,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      940,
+      940
+     ]
+    },
+    {
+     "index": 104,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 15,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      941,
+      955
+     ]
+    },
+    {
+     "index": 105,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      956,
+      956
+     ]
+    },
+    {
+     "index": 106,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 16,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      957,
+      972
+     ]
+    },
+    {
+     "index": 107,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      973,
+      973
+     ]
+    },
+    {
+     "index": 108,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 17,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      974,
+      990
+     ]
+    },
+    {
+     "index": 109,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      991,
+      991
+     ]
+    },
+    {
+     "index": 110,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      992,
+      1009
+     ]
+    },
+    {
+     "index": 111,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      1010,
+      1010
+     ]
+    },
+    {
+     "index": 112,
+     "stage": "BitZ",
+     "role": "post-GKR round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 12,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      1011,
+      1022
+     ]
+    },
+    {
+     "index": 113,
+     "stage": "link",
+     "role": "rho || rho_nu (22 elements)",
+     "field": "K",
+     "kind": "site",
+     "elements": 22,
+     "multiplicity": 1,
+     "loss": 22,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 5,
+     "fresh": true,
+     "runs": [
+      1023,
+      1023
+     ]
+    },
+    {
+     "index": 114,
+     "stage": "link",
+     "role": "delta_V digest (4 elements)",
+     "field": "K",
+     "kind": "digest",
+     "elements": 4,
+     "multiplicity": 1,
+     "loss": 0,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      1024,
+      1024
+     ]
+    }
+   ]
+  },
+  {
+   "b": 1,
+   "m": 20,
+   "linked": true,
+   "draws": 1064,
+   "sigma_l": 2894,
+   "sigma_l_fp": 95,
+   "sites": [
+    {
+     "index": 0,
+     "stage": "F2 lane",
+     "role": "tau (21 elements)",
+     "field": "K",
+     "kind": "site",
+     "elements": 21,
+     "multiplicity": 1,
+     "loss": 21,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 5,
+     "fresh": true,
+     "runs": [
+      0,
+      0
+     ]
+    },
+    {
+     "index": 1,
+     "stage": "F2 lane",
+     "role": "zerocheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 21,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      1,
+      21
+     ]
+    },
+    {
+     "index": 2,
+     "stage": "F2 lane",
+     "role": "gamma",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      22,
+      22
+     ]
+    },
+    {
+     "index": 3,
+     "stage": "F2 lane",
+     "role": "reshape round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 21,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      23,
+      43
+     ]
+    },
+    {
+     "index": 4,
+     "stage": "Keccak GKR",
+     "role": "z (19 elements)",
+     "field": "K",
+     "kind": "site",
+     "elements": 19,
+     "multiplicity": 1,
+     "loss": 19,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 5,
+     "fresh": true,
+     "runs": [
+      44,
+      44
+     ]
+    },
+    {
+     "index": 5,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      45,
+      63
+     ]
+    },
+    {
+     "index": 6,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      64,
+      64
+     ]
+    },
+    {
+     "index": 7,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      65,
+      75
+     ]
+    },
+    {
+     "index": 8,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      76,
+      94
+     ]
+    },
+    {
+     "index": 9,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      95,
+      95
+     ]
+    },
+    {
+     "index": 10,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      96,
+      106
+     ]
+    },
+    {
+     "index": 11,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      107,
+      125
+     ]
+    },
+    {
+     "index": 12,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      126,
+      126
+     ]
+    },
+    {
+     "index": 13,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      127,
+      137
+     ]
+    },
+    {
+     "index": 14,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      138,
+      156
+     ]
+    },
+    {
+     "index": 15,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      157,
+      157
+     ]
+    },
+    {
+     "index": 16,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      158,
+      168
+     ]
+    },
+    {
+     "index": 17,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      169,
+      187
+     ]
+    },
+    {
+     "index": 18,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      188,
+      188
+     ]
+    },
+    {
+     "index": 19,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      189,
+      199
+     ]
+    },
+    {
+     "index": 20,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      200,
+      218
+     ]
+    },
+    {
+     "index": 21,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      219,
+      219
+     ]
+    },
+    {
+     "index": 22,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      220,
+      230
+     ]
+    },
+    {
+     "index": 23,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      231,
+      249
+     ]
+    },
+    {
+     "index": 24,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      250,
+      250
+     ]
+    },
+    {
+     "index": 25,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      251,
+      261
+     ]
+    },
+    {
+     "index": 26,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      262,
+      280
+     ]
+    },
+    {
+     "index": 27,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      281,
+      281
+     ]
+    },
+    {
+     "index": 28,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      282,
+      292
+     ]
+    },
+    {
+     "index": 29,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      293,
+      311
+     ]
+    },
+    {
+     "index": 30,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      312,
+      312
+     ]
+    },
+    {
+     "index": 31,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      313,
+      323
+     ]
+    },
+    {
+     "index": 32,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      324,
+      342
+     ]
+    },
+    {
+     "index": 33,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      343,
+      343
+     ]
+    },
+    {
+     "index": 34,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      344,
+      354
+     ]
+    },
+    {
+     "index": 35,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      355,
+      373
+     ]
+    },
+    {
+     "index": 36,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      374,
+      374
+     ]
+    },
+    {
+     "index": 37,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      375,
+      385
+     ]
+    },
+    {
+     "index": 38,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      386,
+      404
+     ]
+    },
+    {
+     "index": 39,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      405,
+      405
+     ]
+    },
+    {
+     "index": 40,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      406,
+      416
+     ]
+    },
+    {
+     "index": 41,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      417,
+      435
+     ]
+    },
+    {
+     "index": 42,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      436,
+      436
+     ]
+    },
+    {
+     "index": 43,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      437,
+      447
+     ]
+    },
+    {
+     "index": 44,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      448,
+      466
+     ]
+    },
+    {
+     "index": 45,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      467,
+      467
+     ]
+    },
+    {
+     "index": 46,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      468,
+      478
+     ]
+    },
+    {
+     "index": 47,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      479,
+      497
+     ]
+    },
+    {
+     "index": 48,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      498,
+      498
+     ]
+    },
+    {
+     "index": 49,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      499,
+      509
+     ]
+    },
+    {
+     "index": 50,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      510,
+      528
+     ]
+    },
+    {
+     "index": 51,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      529,
+      529
+     ]
+    },
+    {
+     "index": 52,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      530,
+      540
+     ]
+    },
+    {
+     "index": 53,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      541,
+      559
+     ]
+    },
+    {
+     "index": 54,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      560,
+      560
+     ]
+    },
+    {
+     "index": 55,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      561,
+      571
+     ]
+    },
+    {
+     "index": 56,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      572,
+      590
+     ]
+    },
+    {
+     "index": 57,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      591,
+      591
+     ]
+    },
+    {
+     "index": 58,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      592,
+      602
+     ]
+    },
+    {
+     "index": 59,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      603,
+      621
+     ]
+    },
+    {
+     "index": 60,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      622,
+      622
+     ]
+    },
+    {
+     "index": 61,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      623,
+      633
+     ]
+    },
+    {
+     "index": 62,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      634,
+      652
+     ]
+    },
+    {
+     "index": 63,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      653,
+      653
+     ]
+    },
+    {
+     "index": 64,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      654,
+      664
+     ]
+    },
+    {
+     "index": 65,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      665,
+      683
+     ]
+    },
+    {
+     "index": 66,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      684,
+      684
+     ]
+    },
+    {
+     "index": 67,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      685,
+      695
+     ]
+    },
+    {
+     "index": 68,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      696,
+      714
+     ]
+    },
+    {
+     "index": 69,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      715,
+      715
+     ]
+    },
+    {
+     "index": 70,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      716,
+      726
+     ]
+    },
+    {
+     "index": 71,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      727,
+      745
+     ]
+    },
+    {
+     "index": 72,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      746,
+      746
+     ]
+    },
+    {
+     "index": 73,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      747,
+      757
+     ]
+    },
+    {
+     "index": 74,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      758,
+      776
+     ]
+    },
+    {
+     "index": 75,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      777,
+      777
+     ]
+    },
+    {
+     "index": 76,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      778,
+      788
+     ]
+    },
+    {
+     "index": 77,
+     "stage": "ExpandA filter",
+     "role": "zeta (18 elements)",
+     "field": "K",
+     "kind": "site",
+     "elements": 18,
+     "multiplicity": 1,
+     "loss": 18,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 5,
+     "fresh": true,
+     "runs": [
+      789,
+      789
+     ]
+    },
+    {
+     "index": 78,
+     "stage": "ExpandA filter",
+     "role": "filter round (degree 11)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 14,
+     "loss": 11,
+     "degree": 11,
+     "round_message_words": null,
+     "grind_bits": 4,
+     "fresh": true,
+     "runs": [
+      790,
+      803
+     ]
+    },
+    {
+     "index": 79,
+     "stage": "ExpandA filter",
+     "role": "xi (3 elements)",
+     "field": "K",
+     "kind": "site",
+     "elements": 3,
+     "multiplicity": 1,
+     "loss": 3,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      804,
+      804
+     ]
+    },
+    {
+     "index": 80,
+     "stage": "ExpandA filter",
+     "role": "A^ gather round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      805,
+      823
+     ]
+    },
+    {
+     "index": 81,
+     "stage": "ExpandA filter",
+     "role": "sample gather round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      824,
+      841
+     ]
+    },
+    {
+     "index": 82,
+     "stage": "prime lane",
+     "role": "beta || tau (12 elements)",
+     "field": "Fp",
+     "kind": "site",
+     "elements": 12,
+     "multiplicity": 1,
+     "loss": 12,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 4,
+     "fresh": true,
+     "runs": [
+      842,
+      842
+     ]
+    },
+    {
+     "index": 83,
+     "stage": "prime lane",
+     "role": "zerocheck row round (degree 3)",
+     "field": "Fp",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 10,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      843,
+      852
+     ]
+    },
+    {
+     "index": 84,
+     "stage": "prime lane",
+     "role": "zerocheck call round (degree 3, +1)",
+     "field": "Fp",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 4,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 3,
+     "fresh": true,
+     "runs": [
+      853,
+      853
+     ]
+    },
+    {
+     "index": 85,
+     "stage": "prime lane",
+     "role": "tau_lin || rho (28 elements)",
+     "field": "Fp",
+     "kind": "site",
+     "elements": 28,
+     "multiplicity": 1,
+     "loss": 11,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 4,
+     "fresh": true,
+     "runs": [
+      854,
+      854
+     ]
+    },
+    {
+     "index": 86,
+     "stage": "prime lane",
+     "role": "reshape round (degree 2)",
+     "field": "Fp",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      855,
+      873
+     ]
+    },
+    {
+     "index": 87,
+     "stage": "BitZ",
+     "role": "Round 1 seed (q' in [2^93, 2^116))",
+     "field": "K",
+     "kind": "seed",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 650588,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 20,
+     "fresh": true,
+     "runs": [
+      874,
+      874
+     ]
+    },
+    {
+     "index": 88,
+     "stage": "BitZ",
+     "role": "zeta (8 elements)",
+     "field": "K",
+     "kind": "site",
+     "elements": 8,
+     "multiplicity": 1,
+     "loss": 8,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 3,
+     "fresh": true,
+     "runs": [
+      875,
+      875
+     ]
+    },
+    {
+     "index": 89,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 8,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      876,
+      883
+     ]
+    },
+    {
+     "index": 90,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      884,
+      884
+     ]
+    },
+    {
+     "index": 91,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 9,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      885,
+      893
+     ]
+    },
+    {
+     "index": 92,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      894,
+      894
+     ]
+    },
+    {
+     "index": 93,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 10,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      895,
+      904
+     ]
+    },
+    {
+     "index": 94,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      905,
+      905
+     ]
+    },
+    {
+     "index": 95,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      906,
+      916
+     ]
+    },
+    {
+     "index": 96,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      917,
+      917
+     ]
+    },
+    {
+     "index": 97,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 12,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      918,
+      929
+     ]
+    },
+    {
+     "index": 98,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      930,
+      930
+     ]
+    },
+    {
+     "index": 99,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 13,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      931,
+      943
+     ]
+    },
+    {
+     "index": 100,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      944,
+      944
+     ]
+    },
+    {
+     "index": 101,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 14,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      945,
+      958
+     ]
+    },
+    {
+     "index": 102,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      959,
+      959
+     ]
+    },
+    {
+     "index": 103,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 15,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      960,
+      974
+     ]
+    },
+    {
+     "index": 104,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      975,
+      975
+     ]
+    },
+    {
+     "index": 105,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 16,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      976,
+      991
+     ]
+    },
+    {
+     "index": 106,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      992,
+      992
+     ]
+    },
+    {
+     "index": 107,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 17,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      993,
+      1009
+     ]
+    },
+    {
+     "index": 108,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      1010,
+      1010
+     ]
+    },
+    {
+     "index": 109,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      1011,
+      1028
+     ]
+    },
+    {
+     "index": 110,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      1029,
+      1029
+     ]
+    },
+    {
+     "index": 111,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      1030,
+      1048
+     ]
+    },
+    {
+     "index": 112,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      1049,
+      1049
+     ]
+    },
+    {
+     "index": 113,
+     "stage": "BitZ",
+     "role": "post-GKR round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 12,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      1050,
+      1061
+     ]
+    },
+    {
+     "index": 114,
+     "stage": "link",
+     "role": "rho || rho_nu (23 elements)",
+     "field": "K",
+     "kind": "site",
+     "elements": 23,
+     "multiplicity": 1,
+     "loss": 24,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 5,
+     "fresh": true,
+     "runs": [
+      1062,
+      1062
+     ]
+    },
+    {
+     "index": 115,
+     "stage": "link",
+     "role": "delta_V digest (4 elements)",
+     "field": "K",
+     "kind": "digest",
+     "elements": 4,
+     "multiplicity": 1,
+     "loss": 0,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      1063,
+      1063
+     ]
+    }
+   ]
+  },
+  {
+   "b": 2,
+   "m": 20,
+   "linked": true,
+   "draws": 1103,
+   "sigma_l": 3022,
+   "sigma_l_fp": 100,
+   "sites": [
+    {
+     "index": 0,
+     "stage": "F2 lane",
+     "role": "tau (22 elements)",
+     "field": "K",
+     "kind": "site",
+     "elements": 22,
+     "multiplicity": 1,
+     "loss": 22,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 5,
+     "fresh": true,
+     "runs": [
+      0,
+      0
+     ]
+    },
+    {
+     "index": 1,
+     "stage": "F2 lane",
+     "role": "zerocheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 22,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      1,
+      22
+     ]
+    },
+    {
+     "index": 2,
+     "stage": "F2 lane",
+     "role": "gamma",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      23,
+      23
+     ]
+    },
+    {
+     "index": 3,
+     "stage": "F2 lane",
+     "role": "reshape round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 21,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      24,
+      44
+     ]
+    },
+    {
+     "index": 4,
+     "stage": "Keccak GKR",
+     "role": "z (20 elements)",
+     "field": "K",
+     "kind": "site",
+     "elements": 20,
+     "multiplicity": 1,
+     "loss": 20,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 5,
+     "fresh": true,
+     "runs": [
+      45,
+      45
+     ]
+    },
+    {
+     "index": 5,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      46,
+      65
+     ]
+    },
+    {
+     "index": 6,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      66,
+      66
+     ]
+    },
+    {
+     "index": 7,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      67,
+      77
+     ]
+    },
+    {
+     "index": 8,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      78,
+      97
+     ]
+    },
+    {
+     "index": 9,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      98,
+      98
+     ]
+    },
+    {
+     "index": 10,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      99,
+      109
+     ]
+    },
+    {
+     "index": 11,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      110,
+      129
+     ]
+    },
+    {
+     "index": 12,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      130,
+      130
+     ]
+    },
+    {
+     "index": 13,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      131,
+      141
+     ]
+    },
+    {
+     "index": 14,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      142,
+      161
+     ]
+    },
+    {
+     "index": 15,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      162,
+      162
+     ]
+    },
+    {
+     "index": 16,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      163,
+      173
+     ]
+    },
+    {
+     "index": 17,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      174,
+      193
+     ]
+    },
+    {
+     "index": 18,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      194,
+      194
+     ]
+    },
+    {
+     "index": 19,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      195,
+      205
+     ]
+    },
+    {
+     "index": 20,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      206,
+      225
+     ]
+    },
+    {
+     "index": 21,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      226,
+      226
+     ]
+    },
+    {
+     "index": 22,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      227,
+      237
+     ]
+    },
+    {
+     "index": 23,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      238,
+      257
+     ]
+    },
+    {
+     "index": 24,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      258,
+      258
+     ]
+    },
+    {
+     "index": 25,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      259,
+      269
+     ]
+    },
+    {
+     "index": 26,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      270,
+      289
+     ]
+    },
+    {
+     "index": 27,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      290,
+      290
+     ]
+    },
+    {
+     "index": 28,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      291,
+      301
+     ]
+    },
+    {
+     "index": 29,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      302,
+      321
+     ]
+    },
+    {
+     "index": 30,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      322,
+      322
+     ]
+    },
+    {
+     "index": 31,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      323,
+      333
+     ]
+    },
+    {
+     "index": 32,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      334,
+      353
+     ]
+    },
+    {
+     "index": 33,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      354,
+      354
+     ]
+    },
+    {
+     "index": 34,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      355,
+      365
+     ]
+    },
+    {
+     "index": 35,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      366,
+      385
+     ]
+    },
+    {
+     "index": 36,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      386,
+      386
+     ]
+    },
+    {
+     "index": 37,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      387,
+      397
+     ]
+    },
+    {
+     "index": 38,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      398,
+      417
+     ]
+    },
+    {
+     "index": 39,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      418,
+      418
+     ]
+    },
+    {
+     "index": 40,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      419,
+      429
+     ]
+    },
+    {
+     "index": 41,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      430,
+      449
+     ]
+    },
+    {
+     "index": 42,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      450,
+      450
+     ]
+    },
+    {
+     "index": 43,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      451,
+      461
+     ]
+    },
+    {
+     "index": 44,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      462,
+      481
+     ]
+    },
+    {
+     "index": 45,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      482,
+      482
+     ]
+    },
+    {
+     "index": 46,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      483,
+      493
+     ]
+    },
+    {
+     "index": 47,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      494,
+      513
+     ]
+    },
+    {
+     "index": 48,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      514,
+      514
+     ]
+    },
+    {
+     "index": 49,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      515,
+      525
+     ]
+    },
+    {
+     "index": 50,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      526,
+      545
+     ]
+    },
+    {
+     "index": 51,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      546,
+      546
+     ]
+    },
+    {
+     "index": 52,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      547,
+      557
+     ]
+    },
+    {
+     "index": 53,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      558,
+      577
+     ]
+    },
+    {
+     "index": 54,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      578,
+      578
+     ]
+    },
+    {
+     "index": 55,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      579,
+      589
+     ]
+    },
+    {
+     "index": 56,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      590,
+      609
+     ]
+    },
+    {
+     "index": 57,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      610,
+      610
+     ]
+    },
+    {
+     "index": 58,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      611,
+      621
+     ]
+    },
+    {
+     "index": 59,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      622,
+      641
+     ]
+    },
+    {
+     "index": 60,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      642,
+      642
+     ]
+    },
+    {
+     "index": 61,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      643,
+      653
+     ]
+    },
+    {
+     "index": 62,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      654,
+      673
+     ]
+    },
+    {
+     "index": 63,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      674,
+      674
+     ]
+    },
+    {
+     "index": 64,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      675,
+      685
+     ]
+    },
+    {
+     "index": 65,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      686,
+      705
+     ]
+    },
+    {
+     "index": 66,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      706,
+      706
+     ]
+    },
+    {
+     "index": 67,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      707,
+      717
+     ]
+    },
+    {
+     "index": 68,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      718,
+      737
+     ]
+    },
+    {
+     "index": 69,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      738,
+      738
+     ]
+    },
+    {
+     "index": 70,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      739,
+      749
+     ]
+    },
+    {
+     "index": 71,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      750,
+      769
+     ]
+    },
+    {
+     "index": 72,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      770,
+      770
+     ]
+    },
+    {
+     "index": 73,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      771,
+      781
+     ]
+    },
+    {
+     "index": 74,
+     "stage": "Keccak GKR",
+     "role": "chi-sumcheck round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      782,
+      801
+     ]
+    },
+    {
+     "index": 75,
+     "stage": "Keccak GKR",
+     "role": "alpha",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 2,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      802,
+      802
+     ]
+    },
+    {
+     "index": 76,
+     "stage": "Keccak GKR",
+     "role": "wiring round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      803,
+      813
+     ]
+    },
+    {
+     "index": 77,
+     "stage": "ExpandA filter",
+     "role": "zeta (19 elements)",
+     "field": "K",
+     "kind": "site",
+     "elements": 19,
+     "multiplicity": 1,
+     "loss": 19,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 5,
+     "fresh": true,
+     "runs": [
+      814,
+      814
+     ]
+    },
+    {
+     "index": 78,
+     "stage": "ExpandA filter",
+     "role": "filter round (degree 11)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 15,
+     "loss": 11,
+     "degree": 11,
+     "round_message_words": null,
+     "grind_bits": 4,
+     "fresh": true,
+     "runs": [
+      815,
+      829
+     ]
+    },
+    {
+     "index": 79,
+     "stage": "ExpandA filter",
+     "role": "xi (3 elements)",
+     "field": "K",
+     "kind": "site",
+     "elements": 3,
+     "multiplicity": 1,
+     "loss": 3,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      830,
+      830
+     ]
+    },
+    {
+     "index": 80,
+     "stage": "ExpandA filter",
+     "role": "A^ gather round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      831,
+      849
+     ]
+    },
+    {
+     "index": 81,
+     "stage": "ExpandA filter",
+     "role": "sample gather round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      850,
+      867
+     ]
+    },
+    {
+     "index": 82,
+     "stage": "prime lane",
+     "role": "beta || tau (13 elements)",
+     "field": "Fp",
+     "kind": "site",
+     "elements": 13,
+     "multiplicity": 1,
+     "loss": 13,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 4,
+     "fresh": true,
+     "runs": [
+      868,
+      868
+     ]
+    },
+    {
+     "index": 83,
+     "stage": "prime lane",
+     "role": "zerocheck row round (degree 3)",
+     "field": "Fp",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 10,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      869,
+      878
+     ]
+    },
+    {
+     "index": 84,
+     "stage": "prime lane",
+     "role": "zerocheck call round (degree 3, +1)",
+     "field": "Fp",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 2,
+     "loss": 4,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 3,
+     "fresh": true,
+     "runs": [
+      879,
+      880
+     ]
+    },
+    {
+     "index": 85,
+     "stage": "prime lane",
+     "role": "tau_lin || rho (28 elements)",
+     "field": "Fp",
+     "kind": "site",
+     "elements": 28,
+     "multiplicity": 1,
+     "loss": 11,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 4,
+     "fresh": true,
+     "runs": [
+      881,
+      881
+     ]
+    },
+    {
+     "index": 86,
+     "stage": "prime lane",
+     "role": "reshape round (degree 2)",
+     "field": "Fp",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      882,
+      900
+     ]
+    },
+    {
+     "index": 87,
+     "stage": "BitZ",
+     "role": "Round 1 seed (q' in [2^93, 2^116))",
+     "field": "K",
+     "kind": "seed",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 650588,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 20,
+     "fresh": true,
+     "runs": [
+      901,
+      901
+     ]
+    },
+    {
+     "index": 88,
+     "stage": "BitZ",
+     "role": "zeta (9 elements)",
+     "field": "K",
+     "kind": "site",
+     "elements": 9,
+     "multiplicity": 1,
+     "loss": 9,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 4,
+     "fresh": true,
+     "runs": [
+      902,
+      902
+     ]
+    },
+    {
+     "index": 89,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 9,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      903,
+      911
+     ]
+    },
+    {
+     "index": 90,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      912,
+      912
+     ]
+    },
+    {
+     "index": 91,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 10,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      913,
+      922
+     ]
+    },
+    {
+     "index": 92,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      923,
+      923
+     ]
+    },
+    {
+     "index": 93,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 11,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      924,
+      934
+     ]
+    },
+    {
+     "index": 94,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      935,
+      935
+     ]
+    },
+    {
+     "index": 95,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 12,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      936,
+      947
+     ]
+    },
+    {
+     "index": 96,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      948,
+      948
+     ]
+    },
+    {
+     "index": 97,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 13,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      949,
+      961
+     ]
+    },
+    {
+     "index": 98,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      962,
+      962
+     ]
+    },
+    {
+     "index": 99,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 14,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      963,
+      976
+     ]
+    },
+    {
+     "index": 100,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      977,
+      977
+     ]
+    },
+    {
+     "index": 101,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 15,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      978,
+      992
+     ]
+    },
+    {
+     "index": 102,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      993,
+      993
+     ]
+    },
+    {
+     "index": 103,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 16,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      994,
+      1009
+     ]
+    },
+    {
+     "index": 104,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      1010,
+      1010
+     ]
+    },
+    {
+     "index": 105,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 17,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      1011,
+      1027
+     ]
+    },
+    {
+     "index": 106,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      1028,
+      1028
+     ]
+    },
+    {
+     "index": 107,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 18,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      1029,
+      1046
+     ]
+    },
+    {
+     "index": 108,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      1047,
+      1047
+     ]
+    },
+    {
+     "index": 109,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 19,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      1048,
+      1066
+     ]
+    },
+    {
+     "index": 110,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      1067,
+      1067
+     ]
+    },
+    {
+     "index": 111,
+     "stage": "BitZ",
+     "role": "GKR layer round (degree 3)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 20,
+     "loss": 3,
+     "degree": 3,
+     "round_message_words": null,
+     "grind_bits": 2,
+     "fresh": true,
+     "runs": [
+      1068,
+      1087
+     ]
+    },
+    {
+     "index": 112,
+     "stage": "BitZ",
+     "role": "GKR beta",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 1,
+     "loss": 1,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      1088,
+      1088
+     ]
+    },
+    {
+     "index": 113,
+     "stage": "BitZ",
+     "role": "post-GKR round (degree 2)",
+     "field": "K",
+     "kind": "site",
+     "elements": 1,
+     "multiplicity": 12,
+     "loss": 2,
+     "degree": 2,
+     "round_message_words": null,
+     "grind_bits": 1,
+     "fresh": true,
+     "runs": [
+      1089,
+      1100
+     ]
+    },
+    {
+     "index": 114,
+     "stage": "link",
+     "role": "rho || rho_nu (24 elements)",
+     "field": "K",
+     "kind": "site",
+     "elements": 24,
+     "multiplicity": 1,
+     "loss": 26,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 5,
+     "fresh": true,
+     "runs": [
+      1101,
+      1101
+     ]
+    },
+    {
+     "index": 115,
+     "stage": "link",
+     "role": "delta_V digest (4 elements)",
+     "field": "K",
+     "kind": "digest",
+     "elements": 4,
+     "multiplicity": 1,
+     "loss": 0,
+     "degree": null,
+     "round_message_words": null,
+     "grind_bits": 0,
+     "fresh": true,
+     "runs": [
+      1102,
+      1102
+     ]
+    }
+   ]
+  }
+ ]
+}

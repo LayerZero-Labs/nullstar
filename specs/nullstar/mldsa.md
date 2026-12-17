@@ -22,9 +22,10 @@ The lane has three parts:
 The NTT is never arithmetized step by step. The NTT-domain values are witnesses. Each NTT is one *linear* relation
 mod q, which the prime lane checks under a random combination whose weights are shared by the whole batch (V3.6).
 
-"M9′" is a section of [bitz.md](bitz.md), "J x" of the Jolt spec, "R x.y" of the README. Sections are V0 … V17:
+"M9′" is a section of [bitz.md](bitz.md), "J x" of the Jolt spec, "R x.y" of the README. Sections are V0 … V19:
 V13 is ML-DSA-87, V14 ExpandA's filter sumcheck (which replaced the compaction network), V15 the message (tr in the
-lane, μ in the guest), V16 the Keccak GKR instances and V17 the fixed-length message variant.
+lane, μ in the guest), V16 the Keccak GKR instances, V17 the fixed-length message variant, V18 the shared trace
+layout and V19 the prime lane's BitZ r₁.
 Nothing outside this lane changes. An image or batch without ML-DSA runs no V stage.
 
 ## V0. Decisions
@@ -788,6 +789,67 @@ F2 opening. No relation reads k* as an active wire. The honest witness fills it
 from G. The ordinary claims still constrain these bits independently. Apply the
 actual trace dimension to Mosaic and PCS parameter selection. There is no added
 challenge or evaluation. See the [projection argument](../../docs/notes/signature-aggregation.md#shared-trace-layout).
+
+## V19. BitZ r₁ in the prime lane (opt-in)
+
+The prime lane's BitZ Round 1 (V5 step 3) uses `bitz::Profile::SHIPPED`, r₁ = 17,
+unless the program declares `"bitz_r1": r` inside `mldsa_lane` with r in
+`bitz::Profile::R1_RANGE` = [12, 20]. Refuse any other value. The shipped value
+is the default and declares nothing, so `"bitz_r1": 17` is the V12 lane with
+its identity unchanged. For any other r, append the ASCII bytes `/bitz-r1-v1`
+and the byte r after the lane bytes of V12, V17 and V18 in the program key,
+parameter identity and fork. The verifier takes r from its lane, never from
+the proof.
+
+BitZ's matrix is the prime region, 2^x bits with x = PRIME_LOG + b (PRIME_LOG
+= 19 for set 44 and 20 for set 87). Its shape follows the t rule of
+[bitz.md](bitz.md) with r₁ = r: t = clamp(x − 13, r, 23), at most x, and
+s = x − t. `prime::bind` already absorbs r, t and s before the prime lane's
+first challenge. The relation, the claims, their order and every other site
+are unchanged.
+
+r changes t only while x − 13 < max(r, 17). An r above 17 only raises t and
+the grinding, so it is never useful. A smaller t draws q′ from a larger range, so
+κ₀ falls by about one bit per step and the seed's grinding ⌈128 + log₂ κ₀⌉
+falls with it. The per-query target is unchanged. The single-copy error falls
+with κ₀, which dominates the lane's: without κ₀ the lane's sum is about
+2^-116 at every r. The cost is s: one fold of about 16 bytes per column in the
+proof, and as many fold checks for the verifier. Each step down halves the
+remaining grinding and doubles the folds, so the useful r depends on b.
+
+**Choosing r.** The saving is the expected grinding removed, 2^g hashes of the
+seed's search, so its share of the proof depends on the host's hashing speed and
+the batch. The rest of the prover does not depend on r within measurement noise.
+Normalized prove time (expected grinding), shipped r₁ = 17 → declared r, median of
+three proofs per revision:
+
+| Batch | r | g | M4 Max, Flock Slim | CI x86 runner: WHIR / Flock / Akita | Proof growth |
+| --- | ---: | ---: | ---: | --- | ---: |
+| ML-DSA-44 × 4 | 12 | 25 → 20 | −46% | −17% / −24% / −21% | +1.2–2.3% |
+| ML-DSA-87 × 4 | 12 | 25 → 20 | not measured | −39% / −44% / −20% | +2.6–4.7% |
+| ML-DSA-44 × 128 | 15 | 25 → 23 | −11 to −15% | −3.5% / −3.8% / −2.7% | +3.8–8.4% |
+
+Declare r = 12 for batches of at most 4 records (b ≤ 2), where both sets were
+measured and every host gains 17% or more. The cost grows with b, because the folds
+double with each step while the grinding saved (2^25 − 2^20 hashes) does not. The
+proof gains 16·(2^s(r) − 2^s(17)) bytes:
+
+| b | set 44, r = 12 | set 44, r = 15 | set 87, r = 12 | set 87, r = 15 |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 1.9 KiB | 0.2 KiB | 3.9 KiB | 0.4 KiB |
+| 1 | 3.9 KiB | 0.4 KiB | 7.8 KiB | 0.8 KiB |
+| 2 | 7.8 KiB | 0.8 KiB | 15.5 KiB | 1.5 KiB |
+| 3 | 15.5 KiB | 1.5 KiB | 31 KiB | 3.0 KiB |
+| 4 | 31 KiB | 3.0 KiB | 62 KiB | 6.0 KiB |
+
+At b = 3–4 neither set was measured at r = 12. The one data point there is set 44 at
+16 records with r = 15 on the M4 Max (−30%, +2.3 KiB), so r = 15 is the cheaper
+choice to test first. From 32 records on keep the shipped profile. There the gain
+depends on the host (−11 to −15% on Apple silicon, about −3% on x86) and the proof
+grows faster than the time falls. At b = 10 one step saves 2.6% on the M4 Max for
+65 KB. The CI benchmark cases `mldsa44-4-r12`, `mldsa87-4-r12` and
+`mldsa44-128-r15` track the measured rows; the shipped profile's proofs are
+byte-identical to the lane without V19.
 
 ## Open questions
 
