@@ -32,11 +32,11 @@ impl Lane {
 }
 
 /// One 64-bit slot per chunk: bit k is the XOR of z planes given as contiguous segments
-/// (dst bit, src column, len) and single columns spread over the bits of a mask.
+/// (dst bit, src column, len) and runs of a single repeated column.
 #[derive(Default)]
 struct Slot {
     segments: Vec<(usize, usize, usize)>,
-    terms: Vec<(usize, u64)>,
+    repeats: Vec<(usize, usize, usize)>,
 }
 
 pub(super) struct F128Rows {
@@ -95,15 +95,19 @@ impl F128Rows {
             })
             .collect();
         // Words widest first, each into the first slot with room.
-        let mut items: Vec<(usize, usize, WordForm)> = Vec::new();
+        let mut items = Vec::new();
         for (j, r) in circ.f128.iter().enumerate() {
             items.push((1, j, WordForm::compile(&r[1])));
             items.push((2, j, WordForm::compile(&r[2])));
         }
+        Self::pack(guards, items)
+    }
+
+    fn pack(guards: Vec<Vec<usize>>, mut items: Vec<(usize, usize, WordForm)>) -> Self {
         items.sort_by_key(|(side, j, f)| (std::cmp::Reverse(f.width), *side, *j));
         let mut slots: Vec<Slot> = Vec::new();
         let mut used: Vec<usize> = Vec::new();
-        let mut b = vec![Lane { slot: 0, shift: 0, mask: 0 }; circ.f128.len()];
+        let mut b = vec![Lane { slot: 0, shift: 0, mask: 0 }; guards.len()];
         let mut c = Vec::new();
         for (side, j, f) in items {
             if f.width == 0 {
@@ -119,13 +123,29 @@ impl F128Rows {
             };
             let at = used[slot];
             slots[slot].segments.extend(f.runs.iter().map(|&(z, len, sh)| (at + sh, z, len)));
-            slots[slot].terms.extend(f.terms.iter().map(|&(z, coef)| (z, coef << at)));
+            // A sign-extension mask typically has one run of ones. Store its
+            // range once instead of testing all 64 bits for every chunk.
+            for (z, mut mask) in f.terms {
+                while mask != 0 {
+                    let bit = mask.trailing_zeros();
+                    let len = (mask >> bit).trailing_ones();
+                    slots[slot].repeats.push((at + bit as usize, z, len as usize));
+                    // Carry through this run of ones, including a run ending at bit 63.
+                    mask &= mask.wrapping_add(1 << bit);
+                }
+            }
             used[slot] += f.width;
             let lane = Lane { slot, shift: at as u32, mask: if f.width == 64 { u64::MAX } else { (1 << f.width) - 1 } };
             if side == 1 {
                 b[j] = lane;
             } else {
                 c.push((j, lane));
+            }
+        }
+        // Initialize full words from a source run directly when possible.
+        for slot in &mut slots {
+            if let Some(i) = slot.segments.iter().position(|&(_, _, len)| len == 64) {
+                slot.segments.swap(0, i);
             }
         }
         c.sort_by_key(|&(j, _)| j);
@@ -139,27 +159,37 @@ impl F128Rows {
     /// The z columns `chunk` reads.
     fn columns(&self) -> Vec<usize> {
         let segs = self.slots.iter().flat_map(|s| s.segments.iter().flat_map(|&(_, src, len)| src..src + len));
-        let terms = self.slots.iter().flat_map(|s| s.terms.iter().map(|&(y, _)| y));
+        let terms = self.slots.iter().flat_map(|s| s.repeats.iter().map(|&(_, y, _)| y));
         self.guards.iter().flatten().copied().chain(segs).chain(terms).collect()
     }
 
     /// Slot words of a chunk (words[s][t] at cycle t) and its guard bits (bit j of g[t] = guard j).
     fn chunk(&self, cw: &[u64], words: &mut [[u64; 64]], g: &mut [u64; 64]) {
         for (slot, m) in self.slots.iter().zip(words.iter_mut()) {
-            *m = [0; 64];
-            for &(dst, src, len) in &slot.segments {
+            let mut runs = slot.segments.as_slice();
+            if let [(0, src, 64), rest @ ..] = runs {
+                m.copy_from_slice(&cw[*src..*src + 64]);
+                runs = rest;
+            } else {
+                *m = [0; 64];
+            }
+            for &(dst, src, len) in runs {
                 for (x, &v) in m[dst..dst + len].iter_mut().zip(&cw[src..src + len]) {
                     *x ^= v;
                 }
             }
-            for &(y, mask) in &slot.terms {
-                let v = cw[y];
-                for (k, x) in m.iter_mut().enumerate() {
-                    *x ^= v & ((mask >> k) & 1).wrapping_neg();
+            for &(dst, src, len) in &slot.repeats {
+                let v = cw[src];
+                for x in &mut m[dst..dst + len] {
+                    *x ^= v;
                 }
             }
             transpose64(m);
         }
+        self.guard_words(cw, g);
+    }
+
+    fn guard_words(&self, cw: &[u64], g: &mut [u64; 64]) {
         *g = [0; 64];
         for (o, gr) in g.iter_mut().zip(&self.guards) {
             *o = gr.iter().fold(0, |a, &y| a ^ cw[y]);
@@ -186,12 +216,12 @@ impl Buckets {
     }
 
     #[inline]
-    fn get(&mut self, p: u64) -> &mut [WordAcc] {
+    fn index(&mut self, p: u64) -> usize {
         let mask = self.keys.len() - 1;
         let mut i = (p.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as usize & mask;
-        let s = loop {
+        loop {
             if self.keys[i] == p {
-                break self.slots[i];
+                return self.slots[i];
             }
             if self.keys[i] == Self::EMPTY {
                 self.keys[i] = p;
@@ -201,10 +231,15 @@ impl Buckets {
                 if 2 * self.patterns.len() > self.keys.len() {
                     self.grow();
                 }
-                return self.get(p);
+                return self.patterns.len() - 1;
             }
             i = (i + 1) & mask;
-        };
+        }
+    }
+
+    #[inline]
+    fn get(&mut self, p: u64) -> &mut [WordAcc] {
+        let s = self.index(p);
         &mut self.acc[s * self.rows..(s + 1) * self.rows]
     }
 
@@ -639,5 +674,7 @@ impl F128Cycle {
     }
 }
 
+mod cycle_words;
+mod moment_basis;
 mod shared_rows;
 pub(super) use shared_rows::{cycle_cache_fill, row_moments};

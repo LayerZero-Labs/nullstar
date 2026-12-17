@@ -1,66 +1,107 @@
 //! A common row challenge and a random mixture of the two residual polynomials.
 //! Both families are zero padded to the same row domain.
 use super::*;
-use nullstar_polynomial::eq::{eq_table_par, ByteTables};
 use nullstar_field::simd::{Mul, Wide, V};
+use nullstar_polynomial::eq::{eq_table_par, ByteTables};
 use nullstar_runtime::measure::span;
 use nullstar_sumcheck::tail::{hole_blocks, hole_mass};
 use rayon::prelude::*;
 mod cache;
 mod logic;
 pub mod skip;
+// Five local challenges reduce 32 binary rows per tile. The transpose
+// packs two differences per word and the subset sum uses four bytes.
 const LOCAL: usize = 5;
+const TILE_ROWS: usize = 1 << LOCAL;
+const _: () = assert!(TILE_ROWS == 32 && kernels::MAX_ROWS == 128);
+const MAX_TILES: usize = kernels::MAX_ROWS / TILE_ROWS;
+const MAX_PAIRS: usize = MAX_TILES * (MAX_TILES - 1) / 2;
+
+// Form the differences with tile zero before transposing. In the usual
+// three-tile case the two differences fit in a single 64-bit word per side.
+#[inline]
+fn cross_chunk<const DIFFS: usize>(
+    c: &Circuit,
+    cw: &[u64],
+    tabs: &[[K; 256]; 4],
+    weights: &[K],
+    acc: &mut [Wide; MAX_PAIRS],
+) {
+    let [a, b] = [0, 1].map(|side| {
+        let mut rows = [0; kernels::MAX_ROWS];
+        kernels::row_words(&c.f2, side, cw, &mut rows);
+        let mut diffs = [0; kernels::MAX_ROWS];
+        for j in 0..DIFFS {
+            for i in 0..TILE_ROWS {
+                diffs[j * TILE_ROWS + i] = rows[i] ^ rows[(j + 1) * TILE_ROWS + i];
+            }
+        }
+        kernels::row_vectors(&diffs, DIFFS * TILE_ROWS)
+    });
+
+    let sums = |bits: [u64; 2]| -> [V; DIFFS] {
+        std::array::from_fn(|j| {
+            let word = (bits[j / 2] >> (TILE_ROWS * (j % 2))) as u32;
+            let byte = |k: usize| V::at(&tabs[k], (word >> (8 * k)) as u8 as usize);
+            byte(0).add3(byte(1), byte(2)).add(byte(3))
+        })
+    };
+    for (t, &weight) in weights.iter().enumerate() {
+        let (x, y) = (sums(a[t]), sums(b[t]));
+        let factor = Mul::new(weight);
+        for j in 0..DIFFS {
+            // Pair (0, j+1) first, then (i+1, j+1). The common tile zero
+            // cancels when adding two differences in characteristic two.
+            let start = j * (j + 1) / 2;
+            acc[start].madd(&factor, nullstar_field::simd::mul(x[j], y[j]));
+            for i in 0..j {
+                let product = nullstar_field::simd::mul(x[i].add(x[j]), y[i].add(y[j]));
+                acc[start + i + 1].madd(&factor, product);
+            }
+        }
+    }
+}
 
 // Only symmetric cross products survive evaluation against equal A and B row weights.
 fn binary_upper(
     c: &Circuit,
     planes: &Planes,
     tu: &[K],
-    low: &[K],
+    weights: &[K],
     tail: &Range<usize>,
     diag: &[K],
 ) -> Vec<Vec<K>> {
+    let tiles = diag.len();
+    let mut m = vec![vec![zero(); tiles]; tiles];
+    for (i, &d) in diag.iter().enumerate() {
+        m[i][i] = d;
+    }
+    if tiles < 2 {
+        return m;
+    }
     let cols: Vec<_> =
         c.f2.iter()
             .flat_map(|r| r[..2].iter().flatten().copied())
             .collect();
     let plan = planes.plan(&cols);
-    let weights = eq_table(low);
-    let tabs = ByteTables::new(&weights);
-    let tiles = diag.len();
-    let pairs: Vec<_> = (0..tiles)
-        .flat_map(|i| (i + 1..tiles).map(move |j| (i, j)))
-        .collect();
+    let tables = ByteTables::new(weights);
+    let tabs = tables
+        .tables
+        .as_slice()
+        .try_into()
+        .expect("four bytes per binary tile");
     let split = tu.len().min(12);
     let lo = eq_table(&tu[..split]);
     let hi = eq_table_par(&tu[split..]);
     let per = lo.len() / 64;
     let hole = hole_blocks(hi.len(), per, tail);
-    let eval = |w, buf: &mut nullstar_witness::ChunkBuf, acc: &mut [Wide], constant: bool| {
+    let eval = |w, buf: &mut nullstar_witness::ChunkBuf, acc: &mut [Wide; MAX_PAIRS], e: &[K]| {
         let cw = planes.chunk_plan(w, plan.as_ref(), buf);
-        let s = [0, 1].map(|side| {
-            let mut v = [0; kernels::MAX_ROWS];
-            kernels::row_words(&c.f2, side, cw, &mut v);
-            kernels::row_vectors(&v, c.f2.len())
-        });
-        let width = 1 << low.len();
-        let mask = u128::MAX >> (128 - width);
-        for t in 0..if constant { 1 } else { 64 } {
-            let bits = |s: [u64; 2]| s[0] as u128 | (s[1] as u128) << 64;
-            let (a, b) = (bits(s[0][t]), bits(s[1][t]));
-            let e = if constant {
-                one()
-            } else {
-                lo[(64 * w + t) & (lo.len() - 1)]
-            };
-            for (sum, &(i, j)) in acc.iter_mut().zip(&pairs) {
-                let x = (((a >> (width * i)) ^ (a >> (width * j))) & mask) as u64;
-                let y = (((b >> (width * i)) ^ (b >> (width * j))) & mask) as u64;
-                sum.madd(
-                    &Mul::new(e),
-                    V::of(tabs.sum_bits(&[x]) * tabs.sum_bits(&[y])),
-                );
-            }
+        match tiles {
+            2 => cross_chunk::<1>(c, cw, tabs, e, acc),
+            3 => cross_chunk::<2>(c, cw, tabs, e, acc),
+            4 => cross_chunk::<3>(c, cw, tabs, e, acc),
+            _ => unreachable!("at most 128 binary rows"),
         }
     };
     let mut products = hi
@@ -68,39 +109,74 @@ fn binary_upper(
         .enumerate()
         .filter(|(h, _)| !hole.contains(h))
         .map(|(h, &eh)| {
-            let mut acc = vec![Wide::zero(); pairs.len()];
+            let mut acc = [Wide::zero(); MAX_PAIRS];
             let mut buf = planes.buf();
-            for w in h * per..(h + 1) * per {
-                eval(w, &mut buf, &mut acc, false);
+            for (i, e) in lo.chunks_exact(64).enumerate() {
+                eval(h * per + i, &mut buf, &mut acc, e);
             }
-            acc.into_iter().map(|v| eh * v.get()).collect::<Vec<_>>()
+            acc.map(|v| eh * v.get())
         })
         .reduce(
-            || vec![zero(); pairs.len()],
-            |mut a, b| {
-                for (x, y) in a.iter_mut().zip(b) {
-                    *x += y;
-                }
-                a
-            },
+            || [zero(); MAX_PAIRS],
+            |a, b| std::array::from_fn(|i| a[i] + b[i]),
         );
     if !hole.is_empty() {
-        let mut acc = vec![Wide::zero(); pairs.len()];
-        eval(tail.start, &mut planes.buf(), &mut acc, true);
+        let mut acc = [Wide::zero(); MAX_PAIRS];
+        eval(tail.start, &mut planes.buf(), &mut acc, &[one()]);
         let mass = hole_mass(&hi, hole);
         for (x, v) in products.iter_mut().zip(acc) {
             *x += mass * v.get();
         }
     }
-    let mut m = vec![vec![zero(); tiles]; tiles];
-    for (i, &d) in diag.iter().enumerate() {
-        m[i][i] = d;
-    }
-    for ((i, j), p) in pairs.into_iter().zip(products) {
-        m[i][j] = p + diag[i] + diag[j];
+    for j in 1..tiles {
+        for i in 0..j {
+            m[i][j] = products[j * (j - 1) / 2 + i] + diag[i] + diag[j];
+        }
     }
     m
 }
+
+#[test]
+fn symmetric_products_match_direct_tile_evaluation() {
+    // A single chunk with distinct columns for each operand. Using basis
+    // weights makes a tile evaluation exactly its 32-bit row mask.
+    let mut c = Circuit::pair_table();
+    c.z_bits = 8;
+    let words: Vec<_> = (1..=256u64)
+        .map(|i| i.wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(i as u32))
+        .collect();
+    let planes = Planes::dense(256, 1, words.clone());
+    let weights: Vec<_> = (0..TILE_ROWS).map(|i| K::from_raw(1 << i)).collect();
+    let tu: Vec<_> = (2..8).map(K::from_raw).collect();
+    let eq = eq_table(&tu);
+    for live in [1usize, 32, 33, 64, 65, 75, 96, 97, 128] {
+        c.f2 = (0..live)
+            .map(|i| [vec![2 * i], vec![2 * i + 1], vec![]])
+            .collect();
+        let tiles = live.div_ceil(TILE_ROWS);
+        let diag = vec![zero(); tiles];
+        let upper = binary_upper(&c, &planes, &tu, &weights, &(0..0), &diag);
+        for j in 1..tiles {
+            for i in 0..j {
+                let mut expected = zero();
+                for (t, &e) in eq.iter().enumerate() {
+                    let value = |tile: usize, side: usize| {
+                        let first = tile * TILE_ROWS;
+                        let end = (first + TILE_ROWS).min(live);
+                        let mask = (first..end).fold(0, |mask, row| {
+                            let bit = (words[2 * row + side] >> t) & 1;
+                            mask | (bit << (row - first))
+                        });
+                        K::from_raw(mask as u128)
+                    };
+                    expected += e * (value(i, 0) + value(j, 0)) * (value(i, 1) + value(j, 1));
+                }
+                assert_eq!(upper[i][j], expected, "live={live}, pair=({i}, {j})");
+            }
+        }
+    }
+}
+
 pub fn prove<P: ProverTr>(
     tr: &mut P,
     c: &Circuit,
@@ -169,7 +245,7 @@ pub fn prove<P: ProverTr>(
         })
         .collect();
     let timer = span("row_batch.binary_cross");
-    let upper = binary_upper(rows, planes, tu, &row, &tail, &diag);
+    let upper = binary_upper(rows, planes, tu, &weights, &tail, &diag);
     drop(timer);
     for k in LOCAL..h {
         let (a, b) = f128_round_msg(&upper, &linear, &high[k - 1..], &row[LOCAL..]);

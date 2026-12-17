@@ -754,10 +754,9 @@ fn transpose64_avx512(a: &mut [u64; 64]) {
     }
 }
 
-/// The stages on pairs of rows per NEON register; the last stage swaps within a register, so it
-/// works on even and odd rows separated by TRN1/TRN2. The 32-, 16- and 8-bit stages exchange
-/// whole lanes: for rows x, y the stage leaves x = (x_0, y_0, x_2, y_2, ..) and y = (x_1, y_1, x_3,
-/// y_3, ..) in lanes of j bits, which is TRN1/TRN2 on j-bit lanes.
+/// Exchange 32-bit halves while pairing rows 32 apart. The remaining
+/// stages exchange 16- and 8-bit lanes with TRN, then individual bit groups
+/// with masked shifts. Unzip the paired rows when storing.
 #[cfg(target_arch = "aarch64")]
 #[inline]
 fn transpose64_neon(a: &mut [u64; 64]) {
@@ -765,10 +764,10 @@ fn transpose64_neon(a: &mut [u64; 64]) {
     // SAFETY: NEON is baseline on AArch64, and the 32 loads and stores of two u64 stay inside `a`.
     unsafe {
         let p = a.as_mut_ptr();
-        let mut v: [uint64x2_t; 32] = std::array::from_fn(|i| vld1q_u64(p.add(2 * i)));
+        let mut v = [vdupq_n_u64(0); 32];
         macro_rules! lanes {
             ($j:literal, $to:ident, $from:ident, $trn1:ident, $trn2:ident) => {{
-                let h = $j / 2;
+                let h = $j;
                 for s in (0..32).step_by(2 * h) {
                     for i in s..s + h {
                         let (x, y) = ($to(v[i]), $to(v[i + h]));
@@ -781,31 +780,35 @@ fn transpose64_neon(a: &mut [u64; 64]) {
         macro_rules! stage {
             ($j:literal, $m:expr) => {{
                 let m = vdupq_n_u64($m);
-                let h = $j / 2;
+                let h = $j;
                 for s in (0..32).step_by(2 * h) {
                     for i in s..s + h {
-                        let t = vandq_u64(veorq_u64(vshrq_n_u64::<$j>(v[i]), v[i + h]), m);
-                        v[i + h] = veorq_u64(v[i + h], t);
-                        v[i] = veorq_u64(v[i], vshlq_n_u64::<$j>(t));
+                        // Keep the diagonal sub-blocks and select the two
+                        // off-diagonal sub-blocks from the shifted partner.
+                        let (x, y) = (v[i], v[i + h]);
+                        v[i] = vbslq_u64(m, x, vshlq_n_u64::<$j>(y));
+                        v[i + h] = vbslq_u64(m, vshrq_n_u64::<$j>(x), y);
                     }
                 }
             }};
         }
-        lanes!(32, vreinterpretq_u32_u64, vreinterpretq_u64_u32, vtrn1q_u32, vtrn2q_u32);
+        // Zip the 32-bit halves while exchanging them. This places rows
+        // i and i+32 together, so every remaining stage acts on whole vectors.
+        for i in 0..16 {
+            let x = vreinterpretq_u32_u64(vld1q_u64(p.add(2 * i)));
+            let y = vreinterpretq_u32_u64(vld1q_u64(p.add(2 * i + 32)));
+            v[2 * i] = vreinterpretq_u64_u32(vzip1q_u32(x, y));
+            v[2 * i + 1] = vreinterpretq_u64_u32(vzip2q_u32(x, y));
+        }
         lanes!(16, vreinterpretq_u16_u64, vreinterpretq_u64_u16, vtrn1q_u16, vtrn2q_u16);
         lanes!(8, vreinterpretq_u8_u64, vreinterpretq_u64_u8, vtrn1q_u8, vtrn2q_u8);
         stage!(4, 0x0F0F_0F0F_0F0F_0F0F);
         stage!(2, 0x3333_3333_3333_3333);
-        let m = vdupq_n_u64(0x5555_5555_5555_5555);
-        for i in (0..32).step_by(2) {
-            let (e, o) = (vtrn1q_u64(v[i], v[i + 1]), vtrn2q_u64(v[i], v[i + 1]));
-            let t = vandq_u64(veorq_u64(vshrq_n_u64::<1>(e), o), m);
-            let (o, e) = (veorq_u64(o, t), veorq_u64(e, vshlq_n_u64::<1>(t)));
-            v[i] = vtrn1q_u64(e, o);
-            v[i + 1] = vtrn2q_u64(e, o);
-        }
-        for (i, x) in v.iter().enumerate() {
-            vst1q_u64(p.add(2 * i), *x);
+        stage!(1, 0x5555_5555_5555_5555);
+        for i in 0..16 {
+            let (x, y) = (v[2 * i], v[2 * i + 1]);
+            vst1q_u64(p.add(2 * i), vtrn1q_u64(x, y));
+            vst1q_u64(p.add(2 * i + 32), vtrn2q_u64(x, y));
         }
     }
 }
@@ -830,6 +833,20 @@ fn transpose64_portable(a: &mut [u64; 64]) {
     stage!(4, 0x0F0F_0F0F_0F0F_0F0Fu64);
     stage!(2, 0x3333_3333_3333_3333u64);
     stage!(1, 0x5555_5555_5555_5555u64);
+}
+
+#[test]
+fn transpose_moves_each_bit_to_its_column() {
+    for row in 0..64 {
+        for col in 0..64 {
+            let mut words = [0u64; 64];
+            words[row] = 1 << col;
+            transpose64(&mut words);
+            let mut expected = [0u64; 64];
+            expected[col] = 1 << row;
+            assert_eq!(words, expected);
+        }
+    }
 }
 
 /// Per-cycle inputs for one 64-cycle chunk: for every input segment, 64 cycle values (<= 64 bits).
