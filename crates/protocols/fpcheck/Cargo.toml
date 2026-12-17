@@ -1,0 +1,12 @@
+[package]
+name = "nullstar-fpcheck"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nullstar-field = { workspace = true }
+nullstar-runtime = { workspace = true }
+nullstar-transcript = { workspace = true }
+rayon = { workspace = true }

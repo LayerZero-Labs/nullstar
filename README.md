@@ -18,7 +18,7 @@ witness is bit-sliced over GF(2), and the verifier's challenges live in GF(2^128
 evaluation claim per committed multilinear bit polynomial: the trace, plus the program and the trusted advice when
 these are committed. A pluggable polynomial commitment scheme (PCS) then opens those claims.
 
-The implementation lives in `crates/magnetar`. Cargo imports Jolt’s tracer, runtime, RISC-V types and inline
+The root Cargo workspace contains the prover, verifier and SDK. Cargo imports Jolt’s tracer, runtime, RISC-V types and inline
 registry at the execution-semantics pin `708e6a05`, and Jolt's field algebra at the fork base `92688c2d`, unmodified.
 The guest corpus is built from the execution pin using the `third-party/jolt` submodule. The one forked Jolt crate is
 the transcript (`crates/jolt-transcript`), shared with Akita. [Local changes](MODIFICATIONS.md)
@@ -196,32 +196,31 @@ Requirements: Rust 1.95 (pinned by `rust-toolchain.toml`), and for building gues
 target. The Python tools under `tools/` and `docs/security/artifacts` need Python 3.10 or newer (`int.bit_count`);
 `third-party/plonky3-0d803737/vendor.py` needs 3.11 (`tomllib`).
 The CPU needs carry-less multiplication: x86-64 with VPCLMULQDQ and AVX2 (or AVX-512F), or aarch64 with AES.
-`crates/magnetar/.cargo/config.toml` sets `-C target-cpu=native` for x86-64, so Cargo run from `crates/magnetar`
+`.cargo/config.toml` sets `-C target-cpu=native` for x86-64, so Cargo
 builds for the host CPU (a `RUSTFLAGS` environment variable replaces it).
-`crates/magnetar` is the repository's only Cargo workspace. A few file paths and file contents are fixed inputs to the
+Run these commands from the repository root. A few file paths and file contents are fixed inputs to the
 protocol identity (they are hashed into the parameter set), so they keep their historical names; changing them would
 change every proof.
 
 ```sh
-cd crates/magnetar
 cargo build --release          # all three backends, binary WHIR as the default
-cargo build --release --no-default-features --features pcs-whir   # binary WHIR only
-cargo test  --release --lib    # unit and protocol tests
-cargo test  --release --tests --features testkit    # unit, binary and integration tests
+cargo build -p nullstar-cli --release --no-default-features --features pcs-whir   # binary WHIR only
+cargo test --workspace --release --lib    # unit and protocol tests
+cargo test --workspace --release --tests --features testkit    # unit, binary and integration tests
 ```
 
 Use `--features testkit` to include the integration tests that need proof fixtures.
 The unit tests already have these helpers through `cfg(test)`.
 
 The Akita backend's crates come from the public Akita repository, branch `experimental`, pinned in
-`crates/magnetar/Cargo.toml`. Switching the default backend is the environment variable `MAGNETAR_PCS`, for example `MAGNETAR_PCS=akita`;
+`Cargo.toml`. Switching the default backend is the environment variable `MAGNETAR_PCS`, for example `MAGNETAR_PCS=akita`;
 the benchmarks also take `--pcs akita|whir|flock`.
 
-**Proving a Jolt guest end to end.** The prover accepts guest ELFs. From `crates/magnetar`,
+**Proving a Jolt guest end to end.** The prover accepts guest ELFs. From the repository root,
 the benchmark below assembles the checked-in Fibonacci guest, proves it, and replays the research verifier.
 
 ```sh
-cargo run --locked --profile build-fast --bin e2e_bench -- --guest ../../tests/fixtures/jolt-guests/fibonacci --reps 1
+cargo run --locked --profile build-fast --bin e2e_bench -- --guest tests/fixtures/jolt-guests/fibonacci --reps 1
 ```
 
 - For a quick local run of a guest with binary WHIR, use
@@ -314,7 +313,15 @@ push branches here because their PRs can change the workflow before merge.
 
 | Path | Contents |
 |---|---|
-| `crates/magnetar` | Magnetar: executor, execution argument, Mosaic, the PCS seam and backends, the Jolt-compatibility layer |
+| `crates/primitives` | Fields, polynomials, transcript and runtime |
+| `crates/vm` | RISC-V types, executor, circuit and witness |
+| `crates/protocols` | Sumcheck, FpCheck, BitZ, Spartan, Twist, Shout and Mosaic |
+| `crates/pcs` | Commitment interface, backend registry and independent Akita, WHIR and Flock implementations |
+| `crates/arguments` | CPU, multiplication, Keccak and ML-DSA arguments |
+| `crates/composition` | Guest adapters, proof plan, transcript schedule, prover and verifier |
+| `crates/magnetar` | Public SDK (`nullstar-sdk`, imported as `magnetar`) and integration tests |
+| `crates/cli` | Command-line tools and benchmarks |
+| `crates/testkit` | Shared test fixtures |
 | `specs/nullstar` | the protocol specification |
 | `docs/` | design notes and the security report |
 | `third-party/` | vendored Plonky3 (binary WHIR) and flock, with their licences ([provenance](docs/third-party-provenance.md)); Jolt at the pin as a git submodule (`third-party/jolt`), used only to rebuild the guest corpus |
@@ -337,7 +344,7 @@ nullstar is licensed under the MIT License ([`LICENSE-MIT`](LICENSE-MIT)) or the
   - Plonky3 (`third-party/plonky3-0d803737`); its changes are listed in
     [`third-party/plonky3-0d803737/MODIFICATIONS.md`](third-party/plonky3-0d803737/MODIFICATIONS.md);
   - files adapted from Binius64 and BitZ-pcs inside nullstar's own sources, each carrying its upstream notice;
-  - three files adapted from Akita's binary-source example (`crates/magnetar/src/pcs/akita/catalog/`, MIT OR Apache-2.0,
+  - three files adapted from Akita's binary-source example (`crates/pcs/akita/src/akita/catalog/`, MIT OR Apache-2.0,
     Copyright (c) 2025 a16z);
   - the guest programs in `tests/fixtures/jolt-guests`, built from Jolt's examples at the pin (MIT OR Apache-2.0)
     and the crates and C code they link, which keep their own licences. Jolt itself (`third-party/jolt`) is a git

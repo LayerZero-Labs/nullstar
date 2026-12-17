@@ -8,8 +8,6 @@ name: Full tests
 on:
   pull_request:
   merge_group:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       benchmark_target:
@@ -29,11 +27,11 @@ env:
   CARGO_INCREMENTAL: "0"
   RUST_BACKTRACE: "1"
   # x86-64-v3 (AVX2, BMI2, FMA) plus carry-less multiplication, which the WHIR field needs. This replaces the crate's
-  # target-cpu=native (crates/magnetar/.cargo/config.toml) for every build in this workflow.
+  # target-cpu=native (.cargo/config.toml) for every build in this workflow.
   RUSTFLAGS: -C target-cpu=x86-64-v3 -C target-feature=+pclmulqdq,+vpclmulqdq
   # The trace benchmark's binaries add this to build-fast. The name avoids the CARGO_ and RUST
   # prefixes, which rust-cache hashes into the cache key that every job shares.
-  TRACE_BENCH_CONFIG: profile.build-fast.package.magnetar.codegen-units=1
+  TRACE_BENCH_CONFIG: profile.build-fast.codegen-units=1
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
@@ -60,14 +58,14 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: crates/magnetar -> target
+          workspaces: . -> target
           shared-key: full-tests
           save-if: false
       - name: Generate the setup and schedule catalogs for the E2E geometries
         run: |
           out="$RUNNER_TEMP/akita-setup"
           mkdir -p "$out"
-          cargo run --profile build-fast --locked --bin e2e_bench -- \
+          cargo run -p nullstar-cli --profile build-fast --locked --bin e2e_bench -- \
             --prepare-shared-setup "$out" --scratch "$RUNNER_TEMP/planner" --logs 18,19
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -98,20 +96,20 @@ jobs:
         run: rustup toolchain install && rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: crates/magnetar -> target
+          workspaces: . -> target
           shared-key: full-tests
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build the library test binary
+      - name: Build the library test binaries
         run: |
           out="$RUNNER_TEMP/full-pass-bin"
           mkdir -p "$out"
-          # A self dev-dependency would silently compile a second copy of the library.
-          exe=$(cargo test --profile build-fast --locked --lib --no-run --message-format=json-render-diagnostics |
-            jq -ers '[.[] | select(.reason == "compiler-artifact" and .target.name == "magnetar" and .target.kind == ["lib"])]
-              | if length == 1 and .[0].profile.test then .[0].executable
-                else error("expected only the magnetar unit test build") end')
-          cp "$exe" "$out/lib-tests"
-          test -x "$out/lib-tests"
+          cargo test --workspace --profile build-fast --locked --lib --no-run --message-format=json-render-diagnostics |
+            jq -ers '[.[] | select(.reason == "compiler-artifact" and .target.kind == ["lib"])] as $libs
+              | if ([$libs[] | select(.target.name == "magnetar") | .profile.test] == [true])
+                then $libs[] | select(.profile.test and .executable != null) | .executable
+                else error("expected only the SDK unit test build") end' |
+            while read -r exe; do cp "$exe" "$out/"; done
+          test -x "$out"/nullstar_composition-*
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: full-pass-bin-lib
@@ -135,7 +133,7 @@ jobs:
         run: rustup toolchain install && rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: crates/magnetar -> target
+          workspaces: . -> target
           shared-key: full-tests
           save-if: false
       - name: Build the corpus, statement-binding and Fiat-Shamir census test binaries
@@ -156,7 +154,7 @@ jobs:
           retention-days: 1
 
   # The trace benchmark's binaries, at the exact revision (a PR's head, not the test merge commit), in jobs of their
-  # own so the test jobs do not wait for them. They are build-fast except that magnetar's own targets compile as one
+  # own so the test jobs do not wait for them. They are build-fast except that each workspace crate compiles as one
   # codegen unit ($TRACE_BENCH_CONFIG). With LTO off and 16 units, any edit to magnetar can reshuffle which Plonky3,
   # WHIR and Keccak instantiations share a unit, and with it what inlines: an unused function moved the instructions of
   # a Ligerito proof by 2.7%. With one unit the same edits leave the machine code byte-identical. Dependencies compile
@@ -184,7 +182,7 @@ jobs:
         run: rustup toolchain install && rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: crates/magnetar -> target
+          workspaces: . -> target
           shared-key: full-tests
           save-if: false
       - name: Build ${{ env.DRIVER }} at the exact revision
@@ -198,18 +196,26 @@ jobs:
           instrument="$PWD/../../tools/ci/instrument_bitz.py"
           build() {
             python3 "$instrument"
+            local cli=() config=()
+            if [[ -f ../../Cargo.toml ]]; then
+              cli=(-p nullstar-cli)
+              # Preserve the build-fast profile for external dependencies on both revisions.
+              config=(--config "$TRACE_BENCH_CONFIG" --config 'profile.build-fast.package."*".codegen-units=16')
+            else
+              config=(--config profile.build-fast.package.magnetar.codegen-units=1)
+            fi
             if [[ "$DRIVER" == corpus ]]; then
-              cargo test --profile build-fast --config "$TRACE_BENCH_CONFIG" --locked --features testkit --test corpus --no-run \
+              cargo test --profile build-fast "${config[@]}" --locked --features testkit --test corpus --no-run \
                 --message-format=json-render-diagnostics |
                 jq -r 'select(.reason == "compiler-artifact" and .target.name == "corpus" and .profile.test) | .executable'
             else
-              cargo build --profile build-fast --config "$TRACE_BENCH_CONFIG" --locked --bin module_bench \
+              cargo build "${cli[@]}" --profile build-fast "${config[@]}" --locked --bin module_bench \
                 --message-format=json-render-diagnostics |
                 jq -r 'select(.reason == "compiler-artifact" and .target.name == "module_bench" and .executable) | .executable'
             fi | while read -r exe; do cp "$exe" "$1/$DRIVER"; done
             test -x "$1/$DRIVER"
           }
-          export CARGO_TARGET_DIR="$PWD/target"
+          export CARGO_TARGET_DIR="$PWD/../../target"
           out="$RUNNER_TEMP/trace-head"
           mkdir -p "$out"
           build "$out"
@@ -217,10 +223,19 @@ jobs:
           echo "build-fast --config $TRACE_BENCH_CONFIG" > "$out/$DRIVER.build"
           # When the driver changes, compile it once against the exact target
           # sources too. Never compare a new workload with an older driver's default.
-          module_sources=(src/bin/module_bench.rs tools/bench_rss.rs)
+          copy_driver() {
+            cp tools/bench_rss.rs "$1/tools/"
+            if [[ -d "$1/../cli/src/bin" ]]; then
+              cp ../cli/src/bin/module_bench.rs "$1/../cli/src/bin/"
+            else
+              # Rebuild the same driver against revisions before the workspace split.
+              sed 's|../../../magnetar/tools/bench_rss.rs|../../tools/bench_rss.rs|' \
+                ../cli/src/bin/module_bench.rs > "$1/src/bin/module_bench.rs"
+            fi
+          }
           sources=(tools/bench_rss.rs ":(top)tools/ci/bench_bitz.rs" ":(top)tools/ci/instrument_bitz.py")
           if [[ "$DRIVER" == module_bench ]]; then
-            sources+=(src/bin/module_bench.rs)
+            sources+=(../cli/src/bin/module_bench.rs)
           fi
           if [[ -n "$TARGET" ]]; then
             if ! git cat-file -e "$TARGET^{commit}" 2>/dev/null; then
@@ -230,7 +245,7 @@ jobs:
               git worktree add --detach "$RUNNER_TEMP/trace-base" "$TARGET"
               root="$RUNNER_TEMP/trace-base/crates/magnetar"
               if [[ "$DRIVER" == module_bench ]]; then
-                cp --parents "${module_sources[@]}" "$root/"
+                copy_driver "$root"
               fi
               mkdir -p "$RUNNER_TEMP/trace-base-bin"
               (cd "$root" && build "$RUNNER_TEMP/trace-base-bin")
@@ -243,10 +258,11 @@ jobs:
           if [[ -n "$INSTRUMENT" ]]; then
             [[ "$INSTRUMENT" =~ ^[0-9a-f]{40}$ ]]
             test "$(git rev-parse HEAD^)" = "$INSTRUMENT"
-            git diff --exit-code "$INSTRUMENT" HEAD -- . ':(exclude)tests/corpus.rs' \
-              ':(exclude)src/bin/module_bench.rs' ':(exclude)tools/bench_rss.rs'
+            git diff --exit-code "$INSTRUMENT" HEAD -- ../.. ':(exclude)tests/corpus.rs' \
+              ':(exclude)../cli/src/bin/module_bench.rs' ':(exclude)tools/bench_rss.rs'
             git worktree add --detach "$RUNNER_TEMP/base-source" "$INSTRUMENT"
-            cp --parents tests/corpus.rs "${module_sources[@]}" "$RUNNER_TEMP/base-source/crates/magnetar/"
+            cp --parents tests/corpus.rs "$RUNNER_TEMP/base-source/crates/magnetar/"
+            copy_driver "$RUNNER_TEMP/base-source/crates/magnetar"
             mkdir -p "$RUNNER_TEMP/trace-instrumented"
             (cd "$RUNNER_TEMP/base-source/crates/magnetar" && build "$RUNNER_TEMP/trace-instrumented")
           fi
@@ -506,8 +522,10 @@ jobs:
         env:
           MAGNETAR_AKITA_SETUP_DIR: ${{ runner.temp }}/akita-setup
         run: |
-          chmod +x "$RUNNER_TEMP/full-pass-bin/lib-tests"
-          "$RUNNER_TEMP/full-pass-bin/lib-tests" "${{ matrix.filter }}" pcs::robustness::malformed_proofs_are_rejected_without_a_panic
+          for exe in "$RUNNER_TEMP"/full-pass-bin/*; do
+            chmod +x "$exe"
+            "$exe" "${{ matrix.filter }}" pcs::robustness::malformed_proofs_are_rejected_without_a_panic
+          done
 
   full-tests:
     name: Full tests (${{ matrix.backend }})
@@ -551,7 +569,7 @@ jobs:
         run: |
           chmod +x "$RUNNER_TEMP"/full-pass-bin/*
           # The integration tests' scratch directory (CARGO_TARGET_TMPDIR, compiled in).
-          mkdir -p target/tmp
+          mkdir -p ../../target/tmp
           if [[ "${{ matrix.backend }}" == akita ]]; then
             "$RUNNER_TEMP/full-pass-bin/corpus" --ignored --exact shared_akita_setup_reproduces_the_fresh_guest_proof
           else

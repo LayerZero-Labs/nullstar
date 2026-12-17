@@ -1,0 +1,37 @@
+[package]
+name = "nullstar-pcs-whir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libc = { workspace = true }
+nullstar-pcs = { workspace = true }
+nullstar-runtime = { workspace = true }
+nullstar-transcript = { workspace = true }
+num-bigint = { workspace = true }
+p3-binary-dft = { workspace = true }
+p3-binary-field = { workspace = true }
+p3-binary-pcs = { workspace = true }
+p3-challenger = { workspace = true }
+p3-commit = { workspace = true }
+p3-field = { workspace = true }
+p3-keccak = { workspace = true }
+p3-matrix = { workspace = true }
+p3-maybe-rayon = { workspace = true }
+p3-merkle-tree = { workspace = true }
+p3-multilinear-util = { workspace = true }
+p3-sumcheck = { workspace = true }
+p3-symmetric = { workspace = true }
+p3-util = { workspace = true }
+p3-whir = { workspace = true }
+rand = { workspace = true }
+rayon = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+nullstar-pcs = { workspace = true, features = ["test-support"] }
+nullstar-runtime = { workspace = true, features = ["test-support"] }

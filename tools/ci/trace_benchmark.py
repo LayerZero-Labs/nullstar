@@ -40,8 +40,11 @@ def guest(directory, revision, log, kind):
 
     multiply = kind == "mul"
     # Use the same halt convention as this revision's own small test ELFs.
+    fixture = f"{revision}:crates/composition/src/zkvm/prover/testkit.rs"
+    if subprocess.run(["git", "cat-file", "-e", fixture], cwd=ROOT, stderr=subprocess.DEVNULL).returncode:
+        fixture = f"{revision}:crates/magnetar/src/zkvm/prover/testkit.rs"
     gen = subprocess.check_output(
-        ["git", "show", f"{revision}:crates/magnetar/src/zkvm/prover/testkit.rs"],
+        ["git", "show", fixture],
         cwd=ROOT, text=True,
     )
     halt = next(line for line in gen.splitlines() if "pub const HALT: u32 =" in line)
