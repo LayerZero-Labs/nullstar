@@ -223,6 +223,5 @@ const	composition/src/zkvm/prover/keccak_shout/lookup.rs	BLOCKS	[(8,1),(10,1),(1
 const	composition/src/zkvm/prover/keccak_shout/lookup.rs	SHAKE_LABEL	b"nullstar/keccak-shout/shake-blocks/v1"	label	keccak_shout/lookup.rs labels the SHAKE block lookup
 const	composition/src/zkvm/prover/ram/guest_ram.rs	PAGE_BITS	10	impl	guest_ram.rs: guest RAM page size
 bound	composition/src/zkvm/prover/keccak_shout.rs	1 << 63	1	encoding	Security report, Endpoint Keccak and the SHAKE suffix. read_input sets the final padding bit in word 16
-bound	composition/src/zkvm/prover/keccak_shout/endpoint.rs	1 << 21	1	impl	endpoint::prove enables state checkpoints above this number of physical copies
 bound	composition/src/zkvm/prover/keccak_shout/endpoint.rs	1 == n	1	impl	endpoint::prove checks used + 1 == n to detect a single trailing copy
 bound	composition/src/zkvm/prover/keccak_shout/lookup.rs	1 << 63	1	encoding	Security report, Endpoint Keccak and the SHAKE suffix. Suffix::new folds the final padding bit in word 16

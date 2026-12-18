@@ -56,6 +56,32 @@ for $m=10$. RV2 still holds the pointer. ROM and CPU constraints force
 the result to zero. A final move publishes the pointer. Ordinary full
 calls have no suffix row. Protected stores retain their 55-row expansion.
 
+## Compact reduction for profiles 4 and 5
+
+The compact instance and round labels use v2. Profiles 6 through 8 keep their v1 labels.
+Let $b$ be a five-lane row after the linear map and $o$ its committed output after removing
+the round constant. Indices wrap within that row. For $j=0,2$, set
+
+$$
+A=b_{j+2}, \quad B=1+b_{j+1}+α b_{j+3}, \quad
+C=o_j+b_j+α(o_{j+1}+b_{j+1}+b_{j+3}).
+$$
+
+Then $AB+C$ equals the original residual at $j$ plus $α$ times the residual at $j+1$.
+Position 4 uses only the first residual. Across 24 rounds, the first 240 word positions
+hold the pairs and the next 120 hold the singletons. Pad to 512 words. The committed state
+layout and 16-variable inner check stay unchanged.
+
+Draw $α$ with the $h+2$ random suffix coordinates after commitment. The seven fixed
+coordinates inject the 128 binary residuals separately for the constant and linear
+coefficients of $α$. A nonzero residual therefore gives a nonzero polynomial of total
+degree at most $h+3$ before the skip challenge. The skip kernel processes both binary
+products in separate 128-word windows and scales the second stream by $α$. It sends
+one 64-element message. The outer check then takes $h+9$ cubic rounds. The verifier
+applies the transpose of the three affine forms to the same three committed regions.
+The conditional sum of the compact lane losses is $190+4h$ in units of $2^{-128}$.
+This accounting excludes the lookup, the PCS and the fork and join analysis.
+
 ## Endpoint reduction
 
 After commitment, fork with label `nullstar/keccak-endpoints/fork/v1` and

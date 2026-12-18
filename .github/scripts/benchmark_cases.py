@@ -7,7 +7,7 @@ SYNTHETIC = [(log, kind) for log in (17, 20, 25) for kind in ("add", "mul")]
 SYNTHETIC += [(23, "mul-chain"), (24, "dense-mul")]
 DENSE_STEPS = 8_519_712
 DENSE_MULS = 8_388_608
-KECCAK_CALLS = 100_000
+KECCAK_CALLS = 1 << 17
 # Padded CPU log and mainnet block number. The witness and expected roots live with the ELF.
 RETH = [(25, 26439257), (26, 26447715), (27, 26442479), (27, 26633558)]
 # The linked guests hash 512-byte messages in the VM and verify the batch in the lane.
@@ -20,7 +20,9 @@ LINKED_R1 = {"mldsa44-4-r12": 12, "mldsa44-128-r15": 15, "mldsa87-4-r12": 12}
 LINKED.update({kind: LINKED[kind.rsplit("-r", 1)[0]] for kind in LINKED_R1})
 APPLICATIONS = [(log, f"reth-{number}") for log, number in RETH]
 APPLICATIONS += [(17 if count == 4 else 22, kind) for kind, (_, count) in LINKED.items()]
-APPLICATIONS += [(23, "keccak")]
+V17 = "mldsa87-m512-2048"
+LINKED[V17] = (87, 2048)
+APPLICATIONS += [(17, V17), (24, "keccak")]
 PROFILE = ("loads", "stores", "branches", "mul", "div_rem", "paired_cycles")
 PHASES = {"m.router": "M router", "mul.bitz": "MUL BitZ", "mul.fpcheck": "MUL fpcheck",
           "pcs.commit": "PCS commit", "pcs.open": "PCS open"}

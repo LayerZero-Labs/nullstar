@@ -102,17 +102,17 @@ The protocol is specified in [`specs/nullstar`](specs/nullstar/README.md). In ou
 
 The default build has all three backends; each is a Cargo feature (`pcs-akita`, `pcs-whir`, `pcs-flock`), so a build
 may leave any out, and `--no-default-features` builds the frontend alone (no Akita, Plonky3 or Flock dependency). Which
-built backend proves is chosen at run time by `MAGNETAR_PCS` (`whir`, `akita` or `flock`; binary WHIR when unset and
-built, else the first built one); naming a backend the build leaves out is an error. A proof names its backend in the statement. Binary WHIR's rate set is
+built backend proves is chosen at run time by `MAGNETAR_PCS` (`whir`, `akita` or `flock`; Flock Fast when unset and built, then
+binary WHIR, then Akita); naming a backend the build leaves out is an error. A proof names its backend in the statement. Binary WHIR's rate set is
 `MAGNETAR_WHIR_RATES`: `quarter` (rate 1/4 for every slot, the default) or `per-role` (the committed program and
 trusted advice at rate 1/16, the trace at rate 1/4: smaller proofs when a slot is precommitted). Prover and verifier
 must use the same set.
 
 | Backend | Kind | Notes |
 |---|---|---|
-| **Binary WHIR** (default) | hash-based (Keccak-256 Merkle), Reed–Solomon proximity over binary fields | Plonky3's binary WHIR, vendored with local changes; rate 1/4 by default; optional per-role rates (the precommitted program and trusted-advice slots at rate 1/16, the trace at rate 1/4; `MAGNETAR_WHIR_RATES=per-role`, `pcs::hash::PerRoleHash`). Rate 1/16 for every slot is not selectable with `MAGNETAR_WHIR_RATES`: only the Rust type `pcs::hash::whir::BinaryWhir<Sixteenth>` and `e2e_bench --pcs whir16` use it ([note](docs/notes/binary-whir-backend.md)) |
+| **Binary WHIR** | hash-based (Keccak-256 Merkle), Reed–Solomon proximity over binary fields | Plonky3's binary WHIR, vendored with local changes; rate 1/4 by default; optional per-role rates (the precommitted program and trusted-advice slots at rate 1/16, the trace at rate 1/4; `MAGNETAR_WHIR_RATES=per-role`, `pcs::hash::PerRoleHash`). Rate 1/16 for every slot is not selectable with `MAGNETAR_WHIR_RATES`: only the Rust type `pcs::hash::whir::BinaryWhir<Sixteenth>` and `e2e_bench --pcs whir16` use it ([note](docs/notes/binary-whir-backend.md)) |
 | **Akita / LaBinius** | lattice-based (Module-SIS), binary-source opening | Akita with its LaBinius binary-source route, built from a pinned branch of the public Akita repository (`experimental`) |
-| **flock** | hash-based (SHA-256 Merkle), binary Ligerito | a vendored fork of flock; profiles slim, fast and P-UD |
+| **flock** (Fast by default) | hash-based (SHA-256 Merkle), binary Ligerito | a vendored fork of flock; profiles slim, fast and P-UD |
 
 ### Security status
 
@@ -203,7 +203,7 @@ protocol identity (they are hashed into the parameter set), so they keep their h
 change every proof.
 
 ```sh
-cargo build --release          # all three backends, binary WHIR as the default
+cargo build --release          # all three backends, Flock Fast as the default
 cargo build -p nullstar-cli --release --no-default-features --features pcs-whir   # binary WHIR only
 cargo test --workspace --release --lib    # unit and protocol tests
 cargo test --workspace --release --tests --features testkit    # unit, binary and integration tests
@@ -338,6 +338,7 @@ nullstar is licensed under the MIT License ([`LICENSE-MIT`](LICENSE-MIT)) or the
   Copyright (c) Microsoft Corporation). Jolt's own notices and code headers for ported third-party code are
   kept. The files changed from Jolt are listed in [`MODIFICATIONS.md`](MODIFICATIONS.md).
 - **Third-party code** keeps its own licence. This covers:
+  - the packed Keccak GKR reduction from Binary Jolt and leanVM, with [notices](third-party/keccak-gkr-a0044b5d/NOTICE.md) and [local changes](third-party/keccak-gkr-a0044b5d/FORK.md)
   - flock (`third-party/flock-d5050a6b`, with Binius64-derived portions and one file derived from bolt-rs,
     `crates/flock-core/src/pcs/ligerito.rs`); its changes are listed in
     [`third-party/flock-d5050a6b/MODIFICATIONS.md`](third-party/flock-d5050a6b/MODIFICATIONS.md);

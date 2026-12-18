@@ -322,7 +322,7 @@ Tag `magnetar/jolt/parameter-set`; parts, in order:
      generator byte for byte, and a generator change changes PD and these values;
 7. the PCS identity of every slot of the layout, in slot order (B, J10: protocol, geometry and setup digests);
 8. **only with the ML-DSA lane** (linked mode, `specs/nullstar/mldsa.md` V12.5): one more part,
-   `magnetar/jolt/mldsa-lane` ‖ set ‖ b (the set's id, 44 or 87, then b, the batch's log₂; one byte each). A parameter set without the lane has no such part, so
+   `magnetar/jolt/mldsa-lane/v2` ‖ set ‖ b (the set's id, 44 or 87, then b, the batch's log₂; one byte each). A parameter set without the lane has no such part, so
    its identity and the known-answer values above are unchanged. The lane's F2 circuit is not in the circuit manifest:
    every verifier uses the canonical build (`mldsa::circuit::canonical`), never a caller's.
 
@@ -361,7 +361,7 @@ J14.1):
    stays bound in the key, while ℓ, from the parameter set, selects whether the M stages run (J2.3).
 
 6. **only when the program declares the ML-DSA lane** (Π8, `specs/nullstar/mldsa.md` V12.5, V15.3): one more part,
-   `magnetar/jolt/mldsa-lane` ‖ set ‖ b (the set's id and b, one byte each). The
+   `magnetar/jolt/mldsa-lane/v2` ‖ set ‖ b (the set's id and b, one byte each). The
    verifier refuses a proof whose parameter set's lane is not the key's (row V12, before the transcript), so a prover
    can neither drop the lane nor shrink the batch.
 

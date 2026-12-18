@@ -14,7 +14,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/fixture-guests/asm"))
 sys.path.insert(0, str(ROOT / ".github/scripts"))
-from benchmark_cases import APPLICATIONS, SYNTHETIC, DENSE_STEPS, DENSE_MULS, LINKED, LINKED_R1, KECCAK_CALLS, PHASES, PROFILE
+from benchmark_cases import APPLICATIONS, SYNTHETIC, DENSE_STEPS, DENSE_MULS, LINKED, LINKED_R1, V17, KECCAK_CALLS, PHASES, PROFILE
 import gen_review_elfs as rv
 from gen_mul_chain import MUL_INSTRUCTIONS
 from gen_keccak_shout import generate as generate_keccak
@@ -145,8 +145,29 @@ def run(binary, directory, backend, log, kind, expected_m, replay=None):
     return sample
 
 
-KECCAK_DIGEST = "46eb3eaf0729c331ff0f28c840b0a50afcbeef62c74f998f81f52d7d5fcede2d"
-KECCAK_INPUTS = "ff8b13c999d388432bcf4da51becdfc3a723b8fb662d97db43f052cc7466607d"
+KECCAK_DIGEST = "6ed92a5e3701e54426c58d4c47e8178da54b71ce9ca40b029c5f6efecb49300e"
+KECCAK_INPUTS = "81c682b6c487f3b69d06daed4c4b8df8d31f63048dbdfd6bc37a5e52cfb00d06"
+
+
+def v17_guest(directory):
+    # Generate public test records before either timer starts. Pin the complete batch.
+    sys.path.insert(0, str(ROOT / "tools/fixture-guests/mldsa-linked"))
+    import fresh
+    scheme, count = LINKED[V17]
+    records = fresh.generate(directory / "gen", scheme, count)
+    digest = fresh.build(directory, scheme, count, records)
+    if digest != "dfc952cb58859d8818189724e3ecc45a8aea3b15c511d7102834744693b04928":
+        raise ValueError("V17 benchmark records changed")
+    fixture = directory / "fixture"
+    fixture.mkdir()
+    (fixture / "input.bin").touch()
+    for name in ("trusted_advice.bin", "untrusted_advice.bin"):
+        (directory / name).rename(fixture / name)
+    # The guest checks each verdict and outputs success followed by the live count.
+    expected = (1).to_bytes(8, "little") + count.to_bytes(8, "little")
+    return [directory, str(count), "--linked"], expected.hex(), {
+        "count": str(count), "set": str(scheme), "message_bytes": "512",
+    }
 
 
 def application(directory, kind):
@@ -157,6 +178,8 @@ def application(directory, kind):
         return [directory, str(KECCAK_CALLS), "--checked-stores"], KECCAK_DIGEST, {
             "calls": str(KECCAK_CALLS), "digest": KECCAK_DIGEST, "inputs_sha3_256": KECCAK_INPUTS,
         }
+    if kind == V17:
+        return v17_guest(directory)
     if kind in LINKED:
         scheme, count = LINKED[kind]
         prefix = "mldsa-linked" if scheme == 44 else "mldsa87-linked"
@@ -210,8 +233,8 @@ def run_application(binary, directory, args, prepared, replay=None):
         env["BINARY_SOURCE_CATALOG_CACHE"] = str(directory)
     if args.kind.startswith("reth-"):
         env["MAGNETAR_TIMING"] = "1"
-        if sys.platform == "linux":
-            env["MAGNETAR_BENCH_RSS"] = "1"
+    if sys.platform == "linux":
+        env["MAGNETAR_BENCH_RSS"] = "1"
     run = subprocess.run([binary, *command], env=env, capture_output=True, text=True)
     # The general PoW throughput note assumes a search stopped at the recorded nonce.
     if not replay or run.returncode:
@@ -226,20 +249,24 @@ def run_application(binary, directory, args, prepared, replay=None):
         raise ValueError(f"incorrect {args.kind} guest output")
     rows = int(fields["active_rows"])
     padded = int(fields["padded_rows"])
-    if not (0 < rows and padded == 1 << (rows - 1).bit_length() == 1 << args.log and proof.stat().st_size == int(fields["proof_bytes"]) > 0):
+    # The linked verifier sets a minimum CPU log of 17 for this lane.
+    cpu_log = (rows - 1).bit_length()
+    if args.kind == V17:
+        cpu_log = max(17, cpu_log)
+    if not (0 < rows and padded == 1 << cpu_log == 1 << args.log and proof.stat().st_size == int(fields["proof_bytes"]) > 0):
         raise ValueError(f"unexpected proof geometry or length: {fields}")
     sample = dict(bitz=bitz_samples(run.stderr), steps=int(fields["steps"]), active_rows=rows, n=args.log,
                   prove_ms=1000 * float(fields["prove_s"]), verify_ms=1000 * float(fields["verify_s"]),
                   end_to_end_ms=1000 * float(fields["end_to_end_s"]), proof_bytes=proof.stat().st_size,
                   narg_sha256=hashlib.sha256(proof.read_bytes()).hexdigest())
+    if "MAGNETAR_BENCH_RSS" in env:
+        for key, _ in RSS:
+            value = int(fields.get(key, 0))
+            if not 0 < value < 2**63:
+                raise ValueError(f"missing or invalid {key}")
+            sample[key] = value
     if args.kind.startswith("reth-"):
         sample.update({k: int(fields[k]) for k in PROFILE})
-        if "MAGNETAR_BENCH_RSS" in env:
-            for key, _ in RSS:
-                value = int(fields.get(key, 0))
-                if not 0 < value < 2**63:
-                    raise ValueError(f"missing or invalid {key}")
-                sample[key] = value
         sample["phases_ms"] = phase_times(run.stderr)
         if not all(sample[k] > 0 for k in ("loads", "stores", "branches", "mul", "div_rem")):
             raise ValueError("Reth block did not exercise the expected CPU, RAM, and M operations")

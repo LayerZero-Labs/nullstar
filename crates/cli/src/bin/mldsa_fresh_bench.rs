@@ -31,18 +31,14 @@ fn main() -> pcs::Result<()> {
     }
     if let [flag, dir, live] = args.as_slice() {
         if flag == "--flock-fast" {
-            return run::<pcs::flock::FlockFast>(Path::new(dir), live.parse()?, true);
+            return run::<pcs::flock::FlockFast>(Path::new(dir), live.parse()?);
         }
     }
     let [dir, live] = args.as_slice() else {
         return Err("usage: mldsa_fresh_bench [--flock-fast] GUEST LIVE_COUNT".into());
     };
-    // Preserve the original Slim control when MAGNETAR_PCS is unset.
-    let fallback = std::env::var_os(pcs::DEFAULT_ENV)
-        .is_none()
-        .then_some(BackendId::Ligerito);
     pcs::dispatch(
-        pcs::choose(fallback)?,
+        pcs::choose(None)?,
         Batch {
             dir: Path::new(dir),
             live: live.parse()?,
@@ -58,11 +54,11 @@ struct Batch<'a> {
 impl pcs::WithBackend for Batch<'_> {
     type Output = pcs::Result<()>;
     fn run<B: Pcs>(self) -> Self::Output {
-        run::<B>(self.dir, self.live, false)
+        run::<B>(self.dir, self.live)
     }
 }
 
-fn run<B: Pcs>(dir: &Path, live: usize, fast: bool) -> pcs::Result<()> {
+fn run<B: Pcs>(dir: &Path, live: usize) -> pcs::Result<()> {
     let slots = live.checked_next_power_of_two().ok_or("count overflow")?;
     let scratch = tempfile::tempdir()?;
     let env = pcs::KeyEnv {
@@ -113,7 +109,7 @@ fn run<B: Pcs>(dir: &Path, live: usize, fast: bool) -> pcs::Result<()> {
         "trace_layout": if lane.shared_trace { "shared-v1" } else { "legacy" },
         "bitz_r1": lane.r1(),
         "set": lane.set.id(), "live": live, "slots": slots, "message_bytes": lane.set.message_bytes(),
-        "backend": if fast { "flock-fast" } else if B::ID == BackendId::Ligerito { "flock-slim" } else { B::ID.name() }, "trace_bytes": trace_bytes,
+        "backend": if B::ID == BackendId::Ligerito { "flock-fast" } else { B::ID.name() }, "trace_bytes": trace_bytes,
         "prove_s": prove.as_secs_f64(), "verify_s": verify.as_secs_f64(),
         "end_to_end_s": total.as_secs_f64(), "proof_bytes": proof.len(),
         "proof_sha256": sha256(&proof),

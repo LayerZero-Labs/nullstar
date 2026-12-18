@@ -555,12 +555,12 @@ fn room_allocator() -> bool {
     MARKS.on.load(Ordering::Relaxed)
 }
 
-// macOS malloc can keep even GiB-sized freed tables resident until the next
+// macOS malloc can keep freed tables (including 512 KiB witness rows) resident until the next
 // pressure event. Map large, normally aligned tables directly so a drop
 // releases their physical pages as soon as the next prover phase starts.
 #[inline]
 fn mapped_table(layout: std::alloc::Layout) -> bool {
-    cfg!(target_os = "macos") && layout.size() >= 4 << 20 && layout.align() <= 4096
+    cfg!(target_os = "macos") && layout.size() >= 512 << 10 && layout.align() <= 4096
 }
 
 unsafe fn table_alloc(layout: std::alloc::Layout, zeroed: bool) -> *mut u8 {

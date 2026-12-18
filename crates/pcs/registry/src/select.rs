@@ -1,13 +1,13 @@
 //! Which backend proves: every backend is built; the default is chosen at run time ([`default_backend`]: the
-//! environment variable [`DEFAULT_ENV`], binary WHIR when it is unset), and a proof may name another ([`choose`]).
+//! environment variable [`DEFAULT_ENV`], Flock Fast when available), and a proof may name another ([`choose`]).
 //!
 //! - **Per proof.** The prover's parameter set carries the backend byte, so a verifier runs the backend the proof
 //!   names, and a prover may override the default: [`choose`] picks the backend of a proof, [`dispatch`] runs a
 //!   [`WithBackend`] job with it, and [`BackendId::from_name`] reads a command-line choice. The prover maps this byte
 //!   to [`BackendId`] in `prover::params`.
 //! - **Registration.** Backend byte 0 runs [`Akita`], 1 binary WHIR ([`super::hash::DefaultHash`] at rate 1/4, or
-//!   [`super::hash::PerRoleHash`] when [`WHIR_RATES_ENV`] is `per-role`), 2 flock's slim profile
-//!   ([`flock::DefaultFlock`]). WHIR's rate-1/16 set and flock's fast and P-UD profiles are reached by naming their
+//!   [`super::hash::PerRoleHash`] when [`WHIR_RATES_ENV`] is `per-role`), 2 flock's fast profile
+//!   ([`flock::DefaultFlock`]). WHIR's rate-1/16 set and flock's slim and P-UD profiles are reached by naming their
 //!   types, not by id. Registering a backend is its module in the registry and its arm in [`dispatch`].
 
 use super::*;
@@ -48,13 +48,14 @@ pub fn whir_rates() -> Result<WhirRates> {
     }
 }
 
-/// The default backend: the one [`DEFAULT_ENV`] names, else binary WHIR, else the first backend this build has
+/// The default backend: the one [`DEFAULT_ENV`] names, else Flock Fast, else WHIR, else the first backend this build has
 /// ([`BackendId::built`]). An error for an unknown name, a backend this build leaves out, or a build with none.
 pub fn default_backend() -> Result<BackendId> {
     match std::env::var(DEFAULT_ENV) {
         Ok(name) => BackendId::from_name(&name)?.require_built(),
         Err(std::env::VarError::NotPresent) => BackendId::built()
-            .find(|&id| id == BackendId::BinaryWhir)
+            .find(|&id| id == BackendId::Ligerito)
+            .or_else(|| BackendId::built().find(|&id| id == BackendId::BinaryWhir))
             .or_else(|| BackendId::built().next())
             .ok_or_else(|| "this build has no PCS backend (features pcs-akita, pcs-whir, pcs-flock)".into()),
         Err(e) => Err(format!("{DEFAULT_ENV}: {e}").into()),

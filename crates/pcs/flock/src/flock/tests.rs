@@ -42,6 +42,22 @@ fn key_of<B: Pcs<ProverKey = FlockKey, Params = FlockParams>>(log: u32) -> Flock
     B::prover_key(&params, &KeyEnv { scratch: &scratch("k") }).unwrap()
 }
 
+#[test]
+fn sparse_windows_match_the_full_tree() {
+    for key in [key_of::<FlockFast>(LOG + 1), key_of::<FlockSlim>(LOG + 1)] {
+        let params = &key.params.row(TRACE).unwrap().pcs;
+        let mut words = carriers(LOG + 1, 0x9135);
+        let n = words.len();
+        for live in [n, 3 * n / 4 + 1, 3 * n / 4, n / 2 + 1, n / 2, 0] {
+            words[live..].fill(0);
+            let input = as_flock(&words);
+            let expected = &flock_commit(input, params).1.merkle_tree;
+            let got = flock_core::pcs::commit::commit_tree_only(input, params);
+            assert_eq!(got.as_slice(), &expected[..], "live={live}");
+        }
+    }
+}
+
 /// The byte range of every op and hint in an honest NARG: (what, start, end).
 fn narg_map<B: Pcs<Commitment = FlockCommitment, ProverData = FlockData, ProverKey = FlockKey>>(key: &FlockKey, words: &[u128]) -> (Vec<u8>, Vec<(String, usize, usize)>) {
     let row = key.params.row(TRACE).unwrap();

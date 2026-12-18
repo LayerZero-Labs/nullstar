@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+packed-keccak-gkr.workspace = true
 flock-core = { workspace = true, optional = true }
 nullstar-field = { workspace = true }
 nullstar-polynomial = { workspace = true }

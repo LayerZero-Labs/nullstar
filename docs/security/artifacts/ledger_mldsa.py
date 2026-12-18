@@ -6,10 +6,10 @@ in transcript order, from the code:
 
   statement digest (initial state)
   -> W's commitment (pcs::commit: the backend's send_commitment, whose commit-time OOD site is the backend's)
-  -> F2 lane (f2lane.rs): label; tau (m + b, K); m + b zerocheck rounds (degree 3); (A z, B z, C z) sent; gamma
-     (degree 2); CALL_LOG reshape rounds (degree 2); W~ value sent
+  -> F2 lane (f2lane.rs): label; tau (m + b, K); m + b zerocheck rounds (degree 3); (A z, B z, C z) sent; gamma, delta, linear point
+     (loss m + 1); CALL_LOG reshape rounds (degree 2); W~ value sent
   -> Keccak GKR (keccak_gkr.rs): label; z (STATE_LOG + PERMS_LOG + b); top value sent; 24 layers, each:
-     l1 chi-rounds (degree 3), (B, B1, B2) sent, alpha (degree 2), STATE_LOG wiring rounds (degree 2), value sent
+     l1 cubic chi rounds (V17.6 replaces 5 by 4 quadratic rounds), three evaluations sent, alpha (degree 2), STATE_LOG wiring rounds (degree 2), value sent
   -> ExpandA filter (expand_filter.rs, V14): label; zeta (b + EPS + 13, K); R sent; SAMPLES_LOG + b filter rounds
      (degree 11); 10 values sent; xi (3); LOG_LOCAL A^ gather rounds and STATE_LOG + PERMS_LOG sample gather rounds
      (degree 2), each ending in a value sent
@@ -26,7 +26,7 @@ in transcript order, from the code:
 
 Rules (specs/nullstar/fiat-shamir.md, bitz.md M9'/M13'): a site of interactive loss L drawn uniformly from a set C,
 with a b-bit grinding check before it, meets the per-query target iff L 2^128 <= |C| 2^b. |C| = 2^128 over
-K = GF(2^128) and p = 2^128 - 2^32 + 22537 over F_p (rejection-sampled from K, crate::protocol::FpProver). A squeeze
+K = GF(2^128) and p = 2^128 - 2^32 + 22537 over F_p (rejection-sampled from K, nullstar_transcript::FpProver). A squeeze
 run is a maximal sequence of sites with nothing absorbed between them (a b > 0 grinding check absorbs its nonce, a
 0-bit one nothing); the ledger models the transcript as absorb/site events and checks every run L_run 2^128 <= |C| 2^gate.
 BitZ's seed has loss ceil(2^128 kappa_0) (fresh stream) and is also checked at 9/8 of it (fixed good stream, M9').
@@ -87,7 +87,7 @@ ANCHORS = [
     ("arguments/mldsa/src/mldsa/batch.rs", "grind_bits((STMT_LOG + b) as u64)"),
     ("arguments/mldsa/src/mldsa/batch.rs", "let rho = tr.challenges(STMT_LOG + b);"),
     ("arguments/mldsa/src/mldsa/batch.rs", "let mut points = vec![f2c.point, prime_point(&pc.point), kc.out_point, kc.in_point];"),
-    ("arguments/mldsa/src/mldsa/batch.rs", "let kc = super::keccak_gkr::verify(tr, com, b)?;\n    let (fp, fv) = super::expand_filter::verify(tr, com, b)?;\n    let pc = prime::verify("),
+    ("arguments/mldsa/src/mldsa/batch.rs", "let kc = super::keccak_gkr::verify_with_chi(tr, com, b, chi)?;\n    let (fp, fv) = super::expand_filter::verify(tr, com, b)?;\n    let pc = prime::verify("),
     ("arguments/mldsa/src/mldsa/batch.rs", "points.extend(fp);"),
     # The ExpandA filter (expand_filter.rs, V14).
     ("arguments/mldsa/src/mldsa/expand_filter.rs", "(b + EPS + 8 + F_LOG) as u64"),
@@ -107,11 +107,11 @@ ANCHORS = [
     ("arguments/mldsa/src/mldsa/pcs.rs", "self.n.max(LOG_PACK)"),
     ("arguments/mldsa/src/mldsa/pcs.rs", "verify_rounds(tr, claim, d, 2, round_grind())"),
     ("arguments/mldsa/src/mldsa/f2lane.rs", "fn g_tau(l: usize) -> u32 {\n    grind_bits(l as u64)\n}"),
-    ("arguments/mldsa/src/mldsa/f2lane.rs", "let m = circ.log_rows().max(6);"),
+    ("arguments/mldsa/src/mldsa/f2lane.rs", "let (m, linear_log) = rows.dimensions();"),
     ("arguments/mldsa/src/mldsa/f2lane.rs", "let g3 = grind_bits(3);"),
-    ("arguments/mldsa/src/mldsa/f2lane.rs", "tr.check_grind(grind_bits(2))?;\n    let gamma = tr.challenge();"),
+    ("arguments/mldsa/src/mldsa/f2lane.rs", "tr.check_grind(grind_bits((linear_log + 1).max(2) as u64))?;\n    let mix = tr.challenges(linear_log + 2);"),
     ("arguments/mldsa/src/mldsa/f2lane.rs", "let n = u.len().trailing_zeros() as usize;\n    let g = grind_bits(2);"),
-    ("arguments/mldsa/src/mldsa/keccak_gkr.rs", "gkr::verify(tr, log + b)?;"),
+    ("arguments/mldsa/src/mldsa/keccak_gkr.rs", "gkr::verify_with_chi(tr, log + b, chi)?"),
     ("arguments/mldsa/src/mldsa/keccak_gkr.rs", "const _: () = assert!(STATE_LOG == gkr::STATE_LOG);"),
     ("arguments/keccak/src/keccak_gkr.rs", "let l1 = STATE_LOG + lc;"),
     ("arguments/mldsa/src/mldsa/keccak_gkr.rs", "for &(slot0, log) in &KECCAK_GKR[1..] {"),
@@ -143,10 +143,10 @@ ANCHORS = [
     ("arguments/mldsa/src/mldsa/f2.rs", "pub use super::params::{CALL_LOG, PERMS_LOG, PRIME_LOG, STMT_LOG};"),
     ("composition/src/zkvm/prover/frontend.rs", "tr.label(jt::MLDSA_LANE_FORK);\n    tr.label(&lane.digest_bytes());"),
     ("arguments/mldsa/src/mldsa/link.rs", "let w = [Claim { point: statement_point(rho_y, rho_c), value: vw }, Claim { point: statement_point(&yo, rho_c), value: o }];"),
-    ("arguments/mldsa/src/mldsa/link.rs", "let (points, values) = verify_lanes(tr, W_IN_MAIN, b, r1, super::circuit::canonical())?;"),
+    ("arguments/mldsa/src/mldsa/link.rs", "let (points, values) = verify_lanes(tr, W_IN_MAIN, b, r1, super::circuit::canonical(), chi)?;"),
     # --r1: the verifier's prime lane takes r1 from its lane (the program key), and the lane binds it in its identity.
     ("arguments/mldsa/src/mldsa/batch.rs", "let pc = prime::verify(tr, com, &prime::Layout::new(), prime::Shape { b, r1 })?;"),
-    ("arguments/mldsa/src/mldsa/lane.rs", "of_set!(self.lane.set, v => v::link::verify_lane(self.b(), self.lane.r1(), seed, narg))"),
+    ("arguments/mldsa/src/mldsa/lane.rs", "of_set!(self.lane.set, v => v::link::verify_lane_with_chi(self.b(), self.lane.r1(), seed, narg, self.lane.chi()))"),
     ("arguments/mldsa/src/mldsa/lane.rs", "v.extend_from_slice(b\"/bitz-r1-v1\");"),
     ("vm/circuit/src/columns.rs", "comps.push((Component::W, n_w));"),
     ("composition/src/zkvm/prover/frontend.rs", "claims.push(Claim { poly: Poly::Committed(Component::W), point: w.point.clone(), value: w.value });"),
@@ -201,6 +201,7 @@ def constants(pset=44, call_log=None, pfile=None):
         LOG_PACK=int(re.search(r"const LOG_PACK: usize = (\d+);", read(os.path.join(MLDSA, "pcs.rs"))).group(1)),
         KECCAK_ROUNDS=24, KECCAK_GKR=pv["KECCAK_GKR"], KECCAK_ZERO=pv["KECCAK_ZERO"],
     )
+    c["PAIRED_CHI"] = pset == 87 and pv["MSG_BYTES"] == 512
     assert 1 << c["LOG_ROWS"] == 256 * pv["K"]
     m = re.search(r"pub const B_MAX: usize = (\d+) - LOG_LOCAL;", read(pr))
     assert m, "B_MAX"
@@ -225,13 +226,8 @@ def constants(pset=44, call_log=None, pfile=None):
 
 
 def default_m(pset=44):
-    spec = read(os.path.join(ROOT, "specs", "nullstar", "mldsa.md"))
-    if pset == 44:
-        m = re.search(r"rows per call, padded to 2\^(\d+)", spec)
-    else:
-        m = re.search(rf"ML-DSA-{pset} F2 circuit has\s+[\d,]+\s+rows\s+per\s+call,\s+padded\s+to\s+2\^(\d+)", spec)
-    assert m, f"no 'padded to 2^m' figure for ML-DSA-{pset} in mldsa.md"
-    return int(m.group(1))
+    # The live verifier census checks both logs against the generated rows.
+    return {44: 19, 87: 20}[pset]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -288,34 +284,78 @@ def transcript(c, b, m, linked=False):
 
     # F2 lane (f2lane.rs).
     l = m + b
-    A("F2 lane label: commitment, CALL_LOG, m, b")
+    A("F2 lane label: commitment, CALL_LOG, m, linear_log, b")
     S("F2 lane", f"tau ({l} elements)", "K", l, grind_k(l), "site",
       "sum_x eq(tau, x) (A z . B z + C z)(x) is multilinear in tau's m + b coordinates and nonzero if a row fails", l)
     for j in range(l):
         A("round message (c0, c2, c3)")
-        S("F2 lane", "zerocheck round (degree 3)", "K", 3, grind_k(3), "site", "eq (1) x (a b + c) (2): degree 3", 1, 3)
+        loss = 3 if j < m else 4
+        S("F2 lane", "product row" if j < m else "shared call", "K", loss, grind_k(loss), "site",
+          "cubic product check plus one for the linear checks on each shared call coordinate", 1, 3)
     A("(A z)~(r), (B z)~(r), (C z)~(r)")
-    S("F2 lane", "gamma", "K", 2, grind_k(2), "site", "a + gamma b + gamma^2 c: degree 2 in gamma")
+    S("F2 lane", "gamma, delta, linear row point", "K", m + 1, grind_k(m + 1), "site",
+      "degree two in gamma or m linear row coordinates times delta", m + 2)
     for j in range(C):
         A("reshape message (c0, c2)")
         S("F2 lane", "reshape round (degree 2)", "K", 2, grind_k(2), "site", "u(x) Wc(x): degree 2", 1, 2)
     A("Wc~(r*) (the F2 claim on W)")
 
     # Keccak GKR (keccak_gkr.rs): one data-parallel GKR per instance (V16), then the zero claims.
+    paired = linked and c["PAIRED_CHI"]
+    packed = paired and b >= 3
     for slot0, log in c["KECCAK_GKR"]:
         l1 = c["STATE_LOG"] + log + b
         A(f"Keccak GKR label (slots {slot0}..{slot0 + (1 << log)}): commitment, STATE_LOG, log, b")
+        if packed:
+            # The stream records individual coordinates in the lane and slice runs.
+            # A product point outside GF(2^64) has conditional error at most
+            # 46 / (2^128 - 2^64) <= 47 / 2^128. Four failed draws reject.
+            n_inst = log + b
+            S("Packed Keccak", "instance", "K", n_inst, grind_k(n_inst), "site",
+              "multilinear output at a common instance point", n_inst)
+            A("25 output lanes and reduction domain")
+            for j in range(5):
+                S("Packed Keccak", "lane", "K", 1, grind_k(5) if j == 0 else 0, "site",
+                  "one of five coordinates in a multilinear lane check")
+            for _ in range(c["KECCAK_ROUNDS"]):
+                A("product coefficients")
+                S("Packed Keccak", "product point", "K", 47, grind_k(47), "site",
+                  "degree 46 on the full-degree elements of K")
+                for _ in range(n_inst - 4):
+                    A("instance coefficients")
+                    S("Packed Keccak", "instance round", "K", 3, grind_k(3), "site",
+                      "equality times a quadratic, two coefficients transmitted", 1, 3)
+                for _ in range(11):
+                    A("position coefficients")
+                    S("Packed Keccak", "position round", "K", 3, grind_k(3), "site",
+                      "cubic position sumcheck", 1, 3)
+                A("three terminal values")
+                S("Packed Keccak", "terminal batch", "K", 3, grind_k(3), "site",
+                  "three values batched at one point, conservative degree bound")
+            for _ in range(4 + 5):
+                A("opening coefficients")
+                S("Packed Keccak", "opening round", "K", 3, grind_k(3), "site",
+                  "quadratic opening, charged the host's three units", 1, 2)
+            A("64 input bit slices")
+            for j in range(6):
+                S("Packed Keccak", "slice", "K", 1, grind_k(6) if j == 0 else 0, "site",
+                  "one of six coordinates in a multilinear bit check")
+            continue
         S("Keccak GKR", f"z ({l1} elements)", "K", l1, grind_k(l1), "site",
           "W_out~ - V_24~ (V_24 = Keccak-f of W_in) is multilinear in l1 coordinates, nonzero if a slot is wrong", l1)
         A("out value W_out~(z)")
         for r in range(c["KECCAK_ROUNDS"]):
-            for j in range(l1):
+            for j in range(l1 - int(paired)):
                 if j:
                     A("chi round message")
                 else:
                     A("chi round message (first round of the layer)")
-                S("Keccak GKR", "chi-sumcheck round (degree 3)", "K", 3, grind_k(3), "site", "eq (1) x (B + B2 + B1 B2) (2)", 1, 3)
-            A("B~, B1~, B2~ at (r_g, r_c)")
+                if paired and 6 <= j < 10:
+                    S("Keccak GKR", "paired chi gate round", "K", 2, grind_k(2), "site",
+                      "A D + C, output lane weights absorbed in D and C", 1, 2)
+                    continue
+                S("Keccak GKR", "chi-sumcheck round (degree 3)", "K", 3, grind_k(3), "site", "eq (1) x quadratic gate (2)", 1, 3)
+            A("A~, D~, C~" if paired else "B~, B1~, B2~ at (r_g, r_c)")
             S("Keccak GKR", "alpha", "K", 2, grind_k(2), "site", "b0 + alpha b1 + alpha^2 b2: degree 2 in alpha")
             for j in range(c["STATE_LOG"]):
                 A("wiring round message")
@@ -327,6 +367,12 @@ def transcript(c, b, m, linked=False):
         A("zero-slots label")
         S("Keccak GKR", f"zero-slot point ({zn} elements)", "K", zl, grind_k(zl), "site",
           "each unused block of both regions is multilinear in its STATE_LOG + log + b coordinates, nonzero if a bit is: summed", zn)
+
+    if packed:
+        A("output padding domain")
+        loss = 3 * (6 + c["PERMS_LOG"] + b) + 3
+        S("Packed Keccak", "output padding", "K", loss, grind_k(loss), "site",
+          "three aligned subcubes of lanes 25 through 31", c["STATE_LOG"] + c["PERMS_LOG"] + b)
 
     # ExpandA filter (expand_filter.rs, V14).
     pl = b + c["EPS"] + 13
@@ -433,10 +479,11 @@ def main_rows(c, b):
     implemented verifier): sigma_V, and the two Mosaic alphas that gain coefficients (independent coefficients: loss 1
     for any count, as ledger_jolt's). W is G's component W, so its 10 or 16 claims join Mosaic's on G; a W that grows n_G
     adds Mosaic rounds of ledger_jolt's existing site, priced there per n_G."""
+    claims = c["CLAIMS"] + (3 if c["PAIRED_CHI"] and b >= 3 else 0)
     return [
         Site("main: fork", f"sigma_V ({c['DIGEST']} elements)", "K", 0, 0, "fork",
              "the lane's seed, after the fork label and b: no bad event", c["DIGEST"]),
-        Site("main: 7.2 Mosaic", f"alpha (+{c['CLAIMS'] + 2} coefficients: U's claim and W's {c['CLAIMS'] + 1}; delta_V before it)",
+        Site("main: 7.2 Mosaic", f"alpha (+{claims + 2} coefficients: U's claim and W's {claims + 1}; delta_V before it)",
              "K", 1, 0, "site", "independent coefficients: one Schwartz-Zippel event, loss 1 for any count (ledger_jolt)"),
         Site("main: 7.4 trusted-advice slot Mosaic", "alpha (+1 coefficient: t)", "K", 1, 0, "site",
              "independent coefficients: loss 1 for any count (ledger_jolt)"),
@@ -464,8 +511,17 @@ def closed_forms(c, b, m, sh, linked=False):
     C, S, Pm = c["CALL_LOG"], c["STATE_LOG"], c["PERMS_LOG"]
     t, s = sh["t"], sh["s"]
     lam = s + 3 * (t * (t - 1) // 2 + t * s) + t + 2 * t        # zeta, GKR rounds, betas, post-GKR
-    k = ((m + b) + 3 * (m + b) + 2 + 2 * C                        # F2 lane
-         + sum((S + lg + b) + c["KECCAK_ROUNDS"] * (3 * (S + lg + b) + 2 + 2 * S) for _, lg in c["KECCAK_GKR"])
+    packed = linked and c["PAIRED_CHI"] and b >= 3
+    if packed:
+        # Per segment, one product point and three-unit draws on the remaining
+        # instance coordinates, 11 positions and the three terminal values.
+        keccak = sum(lg + b + 5 + 24 * (47 + 3 * (lg + b - 4 + 11 + 1)) + 9 * 3 + 6
+                     for _, lg in c["KECCAK_GKR"]) + 3 * (6 + Pm + b) + 3
+    else:
+        keccak = sum((S + lg + b) + c["KECCAK_ROUNDS"] * (3 * (S + lg + b) + 2 + 2 * S
+                      - (7 if linked and c["PAIRED_CHI"] else 0)) for _, lg in c["KECCAK_GKR"])
+    k = ((m + b) + 3 * m + 4 * b + (m + 1) + 2 * C                        # F2 lane
+         + keccak
          + (sum(2 * (S + lg + b) for _, lg in c["KECCAK_ZERO"]) if c["KECCAK_ZERO"] else 0)
          + lam
          + (b + c["EPS"] + 13) + c["FILTER_DEG"] * (c["SAMPLES_LOG"] + b) + 3 + 2 * c["LOG_LOCAL"] + 2 * (S + Pm)
@@ -588,7 +644,7 @@ def census_case(c, b, m, linked):
             sites[-1]["runs"][1] = run
             continue
         sites.append(dict(_key=key, index=len(sites), stage=e.stage, role=e.name, field=e.field, kind=e.kind,
-                          elements=e.elements, multiplicity=1, loss=e.loss, degree=e.degree, round_message_words=None,
+                          elements=e.elements, multiplicity=1, loss=e.loss, degree=e.degree, round_message_words=2 if e.name == "instance round" else None,
                           grind_bits=e.grind, fresh=fresh, runs=[run, run]))
     for x in sites:
         del x["_key"]
@@ -645,7 +701,7 @@ def main():
                     help="the ML-DSA parameter set (mldsa/params<set>.rs); 44m and 87m are the fixed-length message variant "
                          "(V17), analysed from its own parameter file (the message hash adds Keccak permutations and F2 rows; ML-DSA-44's variant also has 8192-byte records)")
     ap.add_argument("--b", default="0,5,7,10,20", help="comma list of log2 call counts")
-    ap.add_argument("--m", type=int, default=None, help="log2 of the F2 circuit's padded rows (default: mldsa.md V6.1)")
+    ap.add_argument("--m", type=int, default=None, help="log2 of the F2 circuit's padded product and affine row groups")
     ap.add_argument("--call-log", type=int, default=None, help="override f2.rs CALL_LOG")
     ap.add_argument("--linked", action="store_true", help="linked mode (mldsa.md V12): the lane instance of the zkVM proof")
     ap.add_argument("--r1", type=int, default=None, choices=range(12, 21), metavar="12..20",
@@ -710,7 +766,7 @@ def main():
         for v in violations:
             out(f"- {v}")
         return 1
-    out("Every site and every squeeze run is within 2^-128 per query (grinding counted); no two sites share a run.")
+    out("Every site and every squeeze run is within 2^-128 per query (grinding counted).")
     return 0
 
 

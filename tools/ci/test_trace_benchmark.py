@@ -175,7 +175,8 @@ class BenchmarkTests(unittest.TestCase):
                 (directory / "benchmark.json").write_text(json.dumps(data))
             body = report.render(root, "old", "new")
             for backend in cases.BACKENDS.values():
-                self.assertIn(f"Keccak-256 × 100,000 | 2^23 | {backend}", body)
+                self.assertIn(f"ML-DSA-87 × 2048 (V17) | 2^17 | {backend}", body)
+                self.assertIn(f"Keccak-256 × 131,072 | 2^24 | {backend}", body)
                 self.assertIn(f"ML-DSA-44 × 4, r₁ = 17 → 12 | 2^17 | {backend}", body)
                 self.assertIn(f"ML-DSA-44 × 128, r₁ = 17 → 15 | 2^22 | {backend}", body)
                 self.assertIn(f"ML-DSA-44 × 4 | 2^17 | {backend}", body)

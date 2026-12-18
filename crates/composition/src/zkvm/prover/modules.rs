@@ -66,10 +66,12 @@ pub(super) fn instance(base: [u8; 32], tables: &[Table]) -> [u8; 32] {
         desc.extend_from_slice(&(t.byte_offset as u64).to_le_bytes());
         desc.push(t.log_entries);
     }
-    digest_framed(
-        b"nullstar/cpu-module-tables/compact-keccak-lane/v1",
-        &[&base, &desc],
-    )
+    let tag = if tables.iter().any(|t| matches!(t.module, Module::KeccakShout | Module::KeccakCheckedStore)) {
+        b"nullstar/cpu-module-tables/compact-keccak-lane/v2"
+    } else {
+        b"nullstar/cpu-module-tables/compact-keccak-lane/v1"
+    };
+    digest_framed(tag, &[&base, &desc])
 }
 
 pub(super) fn validate(public: &PublicJ) -> Result<()> {

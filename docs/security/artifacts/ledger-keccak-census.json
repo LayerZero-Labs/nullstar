@@ -6,7 +6,7 @@
   {
    "index": 0,
    "stage": "compact Keccak",
-   "role": "random suffix",
+   "role": "suffix and chi pairing",
    "field": "K",
    "kind": "site",
    "elements": 6,
@@ -47,7 +47,7 @@
    "field": "K",
    "kind": "site",
    "elements": 1,
-   "multiplicity": 13,
+   "multiplicity": 12,
    "degree": 3,
    "loss": 3,
    "grind_bits": 2,
@@ -55,7 +55,7 @@
    "message_words": 3,
    "runs": [
     2,
-    14
+    13
    ]
   },
   {
@@ -72,8 +72,8 @@
    "fresh": true,
    "message_words": 3,
    "runs": [
-    15,
-    15
+    14,
+    14
    ]
   },
   {
@@ -90,8 +90,8 @@
    "fresh": true,
    "message_words": 2,
    "runs": [
-    16,
-    31
+    15,
+    30
    ]
   },
   {
@@ -108,8 +108,8 @@
    "fresh": true,
    "message_words": 3,
    "runs": [
-    32,
-    32
+    31,
+    31
    ]
   }
  ],

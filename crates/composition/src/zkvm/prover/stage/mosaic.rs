@@ -43,7 +43,14 @@ pub fn prove_with_g<P: ProverJ>(tr: &mut P, pub_: &PublicJ, wit: &WitnessJ, g_wo
     program_size(pub_, Side::Prover)?;
     let mut claims: Vec<Claim> = committed.into_iter().map(|(_, c)| c).collect();
     prefix_claims(&mut claims, &pub_.slots.g, Side::Prover)?;
-    let g = batch_prove(tr, g_words, &claims, &pub_.slots.g)?;
+    let sparse = pub_.mldsa.is_some_and(|m| {
+        m.set() == crate::mldsa::lane::Set::Mldsa87Msg && !m.lane.shared_trace
+    });
+    let g = if sparse {
+        crate::subprotocols::mosaic::batch_prove_inner::<_, true>(tr, g_words, &claims, &pub_.slots.g)?
+    } else {
+        batch_prove(tr, g_words, &claims, &pub_.slots.g)?
+    };
     let mut out = Vec::with_capacity(pub_.slots.pcs.slots().len());
     for (id, log_carriers) in precommitted(pub_) {
         let (words, list) = if id == PROGRAM {

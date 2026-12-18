@@ -251,12 +251,12 @@ pub fn prove_before_mosaic<P: ProverJ>(tr: &mut P, pub_: &PublicJ, wit: &Witness
     prove_before_mosaic_with_g(tr, pub_, wit, &wit.slots.words)
 }
 
-pub(crate) fn prove_before_mosaic_with_g<P: ProverJ>(tr: &mut P, pub_: &PublicJ, wit: &WitnessJ, _g: &[u128]) -> Result<(Pool, LaneNargs)> {
-    let cpu = |tr: &mut P| prove_scheduled(tr, pub_, wit, Schedules::prover(pub_.params), workers::m_lane, None);
+pub(crate) fn prove_before_mosaic_with_g<P: ProverJ>(tr: &mut P, pub_: &PublicJ, wit: &WitnessJ, g: &[u128]) -> Result<(Pool, LaneNargs)> {
+    let cpu = |tr: &mut P| prove_scheduled(tr, pub_, wit, g, Schedules::prover(pub_.params), workers::m_lane, None);
     #[cfg(feature = "keccak")]
     if let Some(table) = super::keccak_shout::descriptor(pub_) {
         super::modules::validate(pub_)?;
-        return super::keccak_shout::lane::prove(tr, pub_, table, _g, cpu);
+        return super::keccak_shout::lane::prove(tr, pub_, table, g, cpu);
     }
     cpu(tr)
 }
@@ -314,6 +314,7 @@ pub(crate) fn prove_scheduled<'p, P: ProverJ>(
     tr: &mut P,
     pub_: &PublicJ,
     wit: &WitnessJ,
+    g: &[u128],
     schedules: Schedules,
     lane_pool: impl Fn() -> Option<&'p rayon::ThreadPool>,
     until: Option<&'static str>,
@@ -432,13 +433,13 @@ pub(crate) fn prove_scheduled<'p, P: ProverJ>(
                     let lw = wit.mldsa.ok_or(Error::Witness("the ML-DSA lane without its witness"))?;
                     let sigma = mldsa_fork(tr, lp.lane, |t| t.challenges(jt::M_LANE_ELEMENTS));
                     // The lane needs nothing of the main chain after σ_V: it runs beside the whole frontend.
-                    let run = move || caller.run("mldsa_lane", || lp.prove(lw, &sigma));
+                    let run = move || caller.run("mldsa_lane", || lp.prove_with_trace(lw, &sigma, &pub_.slots.g, g));
                     // MAGNETAR_MLDSA_LANE=inline runs the lane on the calling thread (measurement: its phases then do
                     // not overlap the frontend's); the bytes are the same either way.
                     let inline = std::env::var("MAGNETAR_MLDSA_LANE").as_deref() == Ok("inline");
                     match if inline { Err(()) } else { spawn_lane(scope, run).map_err(|_| ()) } {
                         Ok(handle) => mldsa_running = Some(handle),
-                        Err(_) => mldsa_inline = Some(lp.prove(lw, &sigma)?),
+                        Err(_) => mldsa_inline = Some(lp.prove_with_trace(lw, &sigma, &pub_.slots.g, g)?),
                     }
                 }
             };
@@ -1082,7 +1083,7 @@ mod tests {
         until: Option<&'static str>,
     ) -> (Vec<u8>, LaneNargs, Pool) {
         let mut tr = jt::prover(digest);
-        let (pool, nargs) = prove_scheduled(&mut tr, &parts.public(), &parts.witness(), schedules, || Some(lanes), until).expect("the frontend proves");
+        let (pool, nargs) = prove_scheduled(&mut tr, &parts.public(), &parts.witness(), &[], schedules, || Some(lanes), until).expect("the frontend proves");
         (tr.narg().to_vec(), nargs, pool)
     }
 
@@ -1096,7 +1097,7 @@ mod tests {
     fn prove_all(parts: &ProverInputs, digest: &[u8; 32], schedules: Schedules, lanes: &rayon::ThreadPool) -> Proof {
         let (public, witness) = (parts.public(), parts.witness());
         let mut tr = jt::prover(digest);
-        let (pool, nargs) = prove_scheduled(&mut tr, &public, &witness, schedules, || Some(lanes), None).expect("the frontend proves");
+        let (pool, nargs) = prove_scheduled(&mut tr, &public, &witness, &[], schedules, || Some(lanes), None).expect("the frontend proves");
         let claims = mosaic::prove(&mut tr, &public, &witness, pool).expect("Mosaic proves");
         Proof { main: tr.narg().to_vec(), lanes: nargs, claims }
     }
@@ -1229,7 +1230,7 @@ mod tests {
     fn no_stage_before_the_trees_m_join_takes_a_tree_claim(parts: &ProverInputs, pair: bool, what: &str) {
         let (d, public, witness) = (digest(parts), parts.public(), parts.witness());
         let mut tr = jt::prover(&d);
-        let (mut at_fork, _) = prove_scheduled(&mut tr, &public, &witness, Schedules::both(Inline), || Some(lanes()), Some("trees_m_fork")).expect("the frontend proves through DL-B");
+        let (mut at_fork, _) = prove_scheduled(&mut tr, &public, &witness, &[], Schedules::both(Inline), || Some(lanes()), Some("trees_m_fork")).expect("the frontend proves through DL-B");
         let mut pending = Pool::default();
         pending.set_trees_m(at_fork.clone().take_trees_m().expect("DL-B left Trees M's input"));
         assert!(Pool::default().splice(tag::DL_B, pending).is_err(), "{what}: a lane pool with Trees M's input splices");
@@ -1393,7 +1394,7 @@ mod tests {
         let (d, public, witness) = (digest(&parts), parts.public(), parts.witness());
         let reference = prove_all(&parts, &d, Schedules::both(Inline), lanes());
         let mut tr = jt::prover(&d);
-        let (pool, nargs) = prove_scheduled(&mut tr, &public, &witness, Schedules::both(Concurrent), || None, None).expect("the frontend proves");
+        let (pool, nargs) = prove_scheduled(&mut tr, &public, &witness, &[], Schedules::both(Concurrent), || None, None).expect("the frontend proves");
         let claims = mosaic::prove(&mut tr, &public, &witness, pool).expect("Mosaic proves");
         assert!(tr.narg() == &reference.main[..] && nargs == reference.lanes && claims == reference.claims, "without a pool");
         let mut v = jt::verifier(&d, &reference.main);
@@ -1430,7 +1431,7 @@ mod tests {
             for schedules in ALL_SCHEDULES {
                 let before = workers::requests::count();
                 let mut tr = jt::prover(&d);
-                prove_scheduled(&mut tr, &public, &witness, schedules, workers::m_lane, None).expect("the frontend proves");
+                prove_scheduled(&mut tr, &public, &witness, &[], schedules, workers::m_lane, None).expect("the frontend proves");
                 assert_eq!(workers::requests::count() - before, asks(schedules.m, schedules.trees_m), "{what}: the prover under {schedules:?}");
             }
         }

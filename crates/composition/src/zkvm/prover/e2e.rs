@@ -345,6 +345,41 @@ fn verify_on<B: Pcs>(key: &B::VerifierKey, pub_: &PublicJ, c_t: Option<&[u8]>, n
     Ok(())
 }
 
+#[cfg(all(test, feature = "pcs-flock"))]
+#[test]
+fn packed_v17_matches_owned_proof() {
+    use crate::pcs::KeyEnv;
+    use crate::zkvm::prover::{assemble, inputs::ProverInputs, templates::STANDARD_PROVIDERS};
+    use std::path::PathBuf;
+
+    type B = crate::pcs::flock::FlockFast;
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/mldsa87-linked-guests/mldsa87-linked-m512-4");
+    let (elf, config, fixture) = crate::zkvm::prover::inputs::load_guest(&dir, None).unwrap();
+    let scratch_dir = std::env::temp_dir().join(format!("magnetar-packed-v17-{}", std::process::id()));
+    let env = KeyEnv { scratch: &scratch_dir };
+    let trusted = assemble::TrustedCommitment::<B>::new(&config, &fixture.trusted_advice, &env).unwrap();
+    let json = std::fs::read(dir.join("program.json")).unwrap();
+    let pre = assemble::Preprocessed::<B>::full_from_json(&elf, &json, STANDARD_PROVIDERS).unwrap();
+    let (mut parts, _, _) = pre.parts_trusted(&fixture, &trusted).unwrap();
+    let params = B::params(&parts.slots.pcs).unwrap();
+    let pk = B::prover_key(&params, &env).unwrap();
+    let vk = B::verifier_key(&params, &env).unwrap();
+    let run = |parts: &ProverInputs, g| {
+        prove::<B>(&pk, &parts.public(), &parts.witness(), g, vec![trusted.pre(&env).unwrap()]).unwrap().0
+    };
+    let owned = run(&parts, parts.witness().slots.words.clone());
+    let g = parts.take_g();
+    #[cfg(target_endian = "little")]
+    {
+        let (lane, wit) = parts.mldsa.as_ref().unwrap();
+        assert!(wit.w_words().is_empty());
+        assert!(lane.prove_with_trace(wit, &[0; 64], &parts.slots.g, &[]).is_err());
+    }
+    let packed = run(&parts, g);
+    assert_eq!(packed, owned);
+    verify_unadmitted::<B>(&vk, &parts.public(), Some(&trusted.encoding), &packed).unwrap();
+}
+
 #[cfg(all(test, all_pcs))]
 mod tests {
     use super::*;

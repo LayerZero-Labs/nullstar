@@ -5,9 +5,11 @@
 //!
 //! The generic reduction returns two claims. The adapter maps both to W,
 //! covers each used slot, and binds the unused regions separately.
+use crate::BitRow;
 use super::f2::{CALL_LOG, KECCAK_IN_BASE, KECCAK_OUT_BASE, PERMS_LOG, STATE_LOG};
 use super::params::{KECCAK_GKR, KECCAK_ZERO};
 use super::f2lane::Prover;
+use nullstar_keccak::keccak_gkr::Chi;
 use nullstar_transcript::{grind_bits, one, zero, Error, Labeled, ProverTr, Result, VerifierTr, K};
 use nullstar_keccak::keccak_gkr::{self as gkr, States};
 use nullstar_sumcheck::cycle::Plan;
@@ -75,14 +77,10 @@ pub fn w_point_at(base: usize, log: usize, z: &[K], b: usize) -> Vec<K> {
     p
 }
 
-fn states(calls: &[Vec<u64>], slot0: usize, log: usize) -> States {
-    states_with(calls, slot0, log, calls.len() << log > 1 << 21)
-}
-
-fn states_with(calls: &[Vec<u64>], slot0: usize, log: usize, checkpoint: bool) -> States {
+fn states(calls: &[impl BitRow], slot0: usize, log: usize) -> States {
     let slots = 1usize << log;
     // Compare all 1600 bits of every trailing input. Equality implies
-    // equality after each deterministic round, including on replay.
+    // equality after each deterministic round, including during reconstruction.
     // Arbitrary nonmatching inputs take the uncompressed path.
     let used = super::circuit::USED_PERMS.saturating_sub(slot0).min(slots);
     let base = KECCAK_IN_BASE / 64 + (slot0 + used) * WORDS;
@@ -90,7 +88,7 @@ fn states_with(calls: &[Vec<u64>], slot0: usize, log: usize, checkpoint: bool) -
         (0..slots - used).all(|k| call[base + k * WORDS..][..25] == calls[0][base..][..25])
     });
     let plan = Plan::new(slots, if repeated { used } else { slots }, calls.len());
-    States::new(plan, checkpoint, |ci| {
+    States::new(plan, |ci| {
         let (k, c) = (ci % slots, ci / slots);
         let base = (KECCAK_IN_BASE + ((slot0 + k) << STATE_LOG)) / 64;
         std::array::from_fn(|l| calls[c][base + l])
@@ -99,20 +97,21 @@ fn states_with(calls: &[Vec<u64>], slot0: usize, log: usize, checkpoint: bool) -
 
 /// Deterministic work for the first instance. Keep the source by reference
 /// so a prepared layer cannot accidentally be used with a different W.
-pub(super) struct Prepared<'a> {
-    calls: &'a [Vec<u64>],
+pub(super) struct Prepared<'a, R> {
+    calls: &'a [R],
     first: States,
 }
 
-pub(super) fn prepare(calls: &[Vec<u64>]) -> Prepared<'_> {
+pub(super) fn prepare<R: BitRow>(calls: &[R]) -> Prepared<'_, R> {
     let (slot0, log) = KECCAK_GKR[0];
     Prepared { calls, first: states(calls, slot0, log) }
 }
 
-/// The instance's label: the commitment, STATE_LOG, log, b and, unless the instance is the whole region (one instance),
-/// its first slot.
-fn bind<T: Labeled + ?Sized>(tr: &mut T, commitment: &[u8], b: usize, slot0: usize, log: usize) {
+use crate::mldsa::lane::{reduction_suffix, use_rmfe as packed};
+
+fn bind<T: Labeled + ?Sized>(tr: &mut T, commitment: &[u8], b: usize, slot0: usize, log: usize, chi: Chi) {
     let mut v = LABEL.to_vec();
+    v.extend_from_slice(reduction_suffix(chi, b));
     v.extend_from_slice(&(commitment.len() as u64).to_le_bytes());
     v.extend_from_slice(commitment);
     for x in [STATE_LOG, log, b] {
@@ -131,24 +130,30 @@ pub fn prove<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], call
 }
 
 pub(crate) fn prove_with<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], calls: &[Vec<u64>], how: Prover) -> Result<KeccakClaims> {
-    prove_prepared(tr, commitment, prepare(calls), how)
+    prove_prepared(tr, commitment, prepare(calls), how, Chi::Ordinary)
 }
 
-pub(super) fn prove_prepared<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], prepared: Prepared<'_>, how: Prover) -> Result<KeccakClaims> {
+pub(super) fn prove_prepared<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], prepared: Prepared<'_, impl BitRow>, how: Prover, chi: Chi) -> Result<KeccakClaims> {
     let Prepared { calls, first } = prepared;
     let (slot0, log) = KECCAK_GKR[0];
-    let mut first = prove_instance(tr, commitment, calls, how, slot0, log, true, first)?;
-    first.more = prove_rest(tr, commitment, calls, how, true)?;
+    let mut first = prove_instance(tr, commitment, calls, how, slot0, log, true, first, chi)?;
+    first.more = prove_rest_with_chi(tr, commitment, calls, how, true, chi)?;
     Ok(first)
 }
 
 /// The instances after the first and the zero claims, as [`KeccakClaims::more`]. `check`: refuse a W whose outputs are
 /// not Keccak-f of its inputs or whose unused blocks are not zero (off for the attack tests' cheating prover, which
 /// continues with this after its first instance and lets the verifier find the false claims).
+#[cfg(test)]
+#[allow(dead_code)]
 pub(crate) fn prove_rest<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], calls: &[Vec<u64>], how: Prover, check: bool) -> Result<Vec<(Vec<K>, K)>> {
+    prove_rest_with_chi(tr, commitment, calls, how, check, Chi::Ordinary)
+}
+
+fn prove_rest_with_chi<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], calls: &[impl BitRow], how: Prover, check: bool, chi: Chi) -> Result<Vec<(Vec<K>, K)>> {
     let mut more = Vec::new();
     for &(slot0, log) in &KECCAK_GKR[1..] {
-        let c = prove_instance(tr, commitment, calls, how, slot0, log, check, states(calls, slot0, log))?;
+        let c = prove_instance(tr, commitment, calls, how, slot0, log, check, states(calls, slot0, log), chi)?;
         more.extend([(c.out_point, c.out_value), (c.in_point, c.in_value)]);
     }
     let b = calls.len().trailing_zeros() as usize;
@@ -165,7 +170,28 @@ pub(crate) fn prove_rest<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment:
         tr.grind(grind_bits(zero_loss(b)));
         more.extend(zero_claims(&tr.challenges(zero_vars(b)), b));
     }
+    if packed(chi, b) {
+        tr.label(PADDING);
+        tr.grind(grind_bits(padding_loss(b)));
+        more.extend(padding_claims(&tr.challenges(STATE_LOG + PERMS_LOG + b), b));
+    }
     Ok(more)
+}
+
+// The F2 rows constrain input padding on every covered permutation.
+// Spare slots below KECCAK_COVER have no F2 output padding rows.
+// Open all three aligned subcubes of output lanes 25..32 over every copy.
+const PADDING: &[u8] = b"magnetar/mldsa/rmfe-output-padding/v1";
+fn padding_loss(b: usize) -> u64 {
+    (3 * (6 + PERMS_LOG + b) + 3) as u64
+}
+
+fn padding_claims(z: &[K], b: usize) -> Vec<(Vec<K>, K)> {
+    [(25, 0), (26, 1), (28, 2)].map(|(lane, free)| {
+        let mut p = w_point_at(KECCAK_OUT_BASE, PERMS_LOG, &z[..STATE_LOG + PERMS_LOG + b], b);
+        p[6 + free..11].copy_from_slice(&nullstar_transcript::bits_point(lane >> free, 5 - free));
+        (p, zero())
+    }).into()
 }
 
 /// The zero claims' point size: the largest unused block's state and slot variables, then the calls'.
@@ -194,10 +220,10 @@ fn zero_claims(z: &[K], b: usize) -> Vec<(Vec<K>, K)> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn prove_instance<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], calls: &[Vec<u64>], how: Prover, slot0: usize, log: usize, check: bool, st: States) -> Result<KeccakClaims> {
+fn prove_instance<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], calls: &[impl BitRow], how: Prover, slot0: usize, log: usize, check: bool, st: States, chi: Chi) -> Result<KeccakClaims> {
     let b = calls.len().trailing_zeros() as usize;
     let lc = log + b; // copy variables
-    bind(tr, commitment, b, slot0, log);
+    bind(tr, commitment, b, slot0, log, chi);
     // The committed outputs must be Keccak-f of the committed inputs.
     let slots = 1usize << log;
     let plan = st.plan;
@@ -205,21 +231,33 @@ fn prove_instance<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8],
     if check && (0..calls.len() * slots).into_par_iter().any(|ci| {
         let (k, c) = (ci % slots, ci / slots);
         let base = (KECCAK_OUT_BASE + ((slot0 + k) << STATE_LOG)) / 64;
-        calls[c][base..base+25] != st.at(24, plan.index(ci))[..] || calls[c][base+25..base+WORDS].iter().any(|&w| w != 0)
+        calls[c][base..base+25] != st.at(plan.index(ci))[..] || calls[c][base+25..base+WORDS].iter().any(|&w| w != 0)
     }) {
         return Err(Error::Witness("keccak GKR: an output slot is not Keccak-f of its input"));
     }
-    let gkr::Endpoints { out_point: top, out_value, in_point: z, in_value: claim } = gkr::prove(tr, lc, st, how)?;
+    let ep = if packed(chi, b) {
+        nullstar_keccak::packed_keccak::prove(tr, lc, st, |i| {
+            let offset = KECCAK_IN_BASE / 64 + (slot0 + i % slots) * WORDS;
+            calls[i / slots][offset..offset+25].try_into().unwrap()
+        })?
+    } else {
+        gkr::prove_with_chi(tr, lc, st, how, chi)?
+    };
+    let gkr::Endpoints { out_point: top, out_value, in_point: z, in_value: claim } = ep;
     let (ob, ib) = (KECCAK_OUT_BASE + (slot0 << STATE_LOG), KECCAK_IN_BASE + (slot0 << STATE_LOG));
     Ok(KeccakClaims { out_point: w_point_at(ob, log, &top, b), out_value, in_point: w_point_at(ib, log, &z, b), in_value: claim, more: Vec::new() })
 }
 
 /// Verify the Keccak GKR for 2^b calls: each instance in turn, then the zero claims (V16).
 pub fn verify<V: VerifierTr + Labeled + ?Sized>(tr: &mut V, commitment: &[u8], b: usize) -> Result<KeccakClaims> {
+    verify_with_chi(tr, commitment, b, Chi::Ordinary)
+}
+
+pub(super) fn verify_with_chi<V: VerifierTr + Labeled + ?Sized>(tr: &mut V, commitment: &[u8], b: usize, chi: Chi) -> Result<KeccakClaims> {
     let (slot0, log) = KECCAK_GKR[0];
-    let mut first = verify_instance(tr, commitment, b, slot0, log)?;
+    let mut first = verify_instance(tr, commitment, b, slot0, log, chi)?;
     for &(slot0, log) in &KECCAK_GKR[1..] {
-        let c = verify_instance(tr, commitment, b, slot0, log)?;
+        let c = verify_instance(tr, commitment, b, slot0, log, chi)?;
         first.more.extend([(c.out_point, c.out_value), (c.in_point, c.in_value)]);
     }
     if !KECCAK_ZERO.is_empty() {
@@ -227,12 +265,22 @@ pub fn verify<V: VerifierTr + Labeled + ?Sized>(tr: &mut V, commitment: &[u8], b
         tr.check_grind(grind_bits(zero_loss(b)))?;
         first.more.extend(zero_claims(&tr.challenges(zero_vars(b)), b));
     }
+    if packed(chi, b) {
+        tr.label(PADDING);
+        tr.check_grind(grind_bits(padding_loss(b)))?;
+        first.more.extend(padding_claims(&tr.challenges(STATE_LOG + PERMS_LOG + b), b));
+    }
     Ok(first)
 }
 
-fn verify_instance<V: VerifierTr + Labeled + ?Sized>(tr: &mut V, commitment: &[u8], b: usize, slot0: usize, log: usize) -> Result<KeccakClaims> {
-    bind(tr, commitment, b, slot0, log);
-    let gkr::Endpoints { out_point: top, out_value, in_point: z, in_value: claim } = gkr::verify(tr, log + b)?;
+fn verify_instance<V: VerifierTr + Labeled + ?Sized>(tr: &mut V, commitment: &[u8], b: usize, slot0: usize, log: usize, chi: Chi) -> Result<KeccakClaims> {
+    bind(tr, commitment, b, slot0, log, chi);
+    let ep = if packed(chi, b) {
+        nullstar_keccak::packed_keccak::verify(tr, log + b)?
+    } else {
+        gkr::verify_with_chi(tr, log + b, chi)?
+    };
+    let gkr::Endpoints { out_point: top, out_value, in_point: z, in_value: claim } = ep;
     let (ob, ib) = (KECCAK_OUT_BASE + (slot0 << STATE_LOG), KECCAK_IN_BASE + (slot0 << STATE_LOG));
     Ok(KeccakClaims { out_point: w_point_at(ob, log, &top, b), out_value, in_point: w_point_at(ib, log, &z, b), in_value: claim, more: Vec::new() })
 }
@@ -280,44 +328,37 @@ mod tests {
     }
 
     #[test]
-    fn replayed_intervals_match_every_layer() {
-        let mut rng = TestRng(0x9a2);
-        for log in [3, 6, 7] {
-            let mut input = vec![vec![0; (1 << CALL_LOG) / 64]];
-            for word in &mut input[0][KECCAK_IN_BASE / 64..][..WORDS << log] {
-                *word = rng.next_u64();
-            }
-            let dense = states_with(&input, 0, log, false);
-            let mut replay = states_with(&input, 0, log, true);
-            for r in (0..=24).rev().chain(0..25) {
-                replay.prepare_layer(r);
-                assert!(dense.layer(r).zip_eq(replay.layer(r)).all(|(a, b)| a == b));
-            }
-        }
-    }
-
-    #[test]
     fn trailing_states_match_literal_replay() {
         let mut cs = calls(2, 0xb134);
         let &(base, log) = KECCAK_GKR.last().unwrap();
         let slots = 1usize << log;
         let used = super::super::circuit::USED_PERMS - base;
         assert!(used < slots);
-        let mut st = states_with(&cs, base, log, true);
-        assert_eq!(st.len(), 2 * used + 1);
-        let mut literal: Vec<State> = cs.iter().flat_map(|call| {
+        let mut st = states(&cs, base, log);
+        assert_eq!(st.plan.count(), 2 * used + 1);
+        let inputs: Vec<State> = cs.iter().flat_map(|call| {
             call[KECCAK_IN_BASE / 64 + base * WORDS..].chunks_exact(WORDS).take(slots)
                 .map(|w| w[..25].try_into().unwrap())
         }).collect();
         let point = TestRng(1712).ks(log + 1);
         let weights = eq_table_par(&point);
-        for r in 0..=24 {
-            st.prepare_layer(r);
+        let mut literal = inputs.clone();
+        for r in (0..=24).rev() {
+            if r < 24 {
+                st.rewind(r);
+                st.finish_rewind();
+            }
+            literal.copy_from_slice(&inputs);
+            for &rc in &RC[..r] {
+                for state in &mut literal {
+                    super::super::keccak::round(state, rc);
+                }
+            }
             for (i, state) in literal.iter().enumerate() {
-                assert_eq!(state, st.at(r, st.plan.index(i)));
+                assert_eq!(state, st.at(st.plan.index(i)));
             }
             if r == 11 {
-                let values = fold_copies(&st, r, &point);
+                let values = fold_copies(&st, &point);
                 for (i, &v) in values.iter().take(1600).enumerate() {
                     let sum = literal.iter().zip(&weights).fold(zero(), |a, (s, &w)| {
                         if s[i / 64] >> (i % 64) & 1 != 0 { a + w } else { a }
@@ -325,15 +366,10 @@ mod tests {
                     assert_eq!(v, sum);
                 }
             }
-            if r < 24 {
-                for state in &mut literal {
-                    super::super::keccak::round(state, RC[r]);
-                }
-            }
         }
         let last = (base + slots - 1) * WORDS + 24;
         cs[1][KECCAK_IN_BASE / 64 + last] ^= 1 << 63;
-        assert_eq!(states_with(&cs, base, log, false).len(), 2 * slots);
+        assert_eq!(states(&cs, base, log).plan.count(), 2 * slots);
         cs[1][KECCAK_IN_BASE / 64 + last] ^= 1 << 63;
         cs[1][KECCAK_OUT_BASE / 64 + last] ^= 1 << 63;
         assert!(prove(&mut jt::prover(b"duplicate"), b"duplicate", &cs).is_err());
@@ -371,6 +407,63 @@ mod tests {
         let f = !super::super::f2::get(&bad[1], at);
         set(&mut bad[1], at, f);
         assert!(prove(&mut jt::prover(&com), &com, &bad).is_err());
+    }
+
+    #[test]
+    fn paired_chi_binds_both_endpoints_and_the_protocol() {
+        let cs = calls(1, 0x6b9);
+        let com = b"paired GKR";
+        let mut tr = jt::prover(com);
+        let out = prove_prepared(&mut tr, com, prepare(&cs), Prover::Fast, Chi::Paired).unwrap();
+        let mut proof = tr.narg().to_vec();
+        let mut verifier = jt::verifier(com, &proof);
+        assert_eq!(verify_with_chi(&mut verifier, com, 0, Chi::Paired).unwrap(), out);
+        verifier.finish().unwrap();
+        assert_eq!(w_eval(&cs, &out.out_point), out.out_value);
+        assert_eq!(w_eval(&cs, &out.in_point), out.in_value);
+        for (point, value) in &out.more {
+            assert_eq!(w_eval(&cs, point), *value);
+        }
+        assert!(verify(&mut jt::verifier(com, &proof), com, 0).is_err());
+        proof[0] ^= 1;
+        assert!(verify_with_chi(&mut jt::verifier(com, &proof), com, 0, Chi::Paired).is_err());
+    }
+
+    #[test]
+    fn packed_endpoints_match_committed_bits() {
+        if super::super::params::SET_ID != 87 || super::super::params::MSG_BYTES != 512 { return; }
+        let cs = calls(8, 0xe871);
+        let com = b"depth-24";
+        let mut tr = jt::prover(com);
+        let out = prove_prepared(&mut tr, com, prepare(&cs), Prover::Fast, Chi::Paired).unwrap();
+        let mut proof = tr.narg().to_vec();
+        let mut v = jt::verifier(com, &proof);
+        assert_eq!(verify_with_chi(&mut v, com, 3, Chi::Paired).unwrap(), out);
+        v.finish().unwrap();
+        // Independent bit-by-bit opening, without a table of 2^25 weights.
+        for (p, want) in [(&out.out_point, out.out_value), (&out.in_point, out.in_value)]
+            .into_iter().chain(out.more.iter().map(|(p, v)| (p, *v))) {
+            let hi = eq_table_par(&p[6..]);
+            let lo = eq_table_par(&p[..6]);
+            let mut got = zero();
+            for (w, h) in cs.iter().flatten().zip(hi) {
+                if h == zero() { continue; }
+                let mut x = *w;
+                while x != 0 {
+                    got += h * lo[x.trailing_zeros() as usize];
+                    x &= x - 1;
+                }
+            }
+            assert_eq!(got, want);
+        }
+        assert!(verify(&mut jt::verifier(com, &proof), com, 3).is_err());
+        for i in [0, 79, proof.len() / 2, proof.len() - 1] {
+            proof[i] ^= 1;
+            let mut v = jt::verifier(com, &proof);
+            assert!(verify_with_chi(&mut v, com, 3, Chi::Paired).is_err() || v.finish().is_err());
+            proof[i] ^= 1;
+        }
+        assert!(verify_with_chi(&mut jt::verifier(com, &proof[..proof.len()-1]), com, 3, Chi::Paired).is_err());
     }
 
     /// The fast zerocheck prover sends exactly the reference prover's messages through all 24 layers.

@@ -16,6 +16,7 @@
 //! true). The output claim is a linear claim on W's bits over F_p with weights eq_p(r* ‖ r_call), which BitZ
 //! proves as usual (its κ₀ argument holds for any canonical weights).
 
+use crate::BitRow;
 use nullstar_transcript::{FpProver, FpVerifier, ProverTr, Result, VerifierTr, Error};
 use nullstar_field::prime::{eq_table, fp, grind_bits_fp, inv, one, zero, Fp};
 use rayon::prelude::*;
@@ -27,7 +28,25 @@ pub fn g_round() -> u32 {
 
 /// Wc(x) = Σ_c eq(r_call, c)·W(x, c) for every local bit x, from each call's bits (`calls[c]` holds 2^n_loc bits
 /// as u64 words).
-pub fn fold_calls(calls: &[Vec<u64>], r_call: &[Fp], n_loc: usize) -> Vec<Fp> {
+pub fn fold_calls(calls: &[impl BitRow], r_call: &[Fp], n_loc: usize) -> Vec<Fp> {
+    fold_inner(calls, r_call, n_loc, None)
+}
+
+/// A matrix row word has one column per (call, local high coordinate).
+/// Group the output slices by row so a worker owns disjoint destinations
+/// in both layouts and reads each witness word just once.
+pub(super) fn fold_matrix(
+    calls: &[impl BitRow], r_call: &[Fp], n_loc: usize, t: usize,
+) -> (Vec<Fp>, Vec<u64>) {
+    assert!((10..=n_loc).contains(&t) && calls.len() >= 64 && calls.len() == 1 << r_call.len());
+    let mut matrix = vec![0; calls.len() << (n_loc - 6)];
+    let out = fold_inner(calls, r_call, n_loc, Some((t, &mut matrix)));
+    (out, matrix)
+}
+
+fn fold_inner(
+    calls: &[impl BitRow], r_call: &[Fp], n_loc: usize, matrix: Option<(usize, &mut [u64])>,
+) -> Vec<Fp> {
     let e = eq_table(r_call);
     let words = (1usize << n_loc) / 64;
     if calls.len() >= 64 && calls.len() == e.len() {
@@ -47,16 +66,35 @@ pub fn fold_calls(calls: &[Vec<u64>], r_call: &[Fp], n_loc: usize) -> Vec<Fp> {
             })
             .collect();
         let mut out = vec![zero(); words * 64];
+        if let Some((t, matrix)) = matrix {
+            let parts = 1 << (n_loc - t);
+            let width = calls.len() * parts;
+            let blocks = 1 << (t - 10);
+            let mut tiles: Vec<_> = out.chunks_exact_mut(64 * 16).enumerate().collect();
+            tiles.sort_unstable_by_key(|(i, _)| (i % blocks, i / blocks));
+            matrix.par_chunks_exact_mut(16 * width)
+                .zip_eq(tiles.par_chunks_exact_mut(parts))
+                .for_each(|(rows, dst)| {
+                    for (group, (tile, tabs)) in calls.chunks_exact(64).zip(tables.chunks_exact(8)).enumerate() {
+                        for (part, (block, output)) in dst.iter_mut().enumerate() {
+                            for (k, col) in output.chunks_exact_mut(64).enumerate() {
+                                let mut masks = std::array::from_fn(|i| tile[i][16 * *block + k]);
+                                let start = k * width + group * 64 * parts + part;
+                                for (i, &word) in masks.iter().enumerate() {
+                                    rows[start + i * parts] = word;
+                                }
+                                accumulate(col, &mut masks, tabs);
+                            }
+                        }
+                    }
+                });
+            return out;
+        }
         out.par_chunks_mut(64 * 16).enumerate().for_each(|(block, dst)| {
             for (tile, tabs) in calls.chunks_exact(64).zip(tables.chunks_exact(8)) {
                 for (k, col) in dst.chunks_exact_mut(64).enumerate() {
                     let mut masks = std::array::from_fn(|i| tile[i][16 * block + k]);
-                    nullstar_witness::transpose64(&mut masks);
-                    for (x, mask) in col.iter_mut().zip(masks) {
-                        for (t, byte) in tabs.iter().zip(mask.to_le_bytes()) {
-                            *x += t[byte as usize];
-                        }
-                    }
+                    accumulate(col, &mut masks, tabs);
                 }
             }
         });
@@ -77,6 +115,32 @@ pub fn fold_calls(calls: &[Vec<u64>], r_call: &[Fp], n_loc: usize) -> Vec<Fp> {
             out
         })
         .collect()
+}
+
+#[inline(always)]
+fn accumulate(col: &mut [Fp], masks: &mut [u64; 64], tabs: &[[Fp; 256]]) {
+    nullstar_witness::transpose64(masks);
+    for (x, mask) in col.iter_mut().zip(masks) {
+        for (t, byte) in tabs.iter().zip(mask.to_le_bytes()) {
+            *x += t[byte as usize];
+        }
+    }
+}
+
+#[test]
+fn fused_matrix_matches_independent_layouts() {
+    let mut rng = nullstar_transcript::TestRng(1717);
+    let calls: Vec<Vec<_>> = (0..128).map(|_| (0..128).map(|_| rng.next_u64()).collect()).collect();
+    let r: Vec<_> = (1..=7).map(fp).collect();
+    let reference = fold_calls(&calls, &r, 13);
+    for t in 10..=13 {
+        let (folded, matrix) = fold_matrix(&calls, &r, 13, t);
+        assert_eq!(folded, reference);
+        let height = 1 << (t - 6);
+        for (i, w) in calls.iter().flatten().enumerate() {
+            assert_eq!(matrix[i % height * (matrix.len() / height) + i / height], *w);
+        }
+    }
 }
 
 /// s(r) of a quadratic from s(0), s(1), s(2).

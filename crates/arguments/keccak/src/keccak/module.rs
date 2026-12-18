@@ -48,25 +48,41 @@ fn word(entry: &[u128], i: usize) -> u64 {
 // The transpose of the affine map from all 25 committed states to A, B and C.
 // r.lane is the skip polynomial's interpolation functional, not a Boolean MLE point.
 fn wiring(r: &outer::RowWeights, rho: &[K], offset: fn(usize) -> usize) -> (Vec<K>, K) {
-    let weights = eq_table(&r.suffix[..10]);
+    let weights = eq_table(&r.suffix[..ROW_BITS]);
     let bit = &r.lane;
     let bits = ByteTables::new(bit);
     let mut map = vec![zero(); WORDS * 64];
     let mut constant = zero();
     for (round, rc) in RC.into_iter().enumerate() {
-        let row = &weights[25 * round..25 * (round + 1)];
         let mut pre = [zero(); 25];
-        for (j, &e) in row.iter().enumerate() {
-            constant += rho[0] * e;
-            pre[neighbor(j, 1)] += rho[0] * e;
-            pre[neighbor(j, 2)] += rho[1] * e;
-            pre[j] += rho[2] * e;
-            let at = 64 * (offset(round + 1) + j);
-            for z in 0..64 {
-                map[at + z] += rho[2] * e * bit[z];
+        let mut post = [zero(); 25];
+        for y in 0..5 {
+            for x in [0, 2, 4] {
+                let j = 5 * y + x;
+                let e = weights[chi_index(round, j)];
+                // A = b2, B = 1 + b1 + α b3.
+                // C = out0 + b0 + ι + α (out1 + b1 + b3).
+                // For the singleton (x=4) the α terms are absent.
+                pre[neighbor(j, 2)] += rho[0] * e;
+                pre[neighbor(j, 1)] += rho[1] * e;
+                constant += rho[1] * e;
+                pre[j] += rho[2] * e;
+                post[j] += rho[2] * e;
+                if x != 4 {
+                    let f = r.alpha * e;
+                    pre[neighbor(j, 3)] += (rho[1] + rho[2]) * f;
+                    pre[j + 1] += rho[2] * f;
+                    post[j + 1] += rho[2] * f;
+                }
             }
         }
-        constant += rho[2] * row[0] * bits.sum_bits(&[rc]);
+        for (j, &e) in post.iter().enumerate() {
+            let at = 64 * (offset(round + 1) + j);
+            for z in 0..64 {
+                map[at + z] += e * bit[z];
+            }
+        }
+        constant += post[0] * bits.sum_bits(&[rc]);
         let theta: [[K; 64]; 25] = std::array::from_fn(|j| {
             std::array::from_fn(|z| pre[PI[j]] * bit[(z + RHO[j] as usize) % 64])
         });
@@ -95,7 +111,7 @@ pub(super) struct ChiRows<'a> {
 }
 
 impl ChiRows<'_> {
-    pub fn fill(&self, i: usize, rows: &mut [[u64; 2]], check: bool) -> Result<()> {
+    pub fn visit(&self, i: usize, check: bool, mut emit: impl FnMut(usize, [u64; 3])) -> Result<()> {
         let slices: [&[u128]; 3] = std::array::from_fn(|j| {
             let n = WIDTHS[j] / 2;
             &self.parts[j][i * n..(i + 1) * n]
@@ -113,16 +129,19 @@ impl ChiRows<'_> {
             if check && round(&b, rc) != std::array::from_fn(|k| state(r + 1, k)) {
                 return Err(Error::Witness("invalid Keccak permutation table"));
             }
-            for j in 0..25 {
-                rows[r * 25 + j] = [!b[neighbor(j, 1)], b[neighbor(j, 2)]];
+            for y in 0..5 {
+                let j = 5 * y;
+                emit(chi_index(r, j), [b[j + 2], !b[j + 1], b[j + 3]]);
+                emit(chi_index(r, j + 2), [b[j + 4], !b[j + 3], b[j]]);
+                emit(chi_index(r, j + 4), [b[j + 1], !b[j], 0]);
             }
         }
         Ok(())
     }
 
-    pub fn block(&self, i: usize) -> [[u64; 2]; SLACK_CHECKS] {
-        let mut block = [[0; 2]; SLACK_CHECKS];
-        self.fill(i, &mut block, false).expect("rounds checked during the skip message");
+    pub fn block(&self, i: usize) -> [[u64; 3]; CHI_ROWS] {
+        let mut block = [[0; 3]; CHI_ROWS];
+        self.visit(i, false, |j, row| block[j] = row).expect("rounds checked during the skip message");
         block
     }
 }
@@ -162,7 +181,7 @@ pub fn prove_compact(
     tr.grind(0);
     let rho = tr.challenges(3);
     let (matrix, constant) = wiring(&r, &rho, compact_offset);
-    let batch = &r.suffix[10..];
+    let batch = &r.suffix[ROW_BITS..];
     let folded: [Vec<K>; 3] = std::array::from_fn(|i| {
         fold_blocks(
             parts[i],
@@ -187,9 +206,67 @@ pub fn verify_compact(tr: &mut impl VerifierTr, log: usize) -> Result<[(Vec<K>, 
     let rho = tr.challenges(3);
     let (matrix, constant) = wiring(&r, &rho, compact_offset);
     let (y, terminal) = verify_rounds(tr, dot(&rho, &v) + constant, LOCAL_BITS, 2, 1)?;
-    let (claims, value) = compact_openings(&y, &r.suffix[10..], tr.recv(3)?.try_into().unwrap());
+    let (claims, value) = compact_openings(&y, &r.suffix[ROW_BITS..], tr.recv(3)?.try_into().unwrap());
     if terminal != dot(&matrix, &eq_table(&y)) * value {
         return Err(Error::Reject("Keccak compact inner sumcheck"));
     }
     Ok(claims)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nullstar_transcript::TestRng;
+
+    // Use unrelated states so C cannot be reconstructed from honest products.
+    // Check the transpose against the two original χ residuals, including ι.
+    #[test]
+    fn paired_wiring_matches_individual_outputs() {
+        let mut rng = TestRng(0x5ca1);
+        let states: [State; 25] = std::array::from_fn(|_| std::array::from_fn(|_| rng.next_u64()));
+        let mut z = vec![zero(); WORDS * 64];
+        for (r, state) in states.iter().enumerate() {
+            for (j, &lane) in state.iter().enumerate() {
+                for i in 0..64 {
+                    if lane >> i & 1 != 0 {
+                        z[64 * (compact_offset(r) + j) + i] = one();
+                    }
+                }
+            }
+        }
+        for alpha in [zero(), one(), rng.k()] {
+            let point = outer::RowWeights {
+                alpha,
+                lane: eq_table(&rng.ks(6)),
+                suffix: rng.ks(ROW_BITS),
+            };
+            let w = eq_table(&point.suffix);
+            let bits = ByteTables::new(&point.lane);
+            let eval = |lane| bits.sum_bits(&[lane]);
+            let mut expected = [zero(); 3];
+            for (r, rc) in RC.into_iter().enumerate() {
+                let b = linear(&states[r]);
+                let mut post = states[r + 1];
+                post[0] ^= rc;
+                for cycle in 0..5 {
+                    for x in [0, 2, 4] {
+                        let j = 5 * cycle + x;
+                        let e = w[chi_index(r, j)];
+                        let f = if x == 4 { zero() } else { e * alpha };
+                        let k = neighbor(j, 1);
+                        let h = neighbor(j, 3);
+                        expected[0] += e * eval(b[neighbor(j, 2)]);
+                        expected[1] += e * eval(!b[k]) + f * eval(b[h]);
+                        expected[2] += e * eval(post[j] ^ b[j]) + f * eval(post[k] ^ b[k] ^ b[h]);
+                    }
+                }
+            }
+            for i in 0..3 {
+                let mut rho = [zero(); 3];
+                rho[i] = one();
+                let (matrix, constant) = wiring(&point, &rho, compact_offset);
+                assert_eq!(dot(&matrix, &z) + constant, expected[i]);
+            }
+        }
+    }
 }
