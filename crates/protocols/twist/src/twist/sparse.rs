@@ -90,10 +90,17 @@ impl MultiFold {
     #[inline(always)]
     pub fn fold<const NQ: usize>(&self, w: u64) -> [K; NQ] {
         debug_assert_eq!(self.nq, NQ);
+        if NQ == 0 {
+            return [zero(); NQ];
+        }
+        // Establish the full byte-table bounds once, before the eight lookups.
+        let (rows, rest) = self.rows.as_chunks::<NQ>();
+        debug_assert!(rest.is_empty());
+        let table: &[[K; NQ]; 8 * 256] = rows.try_into().expect("MultiFold slot count");
         let mut out = [zero(); NQ];
         for g in 0..8 {
             let b = ((w >> (8 * g)) & 0xff) as usize;
-            let row: &[K; NQ] = self.rows[(g * 256 + b) * NQ..(g * 256 + b + 1) * NQ].try_into().unwrap();
+            let row = &table[g * 256 + b];
             for q in 0..NQ {
                 out[q] += row[q];
             }
@@ -148,6 +155,39 @@ pub struct TailRow {
     pub meta: Vec<Meta>,
 }
 
+/// The initial messages and the transition to the shared sparse matrix. A projected
+/// source has already summed over the high cycle bits, including the write terms.
+/// It needs the high eq table until the transition, then supplies the bound writes.
+pub(super) trait CycleRows {
+    fn eq_start(&self) -> usize { 1 }
+
+    fn message(&mut self, point: &[K], terms: &[(usize, usize, usize)], e: &[Vec<K>], s1: bool) -> Vec<[K; 3]>;
+
+    fn materialize_then<B: Send>(&self, point: &[K], rows: usize, stride: usize,
+        after: impl Fn(usize, &Segment) -> B + Sync) -> (CycleMajor, Vec<B>);
+
+    fn materialize(&self, point: &[K], rows: usize, stride: usize) -> CycleMajor {
+        self.materialize_then(point, rows, stride, |_, _| ()).0
+    }
+
+    fn bound_extras(&self) -> Option<Vec<(usize, Vec<K>)>> { None }
+}
+
+impl<L: Source> CycleRows for &L {
+    fn message(&mut self, point: &[K], terms: &[(usize, usize, usize)], e: &[Vec<K>], s1: bool) -> Vec<[K; 3]> {
+        self.level(point).message(terms, e, s1)
+    }
+
+    fn materialize(&self, point: &[K], rows: usize, stride: usize) -> CycleMajor {
+        self.level(point).materialize(rows, stride)
+    }
+
+    fn materialize_then<B: Send>(&self, point: &[K], rows: usize, stride: usize,
+        after: impl Fn(usize, &Segment) -> B + Sync) -> (CycleMajor, Vec<B>) {
+        self.level(point).materialize_then(rows, stride, after)
+    }
+}
+
 /// The n cycle rounds of a read/write-checking sumcheck whose cycle polynomial is
 ///   sum_terms scale_term eq(tau_j, t) sum_k ra_a(k, t) Val_q(k, t) + sum_extras eq(tau_j, t) x(t)
 /// with dense extras (j, x). Each round sends s(X) = sum_j pi_j eq(tau_j,i, X) Q_j(X) in full,
@@ -159,7 +199,7 @@ pub struct TailRow {
 #[allow(clippy::too_many_arguments)]
 pub fn cycle_rounds_from<P: nullstar_transcript::ProverTr + ?Sized, L: Source>(
     tr: &mut P,
-    src: &L,
+    mut src: &L,
     virtual_rounds: usize,
     stride: usize,
     lay: &Layout,
@@ -170,7 +210,7 @@ pub fn cycle_rounds_from<P: nullstar_transcript::ProverTr + ?Sized, L: Source>(
     claims: Option<Vec<K>>,
     grind: u32,
 ) -> (Vec<K>, CycleMajor) {
-    run_rounds(tr, src, virtual_rounds, stride, lay, tau, scale, extras, first, claims, grind, None)
+    run_rounds(tr, &mut src, virtual_rounds, stride, lay, tau, scale, extras, first, claims, grind, None)
 }
 
 /// [`cycle_rounds_from`] with dense [`Products`] (Jolt's region terms) and no per-point claims (their round
@@ -178,7 +218,7 @@ pub fn cycle_rounds_from<P: nullstar_transcript::ProverTr + ?Sized, L: Source>(
 #[allow(clippy::too_many_arguments)]
 pub fn cycle_rounds_with_products<P: nullstar_transcript::ProverTr + ?Sized, L: Source>(
     tr: &mut P,
-    src: &L,
+    mut src: &L,
     virtual_rounds: usize,
     stride: usize,
     lay: &Layout,
@@ -187,13 +227,13 @@ pub fn cycle_rounds_with_products<P: nullstar_transcript::ProverTr + ?Sized, L: 
     prods: &mut RamProducts,
     grind: u32,
 ) -> (Vec<K>, CycleMajor) {
-    run_rounds(tr, src, virtual_rounds, stride, lay, tau, scale, Vec::new(), None, None, grind, Some(prods))
+    run_rounds(tr, &mut src, virtual_rounds, stride, lay, tau, scale, Vec::new(), None, None, grind, Some(prods))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_rounds<P: nullstar_transcript::ProverTr + ?Sized, L: Source>(
+pub(super) fn run_rounds<P: nullstar_transcript::ProverTr + ?Sized>(
     tr: &mut P,
-    src: &L,
+    src: &mut impl CycleRows,
     virtual_rounds: usize,
     stride: usize,
     lay: &Layout,
@@ -212,8 +252,9 @@ fn run_rounds<P: nullstar_transcript::ProverTr + ?Sized, L: Source>(
     let virt = virtual_rounds.min(n);
     let mut m: Option<CycleMajor> = None;
     assert!(virt >= 1 && stride == lay.stride() && n >= 1 && tau.iter().all(|t| t.len() == n) && scale.len() == lay.terms.len());
-    // e[j][m] = eq(tau_j[i+1..], m) over the unbound variables above the current one.
-    let mut e: Vec<Vec<K>> = tau.iter().map(|t| nullstar_polynomial::eq::eq_table_par(&t[1..])).collect();
+    // Standard rows start at bit 1. Projected rows use eq(tau[virt..]) until the first bind.
+    let first_bit = src.eq_start();
+    let mut e: Vec<Vec<K>> = tau.iter().map(|t| nullstar_polynomial::eq::eq_table_par(&t[first_bit..])).collect();
     let mut pi = vec![one(); tau.len()];
     let mut point = Vec::with_capacity(n);
     let trace = std::env::var_os("MAGNETAR_TWIST_TRACE").is_some();
@@ -233,7 +274,7 @@ fn run_rounds<P: nullstar_transcript::ProverTr + ?Sized, L: Source>(
         let inv: Option<Vec<K>> = claims.as_ref().and_then(|_| pi.iter().zip(tau).map(|(&p, t)| (p * t[i]).inverse()).collect());
         let s1 = inv.is_none();
         let (mut q, counts) = if i < virt {
-            (src.level(&point).message(&lay.terms, &e, s1), None)
+            (src.message(&point, &lay.terms, &e, s1), None)
         } else if let Some((q, counts)) = pending.take() {
             (q, Some(counts))
         } else {
@@ -312,7 +353,7 @@ fn run_rounds<P: nullstar_transcript::ProverTr + ?Sized, L: Source>(
         if let Some(pr) = prods.as_deref_mut() {
             pr.bind(r);
         }
-        if i + 1 < n {
+        if i + 1 < n && i + 1 >= first_bit {
             #[cfg(not(zmm))]
             for ej in e.iter_mut() {
                 let next = nullstar_runtime::pool::collect(ej.len() / 2, |j| ej[2 * j] + ej[2 * j + 1]);
@@ -332,7 +373,7 @@ fn run_rounds<P: nullstar_transcript::ProverTr + ?Sized, L: Source>(
         if i + 1 == virt && i + 1 < n {
             // Materialize the first stored level directly, with its round's message per segment.
             let s1n = s1_next();
-            let (mm, parts) = src.level(&point).materialize_then(1 << (n - virt), lay.stride(), |sg, seg| {
+            let (mm, parts) = src.materialize_then(&point, 1 << (n - virt), lay.stride(), |sg, seg| {
                 let half = (seg.offsets.len() - 1) / 2;
                 kern.segment_message(seg, sg * half, &e, s1n)
             });
@@ -340,7 +381,7 @@ fn run_rounds<P: nullstar_transcript::ProverTr + ?Sized, L: Source>(
             pending = Some((reduce_terms(gs, lay.terms.len()), cs));
             m = Some(mm);
         } else if i + 1 == virt {
-            m = Some(src.level(&point).materialize(1 << (n - virt), lay.stride()));
+            m = Some(src.materialize(&point, 1, lay.stride()));
         } else if i >= virt && i + 1 < n {
             // Bind, with the next round's message.
             let (bound, msg) = kern.bind_message(m.take().unwrap(), r, counts.unwrap(), &e, s1_next());
@@ -376,7 +417,14 @@ fn run_rounds<P: nullstar_transcript::ProverTr + ?Sized, L: Source>(
                 pad_extra(x, 2 * e[*j].len());
             }
         }
-        if trace && (i < 7 || i + 1 == n) {
+        if i + 1 == virt && i + 1 < n {
+            if let Some(bound) = src.bound_extras() {
+                debug_assert!(extras.is_empty());
+                extras = bound;
+                extras_msg = None;
+            }
+        }
+        if trace && (i < virt.max(7) || i + 1 == n) {
             let entries = m.as_ref().map_or(0, |m| m.len());
             let kind = if i < virt { "virtual" } else { "stored" };
             eprintln!("  cycle round {i} ({kind}): -> {entries} entries, {:.4}s (message {t_msg:.4}s, bind {t_bind:.4}s)", start.elapsed().as_secs_f64());

@@ -1,15 +1,13 @@
-//! The register trace in compact form, and walks over it that keep every register's folds current.
+//! Borrowed register trace, with periodic snapshots and exact grouping of repeated port sequences.
 
-use super::{CELLS, LOG_CELLS};
-use nullstar_transcript::K;
-use crate::sparse::MultiFold;
+use super::CELLS;
 use rayon::prelude::*;
 
 /// Address ports, in slot order: RA1 (rv1), RA2 (rv2), WA (wv).
 pub(super) const PORTS: usize = 3;
 pub(super) const WRITE: usize = 2;
 
-/// Cycles per register-file snapshot of the compact trace.
+/// Cycles per register-file snapshot.
 pub(super) const SNAP_BITS: usize = 12;
 
 /// A set of the 128 cells, bit k for cell k.
@@ -17,11 +15,6 @@ pub(super) const SNAP_BITS: usize = 12;
 pub(super) struct CellSet(u128);
 
 impl CellSet {
-    #[inline(always)]
-    pub fn has(self, k: usize) -> bool {
-        self.0 >> k & 1 != 0
-    }
-
     #[inline(always)]
     pub fn insert(&mut self, k: usize) {
         self.0 |= 1 << k;
@@ -68,13 +61,12 @@ impl RegisterColumns<'_> {
     }
 }
 
-/// The register trace, compact: per cycle the packed port addresses (ra1, ra2, wa; 7 bits each) and
-/// the increment written at wa, plus the register file before every 2^SNAP_BITS-th cycle. Every cell
+/// The borrowed trace columns and the register file before every 2^SNAP_BITS-th cycle. Every cell
 /// starts at 0 and Val(k, t) = sum_{t' < t, wa(t') = k} Inc(t'), so the words before any cycle follow
 /// by replaying the increments from the snapshot below it.
-pub(super) struct Trace {
-    addr: Vec<u32>,
-    pub inc: Vec<u64>,
+pub(super) struct Trace<'a> {
+    addr: &'a [u32],
+    pub inc: &'a [u64],
     snaps: Vec<[u64; CELLS]>,
     /// Padding-aware: every cycle from `tail` on has the last cycle's ports and a zero increment
     /// (a halted trace's padding; a data check). `len()` without such a run, or with the padding-aware
@@ -82,68 +74,48 @@ pub(super) struct Trace {
     pub tail: usize,
 }
 
-impl Trace {
-    /// The trace, or None when some port address is not below 128 (checked in the same pass over
-    /// the trace columns). The columns have equal lengths (the caller checked).
-    pub fn of(columns: RegisterColumns<'_>) -> Option<Self> {
-        // One pass over the ports and increments: the compact columns and each snapshot chunk's
-        // write delta.
-        let (t, snap) = (columns.len(), 1usize << SNAP_BITS);
-        let (mut addr, mut inc): (Vec<u32>, Vec<u64>) = (Vec::with_capacity(t), nullstar_runtime::pool::storage(t));
-        // Per chunk: its write delta, and its last run of equal packed ports with zero increments
-        // (start within the chunk, ports; NO_RUN when the last cycle writes).
-        const NO_RUN: u32 = u32::MAX;
-        type ChunkSummary = Option<([u64; CELLS], (usize, u32))>;
-        let chunks: Vec<ChunkSummary> = addr.spare_capacity_mut()[..t]
-            .par_chunks_mut(snap)
-            .zip(inc.spare_capacity_mut()[..t].par_chunks_mut(snap))
-            .zip(columns.ports.par_chunks(snap).zip(columns.inc_reg.par_chunks(snap)))
-            .map(|((a, i), (p, x))| {
-                let mut d = [0u64; CELLS];
-                let mut ports = 0u32;
-                let (mut start, mut key) = (0, NO_RUN);
-                for (k, ((a, i), (&p, &x))) in a.iter_mut().zip(i.iter_mut()).zip(p.iter().zip(x)).enumerate() {
-                    let (ra1, ra2, wa) = (p & 0xff, (p >> 8) & 0xff, p >> 16);
-                    ports |= ra1 | ra2 | wa;
-                    let packed = ra1 | ra2 << LOG_CELLS | wa << (2 * LOG_CELLS);
-                    a.write(packed);
-                    i.write(x);
-                    d[wa as usize % CELLS] ^= x;
-                    if x != 0 {
-                        (start, key) = (k + 1, NO_RUN);
-                    } else if packed != key {
-                        (start, key) = (k, packed);
+impl<'a> Trace<'a> {
+    /// The trace, or None when any port is outside the register file. The caller checked that
+    /// the columns have equal lengths.
+    pub fn of(columns: RegisterColumns<'a>) -> Option<Self> {
+        let (addr, inc) = (columns.ports, columns.inc_reg);
+        let snap = 1usize << SNAP_BITS;
+        let mut snaps = vec![[0u64; CELLS]; addr.len().div_ceil(snap)];
+        let last = addr.last().copied().unwrap_or_default();
+
+        // Each chunk computes its write delta, the union of all port bits for validation,
+        // and the last cycle outside the constant zero-increment suffix.
+        let (used, live) = snaps
+            .par_iter_mut()
+            .zip(addr.par_chunks(snap))
+            .zip(inc.par_chunks(snap))
+            .enumerate()
+            .map(|(chunk, ((delta, ports), words))| {
+                let (mut used, mut live) = (0, 0);
+                for (i, (&p, &x)) in ports.iter().zip(words).enumerate() {
+                    used |= p;
+                    // Keep the index in bounds until the unmasked addresses are validated.
+                    delta[(p >> 16) as usize & (CELLS - 1)] ^= x;
+                    if p != last || x != 0 {
+                        live = chunk * snap + i + 1;
                     }
                 }
-                ((ports as usize) < CELLS).then_some((d, (start, key)))
+                (used, live)
             })
-            .collect();
-        let chunks: Vec<([u64; CELLS], (usize, u32))> = chunks.into_iter().collect::<Option<_>>()?;
-        // The tail: from the last chunk back, the chunks wholly in the last run, then where it
-        // starts in the chunk before them.
-        let mut tail = t;
-        if let Some(&(_, (_, last))) = chunks.last().filter(|_| !nullstar_witness::dense_passes()) {
-            for (c, &(_, (start, key))) in chunks.iter().enumerate().rev() {
-                if key != last || last == NO_RUN {
-                    break;
-                }
-                tail = c * snap + start;
-                if start > 0 {
-                    break;
-                }
-            }
+            .reduce(|| (0, 0), |(a, x), (b, y)| (a | b, x.max(y)));
+        const MASK: u32 = (CELLS - 1) as u32;
+        if used & !(MASK | MASK << 8 | MASK << 16) != 0 {
+            return None;
         }
-        // SAFETY: the chunks partition the first t slots and every slot was written.
-        unsafe {
-            addr.set_len(t);
-            inc.set_len(t);
-        }
-        let mut snaps = Vec::with_capacity(chunks.len());
-        let mut s = [0u64; CELLS];
-        for (d, _) in &chunks {
-            snaps.push(s);
-            for k in 0..CELLS {
-                s[k] ^= d[k];
+        let tail = if nullstar_witness::dense_passes() { addr.len() } else { live };
+
+        // Exclusive prefix XOR turns each chunk's delta into its starting register file.
+        let mut regs = [0u64; CELLS];
+        for delta in &mut snaps {
+            for (slot, word) in delta.iter_mut().zip(&mut regs) {
+                let x = *slot;
+                *slot = *word;
+                *word ^= x;
             }
         }
         Some(Trace { addr, inc, snaps, tail })
@@ -157,12 +129,12 @@ impl Trace {
     #[inline(always)]
     pub fn ports(&self, u: usize) -> [usize; PORTS] {
         let a = self.addr[u] as usize;
-        [a & (CELLS - 1), (a >> LOG_CELLS) & (CELLS - 1), a >> (2 * LOG_CELLS)]
+        [a & (CELLS - 1), (a >> 8) & (CELLS - 1), (a >> 16) & (CELLS - 1)]
     }
 
     #[inline(always)]
     pub fn wa(&self, u: usize) -> usize {
-        (self.addr[u] >> (2 * LOG_CELLS)) as usize
+        (self.addr[u] >> 16) as usize & (CELLS - 1)
     }
 
     /// The register file before cycle u.
@@ -176,25 +148,62 @@ impl Trace {
     }
 }
 
-/// A walk over consecutive cycles: the register words and their folds at every value slot.
-pub(super) struct Walk<const NQ: usize> {
-    pub regs: [u64; CELLS],
-    pub folded: [[K; NQ]; CELLS],
+/// Partition the live prefix into blocks. When address sequences repeat, each group
+/// contains the indices of blocks with *exactly* the same three ports at every offset.
+/// Registers, increments and equality weights can all differ within a group.
+pub(super) struct Blocks {
+    pub depth: usize,
+    pub groups: Vec<Vec<usize>>,
 }
 
-impl<const NQ: usize> Walk<NQ> {
-    /// The walk before cycle u.
-    pub fn at(tr: &Trace, mf: &MultiFold, u: usize) -> Self {
-        let regs = tr.regs_at(u);
-        Walk { regs, folded: regs.map(|v| mf.fold::<NQ>(v)) }
+impl Blocks {
+    pub fn new(tr: &Trace<'_>, n: usize) -> Self {
+        // Projecting 1024 cycles amortizes the sparse row build while keeping the
+        // per-worker dot products small. Try shorter blocks for smaller traces.
+        let depth = n.saturating_sub(12).clamp(5, 10);
+        let width = 1 << depth;
+        let live = tr.tail.div_ceil(width);
+        if live >= 256 && depth + 2 <= n {
+            let groups = Self::partition(tr, width, live);
+            // Bound both work and storage for projected increments on irregular traces.
+            if groups.len() <= live / 8 && groups.len() <= (1 << 22) / width {
+                return Self { depth, groups };
+            }
+        }
+        // With little reuse, stream each virtual round directly from the columns.
+        let depth = match n {
+            23.. => 7,
+            21.. => 6,
+            _ => 5.min(n),
+        };
+        Self {
+            depth,
+            groups: Vec::new(),
+        }
     }
 
-    /// Apply the write of increment `inc` (nonzero, folds `f`) to cell `col`.
-    #[inline(always)]
-    pub fn write(&mut self, col: usize, inc: u64, f: &[K; NQ]) {
-        self.regs[col] ^= inc;
-        for (a, &x) in self.folded[col].iter_mut().zip(f) {
-            *a += x;
-        }
+    pub(super) fn partition(tr: &Trace<'_>, width: usize, live: usize) -> Vec<Vec<usize>> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let ports = |h: usize| &tr.addr[h * width..(h + 1) * width];
+        let mut order: Vec<_> = (0..live)
+            .into_par_iter()
+            .map(|h| {
+                let mut hash = DefaultHasher::new();
+                ports(h).hash(&mut hash);
+                (hash.finish(), h)
+            })
+            .collect();
+        order.par_sort_unstable();
+        // Split large runs to keep workers busy even for a single repeating group.
+        // A hash collision may split a run, but can never merge unequal sequences.
+        let limit = live.div_ceil(rayon::current_num_threads() * 8).max(16);
+        order
+            .par_chunks(limit)
+            .flat_map_iter(|chunk| {
+                chunk
+                    .chunk_by(|a, b| a.0 == b.0 && ports(a.1) == ports(b.1))
+                    .map(|run| run.iter().map(|&(_, h)| h).collect())
+            })
+            .collect()
     }
 }

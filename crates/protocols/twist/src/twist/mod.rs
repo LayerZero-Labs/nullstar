@@ -15,12 +15,13 @@
 //!
 //! The prover never materializes Val(k, t). The cycle rounds run on a cycle-major sparse matrix
 //! ([`sparse`]): one entry per accessed (cycle, address), adjacent cycle rows merged as each
-//! cycle variable binds, so the entry count never grows. The register Twist builds its first
-//! rounds' row pairs directly from the trace and stores the matrix only from a higher level on
-//! (`register::Rows`); the RAM Twist runs its first cycle round on the trace, keeps cells that
-//! stay zero out of the matrix and runs its address rounds on the nonzero support (`ram`). The
-//! register address rounds run on dense K-length vectors. The Val evaluation runs its first round
-//! on the trace, then on T/2-length tables, binding and computing the next message in one pass.
+//! cycle variable binds, so the entry count never grows. Register Twist projects
+//! the first cycle rounds over blocks of cycles, grouping identical address
+//! sequences when they repeat. The sparse matrix is built at the block boundary.
+//! RAM Twist runs its first cycle round on the trace, keeps cells that stay zero
+//! out of the matrix and runs its address rounds on the nonzero support. Register
+//! address rounds use dense tables of 128 cells. Val evaluation starts on the
+//! trace or on projected increments for groups with identical write addresses.
 //! Round messages take q(1) from per-point claims (Gruen) when the input claims are given; the values sent are
 //! the same as computing q(1) from the tables, so with a wrong input claim the proof fails a
 //! later check instead of the first one.
