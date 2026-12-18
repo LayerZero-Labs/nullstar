@@ -494,3 +494,183 @@ pub fn verify_val_eval<V: VerifierTr + ?Sized>(tr: &mut V, r_t: &[K], v: &[K]) -
     }
     Ok(ValEval { r_val, addr: wa_r, inc })
 }
+
+/// Val rounds when blocks of 2^depth cycles share write addresses. Each group lists
+/// blocks with identical addresses in order within a block. The groups partition the
+/// blocks up to and including the last live cycle.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prove_grouped<P: ProverTr + ?Sized>(
+    tr: &mut P,
+    r_k: &[K],
+    r_t: &[K],
+    addr: &(impl Fn(usize) -> usize + Sync),
+    inc: &(impl Fn(usize) -> u64 + Sync),
+    tail: usize,
+    depth: usize,
+    groups: &[Vec<usize>],
+    mf: &sparse::MultiFold,
+    nus: &[&[K]],
+) -> ValEval {
+    let mut ph = Phases::new("val evaluation");
+    tr.grind(grind_bits(GAMMA_LOSS));
+    let beta = tr.challenges(nus.len());
+    let fold = WordFold::combined(nus, &beta);
+    assert!(depth >= 1 && depth + 2 <= r_t.len());
+    let (lo, hi) = r_t.split_at(depth);
+    let (width, len) = (1usize << depth, 1usize << hi.len());
+    let (eq_hi, lt_hi) = (eq_table(hi), lt_table(hi));
+    let eq_k = EqSplit::new(r_k);
+
+    // LT(c,h) = LT_lo(c) eq_hi[h] + lt_hi[h]. Within a group WA(c,h) is
+    // independent of h, so both high-weighted sums of Inc commute with every
+    // low bind. Fully halted blocks have zero increments and contribute zero.
+    let mut rows: Vec<Vec<[K; 3]>> = groups
+        .par_iter()
+        .map(|group| {
+            let mut sums = vec![[Wide::zero(); 2]; width];
+            for &h in group {
+                let (e, l) = (Mul::new(eq_hi[h]), Mul::new(lt_hi[h]));
+                for (c, [x, y]) in sums.iter_mut().enumerate() {
+                    let word = inc(h * width + c);
+                    if word != 0 {
+                        let v = V::of(fold.fold(word));
+                        x.madd(&e, v);
+                        y.madd(&l, v);
+                    }
+                }
+            }
+            let base = group[0] * width;
+            sums.into_iter()
+                .enumerate()
+                .map(|(c, [x, y])| [eq_k.at(addr(base + c)), x.get(), y.get()])
+                .collect()
+        })
+        .collect();
+    ph.mark("project increments");
+
+    let mut lt = lt_table(lo);
+    let mut point = Vec::with_capacity(r_t.len());
+    let grind = grind_bits(VAL_LOSS);
+    for _ in 0..depth {
+        let coeffs = rows
+            .par_iter()
+            .map(|row| {
+                let mut s = Cubic::zero();
+                for (a, bc) in lt.chunks_exact(2).zip(row.chunks_exact(2)) {
+                    let [b0, e0, l0] = bc[0].map(V::of);
+                    let [b1, e1, l1] = bc[1].map(V::of);
+                    // LT_lo * WA * Inc_eq + WA * Inc_lt.
+                    s.add(V::of(a[0]), V::of(a[1]), b0, b1, e0, e1);
+                    let (db, dl) = (b0.add(b1), l0.add(l1));
+                    s.0[0].madd2(b0, l0);
+                    s.0[1].madd2(b0, dl);
+                    s.0[1].madd2(db, l0);
+                    s.0[2].madd2(db, dl);
+                }
+                s.get()
+            })
+            .reduce(|| [zero(); 4], merge4);
+        let r = prove_round(tr, &coeffs, grind);
+        point.push(r);
+        let m = Mul::new(r);
+        let half = lt.len() / 2;
+        for i in 0..half {
+            lt[i] = m.fold_at(&lt, 2 * i).get();
+        }
+        lt.truncate(half);
+        rows.par_iter_mut().for_each(|row| {
+            for i in 0..half {
+                let (a, b) = (row[2 * i], row[2 * i + 1]);
+                row[i] = std::array::from_fn(|j| m.fold(V::of(a[j]), V::of(b[j])).get());
+            }
+            row.truncate(half);
+        });
+    }
+    ph.mark("low rounds");
+
+    // Resume in the original high index order. A group shares one bound WA,
+    // but each block needs its own Inc at the sampled low point.
+    let blocks = tail.div_ceil(width);
+    let live = stored(blocks, len);
+    let wa_tail = eq_k.at(addr(width * len - 1));
+    let mut tabs = vec![zero(); 2 * live];
+    let (b, c) = tabs.split_at_mut(live);
+    b[blocks..].fill(wa_tail);
+    for (group, row) in groups.iter().zip(rows) {
+        for &h in group {
+            b[h] = row[0][0];
+        }
+    }
+    // Fold each value point separately. Their beta combination supplies the
+    // high-round table, and the same partial folds supply all final openings.
+    let weights = eq_table(&point);
+    let bound = match beta.len() {
+        2 => inc_blocks::<2>(&weights, blocks, inc, mf),
+        3 => inc_blocks::<3>(&weights, blocks, inc, mf),
+        _ => unreachable!(),
+    };
+    for (x, block) in c.iter_mut().zip(bound.chunks_exact(beta.len())) {
+        *x = block.iter().zip(&beta).fold(zero(), |s, (&a, &b)| s + a * b);
+    }
+    ph.mark("bind increments");
+    let lt_at = |h: usize| V::of(lt_hi[h] + eq_hi[h] * lt[0]);
+    let coeffs = (0..live / 2)
+        .into_par_iter()
+        .fold(Cubic::zero, |mut s, p| {
+            let h = 2 * p;
+            s.add(
+                lt_at(h),
+                lt_at(h + 1),
+                V::of(b[h]),
+                V::of(b[h + 1]),
+                V::of(c[h]),
+                V::of(c[h + 1]),
+            );
+            s
+        })
+        .map(Cubic::get)
+        .reduce(|| [zero(); 4], merge4);
+    let wa_r = lt_pair_rounds(tr, tabs, len, live, wa_tail, coeffs, grind, &mut point, r_t, lt[0])[1];
+    ph.mark("rounds");
+    let high = eq_table(&point[depth..]);
+    let mut incs = vec![zero(); beta.len()];
+    for (block, e) in bound.chunks_exact(beta.len()).zip(high) {
+        for (x, &v) in incs.iter_mut().zip(block) {
+            *x += e * v;
+        }
+    }
+    ph.mark("inc values");
+    tr.send(&[wa_r]);
+    tr.send(&incs);
+    ValEval {
+        r_val: point,
+        addr: wa_r,
+        inc: incs,
+    }
+}
+
+fn inc_blocks<const N: usize>(
+    weights: &[K],
+    blocks: usize,
+    inc: &(impl Fn(usize) -> u64 + Sync),
+    mf: &sparse::MultiFold,
+) -> Vec<K> {
+    (0..blocks)
+        .into_par_iter()
+        .map(|h| {
+            let mut dots = [Wide::zero(); N];
+            for (c, &e) in weights.iter().enumerate() {
+                let x = inc(h * weights.len() + c);
+                if x != 0 {
+                    let f = mf.fold::<N>(x);
+                    let w = Mul::new(e);
+                    for t in 0..N {
+                        dots[t].madd(&w, V::of(f[t]));
+                    }
+                }
+            }
+            dots.map(Wide::get)
+        })
+        .collect::<Vec<_>>()
+        .into_flattened()
+}

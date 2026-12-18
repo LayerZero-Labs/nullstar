@@ -1,12 +1,15 @@
 //! Register read and write checks over 128 initially zero cells (J8.4).
 
+mod projected;
 mod rows;
 mod trace;
+#[cfg(test)]
+mod tests;
 
 use super::ram::{address_rounds, AddressTerms};
-use super::sparse::{cycle_rounds_from, CycleMajor, Layout, MultiFold};
+use super::sparse::{CycleMajor, Layout, MultiFold};
 use super::{
-    prove_val_eval_tail, split_point, verify_val_eval, word_mle_multi, Phases, TwistOutput, ValEval, WordFold,
+    split_point, verify_val_eval, Phases, TwistOutput, ValEval, WordFold,
     ADDRESS_LOSS, CYCLE_LOSS, GAMMA_LOSS, WORD_VARS,
 };
 use nullstar_circuit::claims::{Poly, Claim, Segment, EqAddrClaim};
@@ -14,10 +17,9 @@ use nullstar_circuit::circuit::Circuit;
 use nullstar_circuit::columns::{roles, Component};
 use nullstar_polynomial::eq::{eq_eval, eq_table, eq_table_par};
 use nullstar_transcript::{grind_bits, one, verify_rounds, zero, Error, ProverTr, Result, VerifierTr, K};
-use nullstar_field::simd::{Wide, V};
 use rayon::prelude::*;
-use rows::{virtual_rounds, Rows};
-use trace::{Trace, PORTS, WRITE};
+use rows::Rows;
+use trace::{Blocks, Trace, PORTS, WRITE};
 pub use trace::RegisterColumns;
 
 /// Jolt (jolt.md J8.4): 128 cells, 7-bit addresses; every cell starts at 0 (M0 = 0).
@@ -133,79 +135,37 @@ impl<'a> Plan<'a> {
     }
 }
 
-/// Dense extra terms: (cycle point, x(t) for every cycle).
-type Extras = Vec<(usize, Vec<K>)>;
-
-/// A dense extra term x(t) = f(inc_t) over the cycles, with the first cycle round's pair sums
-/// (sum_p eq(tau[1..], p) x(2p), sum_p eq(tau[1..], p) x(2p + 1)) from the same pass: eq(tau[1..], p)
-/// splits as lo(p_lo) hi(p_hi), so each block of pairs sharing p_hi sums its lo-weighted entries
-/// and is scaled once. Padding-aware: x is 0 from `live` on (zero increments), and is stored up to
-/// there in whole blocks and [`sparse::EXTRA_CHUNK`]s (the cycle rounds read it so).
-fn extra_with_sums(f: &WordFold, inc: &[u64], tau: &[K], live: usize) -> (Vec<K>, (K, K)) {
-    let t = inc.len();
-    assert!(t == 1 << tau.len() && !tau.is_empty());
-    let rest = &tau[1..];
-    let split = rest.len() / 2;
-    let (lo, hi) = (eq_table(&rest[..split]), eq_table(&rest[split..]));
-    let blk = 2 * lo.len();
-    let chunk = blk.max(super::sparse::EXTRA_CHUNK);
-    let stored = live.next_multiple_of(chunk).max(chunk).min(t);
-    let mut x: Vec<K> = nullstar_runtime::pool::storage(stored);
-    let sums = x.spare_capacity_mut()[..stored]
-        .par_chunks_mut(blk)
-        .zip(hi.par_iter())
-        .enumerate()
-        .map(|(h, (o, &eh))| {
-            let (mut a, mut b) = (Wide::zero(), Wide::zero());
-            for (l, (pair, &el)) in o.chunks_exact_mut(2).zip(&lo).enumerate() {
-                let u = h * blk + 2 * l;
-                let (x0, x1) = (f.fold(inc[u]), f.fold(inc[u + 1]));
-                pair[0].write(x0);
-                pair[1].write(x1);
-                a.madd2(V::of(el), V::of(x0));
-                b.madd2(V::of(el), V::of(x1));
-            }
-            (eh * a.get(), eh * b.get())
-        })
-        .reduce(|| (zero(), zero()), |p, q| (p.0 + q.0, p.1 + q.1));
-    // SAFETY: the blocks cover the stored entries, each written once above.
-    unsafe { x.set_len(stored) };
-    (x, sums)
-}
-
-/// Run the cycle rounds with the first `virt` built from the trace.
+/// Project the low cycle variables, then resume the shared sparse sumcheck.
 #[allow(clippy::too_many_arguments)]
-fn rounds_from_trace<P: ProverTr + ?Sized>(
+fn rounds_from_trace<P: ProverTr + ?Sized, const N: usize>(
     tr: &mut P,
-    trace: &Trace,
+    trace: &Trace<'_>,
+    blocks: &Blocks,
     comb: &[[K; 8]],
     mf: &MultiFold,
     lay: &Layout,
-    cycle: &[&[K]],
-    scale: &[K],
-    extras: Extras,
-    first: Vec<(K, K)>,
+    plan: &Plan<'_>,
     claims: Vec<K>,
-    virt: usize,
-) -> (Vec<K>, CycleMajor) {
-    macro_rules! shapes {
-        ($($n:literal),*) => {
-            match comb.len() {
-                $($n => {
-                    let rows = Rows::<$n, $n> { trace, comb: comb.try_into().unwrap(), mf };
-                    cycle_rounds_from(tr, &rows, virt, lay.stride(), lay, cycle, scale, extras, Some(first), Some(claims), grind_bits(CYCLE_LOSS))
-                })*
-                _ => unreachable!("Plan admits two shapes"),
-            }
-        };
-    }
-    shapes!(2, 3)
+) -> (Vec<K>, CycleMajor, Vec<K>) {
+    let rows = Rows {
+        trace, comb: comb.try_into().unwrap(), mf, blocks,
+        writes: &plan.write,
+        inc: (0..trace.tail.div_ceil(1 << blocks.depth)).map(|_| std::sync::OnceLock::new()).collect(),
+    };
+    let mut prefix = projected::Prefix::<N>::new(&rows, lay, &plan.cycle);
+    let (r, matrix) = super::sparse::run_rounds(
+        tr, &mut prefix, blocks.depth, lay.stride(), lay, &plan.cycle, &[one(); N],
+        Vec::new(), None, Some(claims), grind_bits(CYCLE_LOSS), None,
+    );
+    let inc = rows.openings(&r);
+    (r, matrix, inc)
 }
 
 /// [RA1, RA2, WA](k, r) for every cell k: bucketed sums of eq(r, t). Padding-aware: the blocks of
 /// cycles inside the halted tail are not read; their eq mass goes to the tail's ports.
-fn address_mles(trace: &Trace, r: &[K]) -> [Vec<K>; 3] {
-    let lo_vars = r.len() / 2;
+fn address_mles(trace: &Trace<'_>, r: &[K], blocks: &Blocks) -> [Vec<K>; 3] {
+    let groups = &blocks.groups;
+    let lo_vars = if groups.is_empty() { r.len() / 2 } else { blocks.depth };
     let lo = eq_table(&r[..lo_vars]);
     let hi = eq_table_par(&r[lo_vars..]);
     let w = lo.len();
@@ -219,12 +179,17 @@ fn address_mles(trace: &Trace, r: &[K]) -> [Vec<K>; 3] {
         }
         a
     };
-    let acc = hi[..live]
-        .par_iter()
-        .enumerate()
+    let entries = if groups.is_empty() { live } else { groups.len() };
+    let acc = (0..entries).into_par_iter()
         .fold(
             || (vec![zero(); PORTS * CELLS], vec![zero(); PORTS * CELLS]),
-            |(mut acc, mut b), (h, &eh)| {
+            |(mut acc, mut b), k| {
+                // For identical addresses the low buckets only need to be built once.
+                let (h, eh) = if groups.is_empty() {
+                    (k, hi[k])
+                } else {
+                    (groups[k][0], groups[k].iter().fold(zero(), |sum, &h| sum + hi[h]))
+                };
                 b.fill(zero());
                 for (l, &el) in lo.iter().enumerate() {
                     let a = trace.ports(h * w + l);
@@ -299,14 +264,27 @@ fn prove_file<P: ProverTr + ?Sized>(tr: &mut P, bits: Bits, columns: RegisterCol
     if columns.len() != 1 << n {
         return Err(Error::Witness("register Twist trace length"));
     }
+    if std::env::var_os("MAGNETAR_TWIST_TRACE").is_some() {
+        eprintln!("[register twist] shape: terms={} values={} points={} claims={}", plan.terms.len(), plan.value.len(), plan.cycle.len(), inputs.len());
+    }
     let mut ph = Phases::new("register twist");
+    let trace = Trace::of(columns).ok_or(Error::Witness("register address outside the 128 cells"))?;
+    ph.mark("trace");
+    let blocks = Blocks::new(&trace, n);
+    ph.mark("group addresses");
+    if std::env::var_os("MAGNETAR_TWIST_TRACE").is_some() {
+        eprintln!("[register twist] blocks: depth={} live={} groups={}", blocks.depth, trace.tail.div_ceil(1 << blocks.depth), blocks.groups.len());
+    }
+    Ok(prove_trace(tr, bits, &trace, &blocks, &plan, ph))
+}
+
+fn prove_trace<P: ProverTr + ?Sized>(
+    tr: &mut P, bits: Bits, trace: &Trace<'_>, blocks: &Blocks, plan: &Plan<'_>, mut ph: Phases,
+) -> RegOut {
     tr.grind(grind_bits(GAMMA_LOSS));
-    let g = tr.challenges(inputs.len());
+    let g = tr.challenges(plan.claims.len());
     let weights = plan.weights(&g);
     let (nt, nq) = (plan.terms.len(), plan.value.len());
-    if std::env::var_os("MAGNETAR_TWIST_TRACE").is_some() {
-        eprintln!("[register twist] shape: terms={nt} values={nq} points={} claims={}", plan.cycle.len(), inputs.len());
-    }
     let folds: Vec<WordFold> = plan.value.iter().map(|o| WordFold::at(o)).collect();
     // Term tau = (j, q) has address slot tau: sum_ports weight * indicator, and value slot q.
     let lay = Layout {
@@ -320,43 +298,19 @@ fn prove_file<P: ProverTr + ?Sized>(tr: &mut P, bits: Bits, columns: RegisterCol
         .map(|w| std::array::from_fn(|mask| (0..PORTS).filter(|s| mask >> s & 1 == 1).fold(zero(), |a, s| a + w[s])))
         .collect();
 
-    let trace = Trace::of(columns).ok_or(Error::Witness("register address outside the 128 cells"))?;
-    ph.mark("trace");
     let mf = MultiFold::new(&lay.folds);
-    // Dense increment terms: per cycle point with writes, sum_{Wv claims there} gamma_i Inc_{o_i}(t)
-    // (sum_k WA(k, t) = 1), with their first-round sums.
-    let (extras, first): (Extras, Vec<(K, K)>) = (0..plan.cycle.len())
-        .filter_map(|j| {
-            let mut wsum = vec![zero(); 64];
-            let mut any = false;
-            for (&(port, cj, q, _), &gi) in plan.claims.iter().zip(&g) {
-                if port == WRITE && cj == j {
-                    any = true;
-                    for (x, e) in wsum.iter_mut().zip(eq_table(plan.value[q])) {
-                        *x += gi * e;
-                    }
-                }
-            }
-            any.then(|| {
-                let (x, sums) = extra_with_sums(&WordFold::new(&wsum), &trace.inc, plan.cycle[j], trace.tail);
-                ((j, x), sums)
-            })
-        })
-        .unzip();
-    ph.mark("level 0");
-    let scale = vec![one(); nt];
     // Per cycle point, the batched claim of its part (the honest inputs' sums).
     let mut claims = vec![zero(); plan.cycle.len()];
     for (&(_, j, _, _), (&gi, &v)) in plan.claims.iter().zip(g.iter().zip(&plan.values)) {
         claims[j] += gi * v;
     }
-    let (r_t, m) = rounds_from_trace(tr, &trace, &comb, &mf, &lay, &plan.cycle, &scale, extras, first, claims, virtual_rounds(n));
+    let (r_t, m, inc_rt) = match nt {
+        2 => rounds_from_trace::<_, 2>(tr, trace, blocks, &comb, &mf, &lay, plan, claims),
+        _ => rounds_from_trace::<_, 3>(tr, trace, blocks, &comb, &mf, &lay, plan, claims),
+    };
     ph.mark("cycle rounds");
 
-    // Address rounds over the 128 cells.
-    let ports = address_mles(&trace, &r_t);
-    let write_folds: Vec<&WordFold> = plan.write.iter().map(|&q| &folds[q]).collect();
-    let inc_rt = if write_folds.is_empty() { vec![] } else { word_mle_multi(&r_t, |u| trace.inc[u], &MultiFold::new(&write_folds), trace.tail) };
+    let ports = address_mles(trace, &r_t, blocks);
     // Slots [RA1, RA2, WA, Val_q..] over the 128 cells; cells no cycle touches keep M0 = 0.
     let mut vals = vec![vec![zero(); CELLS]; nq];
     let (ks, metas) = m.into_row();
@@ -399,10 +353,15 @@ fn prove_file<P: ProverTr + ?Sized>(tr: &mut P, bits: Bits, columns: RegisterCol
     ph.mark("address rounds");
 
     // Val evaluation over every value point.
-    let ve = prove_val_eval_tail(tr, &r_k, &r_t, |u| trace.wa(u), |u| trace.inc[u], &plan.value, trace.tail);
-    nullstar_runtime::pool::give(trace.inc);
+    let addr = |u| trace.wa(u);
+    let inc = |u| trace.inc[u];
+    let ve = if blocks.groups.is_empty() {
+        super::prove_val_eval_tail(tr, &r_k, &r_t, addr, inc, &plan.value, trace.tail)
+    } else {
+        super::val::prove_grouped(tr, &r_k, &r_t, &addr, &inc, trace.tail, blocks.depth, &blocks.groups, &mf, &plan.value)
+    };
     ph.mark("val evaluation");
-    Ok(output(&bits, &plan, r_t, r_k, opened, ve))
+    output(&bits, plan, r_t, r_k, opened, ve)
 }
 
 /// Verify the guest register file using seven address rounds for its 128 cells.
