@@ -6,6 +6,22 @@
 //! instance ([`super::v44`], [`super::v87`]); this module only dispatches, and holds the types both instances share.
 
 use nullstar_transcript::{Error, Result, K};
+use nullstar_keccak::keccak_gkr::Chi;
+
+// The smaller group has 64 slots per call. Eight calls fill one 512-state block.
+pub(crate) fn use_rmfe(chi: Chi, b: usize) -> bool {
+    chi == Chi::Paired && b >= 3
+}
+
+pub(crate) fn reduction_suffix(chi: Chi, b: usize) -> &'static [u8] {
+    if use_rmfe(chi, b) {
+        b"/rmfe16-depth24-v1"
+    } else if chi == Chi::Paired {
+        b"/paired-chi-v1"
+    } else {
+        b""
+    }
+}
 
 /// An ML-DSA parameter set (FIPS 204 Table 1) the lane implements, in one of its two message variants (V17): the
 /// default, where the guest hashes each message at its own length, or the fixed-length variant, where the lane hashes a
@@ -144,13 +160,18 @@ impl Lane {
         self.shared_trace.then(|| SharedBlock { owner: Component::W, row_log: self.set.call_log(), block_log, index })
     }
 
+    fn chi(self) -> Chi {
+        if self.set == Set::Mldsa87Msg && !self.shared_trace { Chi::Paired } else { Chi::Ordinary }
+    }
+
     /// The bytes after the digest tag: the set's id, then b, then (only in the fixed-length variant, V17) the message
-    /// length as u16 LE, so the default variant's identities are unchanged.
+    /// length as u16 LE. The layout or paired reduction suffix follows the length.
     pub fn digest_bytes(self) -> Vec<u8> {
         let mut v = vec![self.set.id(), self.b];
         if self.set.message_bytes() > 0 {
             v.extend_from_slice(&(self.set.message_bytes() as u16).to_le_bytes());
         }
+        v.extend_from_slice(reduction_suffix(self.chi(), self.b as usize));
         if self.shared_trace {
             v.extend_from_slice(b"/shared-v1");
         }
@@ -300,13 +321,67 @@ impl LanePublic {
         if wit.set() != self.lane.set {
             return Err(Error::Witness("mldsa link: the witness is of another parameter set"));
         }
-        of_witness!(wit, v, w => v::link::prove_lane(self.b(), self.lane.r1(), w, seed))
+        of_witness!(wit, v, w => v::link::prove_lane_with_chi(self.b(), self.lane.r1(), w, seed, self.lane.chi()))
+    }
+
+    /// A compact V17 witness retains the prime words and the calls. Its
+    /// Boolean rows are read from the same trace that the PCS commits.
+    pub fn prove_with_trace(
+        &self, wit: &LaneWitness, seed: &[u8; 64], layout: &nullstar_circuit::columns::GLayout, g: &[u128],
+    ) -> Result<LaneProof> {
+        use nullstar_circuit::columns::Component;
+        let LaneWitness::V87Msg(w) = wit else { return self.prove(wit, seed) };
+        if !w.bits.is_empty() {
+            return self.prove(wit, seed);
+        }
+        let invalid = || Error::Witness("mldsa link: missing or invalid packed V17 rows");
+        if self.set() != Set::Mldsa87Msg || self.lane.shared_trace || self.b() > self.set().b_max() {
+            return Err(invalid());
+        }
+        let &(_, base, size) = layout.regions().iter().find(|r| r.0 == Component::W).ok_or_else(invalid)?;
+        if base % 128 != 0 || size != self.set().n_w(self.b()) {
+            return Err(invalid());
+        }
+        let packed = g.get(base / 128..base / 128 + (1 << (size - 7))).ok_or_else(invalid)?;
+        // Packing puts the lower word first. Only little-endian producers
+        // drop the original rows. u128 has at least u64 alignment, every
+        // bit pattern is valid, and the view borrows the immutable trace.
+        #[cfg(target_endian = "little")]
+        {
+            // SAFETY: the cast preserves the allocation, byte size and lifetime.
+            let (prefix, words, suffix) = unsafe { packed.align_to::<u64>() };
+            if !prefix.is_empty() || !suffix.is_empty() {
+                return Err(invalid());
+            }
+            let rows: Vec<_> = words.chunks_exact(1 << (self.set().call_log() - 6)).collect();
+            super::v87m::link::prove_lane_rows(self.b(), self.lane.r1(), w, &rows, seed, self.lane.chi())
+        }
+        #[cfg(target_endian = "big")]
+        {
+            let _ = packed;
+            Err(invalid())
+        }
     }
 
     /// The verifier's side of [`LanePublic::prove`] over the lane's NARG string, which must end at the digest: the
     /// claims and δ_V.
     pub fn verify(&self, seed: &[u8; 64], narg: &[u8]) -> Result<(Claims, Vec<K>)> {
-        of_set!(self.lane.set, v => v::link::verify_lane(self.b(), self.lane.r1(), seed, narg))
+        of_set!(self.lane.set, v => v::link::verify_lane_with_chi(self.b(), self.lane.r1(), seed, narg, self.lane.chi()))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn only_v17_87_selects_paired_chi() {
+    for set in Set::ALL {
+        let lane = Lane::new(set, 11);
+        let paired = set == Set::Mldsa87Msg;
+        assert_eq!(lane.chi() == Chi::Paired, paired);
+        assert_eq!(lane.digest_bytes().ends_with(b"/rmfe16-depth24-v1"), paired);
+        assert!(!lane.digest_bytes().ends_with(b"/paired-chi-v1"));
+        assert_eq!(Lane::new(set, 2).digest_bytes().ends_with(b"/paired-chi-v1"), paired);
+        assert!(!lane.with_shared_trace().digest_bytes().ends_with(b"/rmfe16-depth24-v1"));
+        assert_eq!(lane.with_shared_trace().chi(), Chi::Ordinary);
     }
 }
 

@@ -6,7 +6,7 @@ Use [fresh.py](fresh.py) to benchmark the V17 lane or its shared V18 layout with
 counts, including non-power-of-two batches. Run from the repository root with Python 3.10+,
 Cargo and the Rust RV64 target in `rust-toolchain.toml`.
 
-The driver uses Flock Slim by default. Set `MAGNETAR_PCS=whir`, `flock`, `flock-fast` or `akita` for
+The driver uses Flock Fast by default. Set `MAGNETAR_PCS=whir`, `flock`, `flock-fast` or `akita` for
 a specific backend. When comparing binaries, use the same backend for both runs. The
 batch harness checks the backend, records, live count, slot count and proof digest. For
 Akita, `BINARY_SOURCE_CATALOG_CACHE` can point at a working copy of the pinned catalogs

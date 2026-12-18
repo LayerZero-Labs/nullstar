@@ -64,9 +64,9 @@ pub(super) fn prove(
         .find_last(|&i| input(i) != last)
         .map_or(0, |i| i + 1);
     let plan = Plan::new(n, if used + 1 == n { n } else { used }, 1);
-    let states = States::new(plan, plan.count() > 1 << 21, input);
+    let states = States::new(plan, input);
     if rows.par_iter().enumerate().any(|(i, row)| {
-        let expected = states.at(24, plan.index(i));
+        let expected = states.at(plan.index(i));
         (0..25).any(|j| word(row, 32 + j) != expected[j])
             || (25..32).any(|j| word(row, j) != 0 || word(row, 32 + j) != 0)
     }) {

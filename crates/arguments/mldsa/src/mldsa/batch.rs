@@ -13,6 +13,7 @@
 //! The intended relation is the bounded-stream verification of V1 with V15's tr check. The fixed-length
 //! variant also checks μ from the message (V17). In the default variant μ is supplied by the caller.
 
+use crate::BitRow;
 use super::f2::{Circuit, CALL_LOG, STMT_BASE, STMT_BYTES, STMT_LOG, STMT_MU, STMT_OUT, STMT_PK, STMT_SIG, STMT_TR, STMT_MSG};
 use super::params::*;
 use super::prime;
@@ -22,6 +23,7 @@ use nullstar_pcs::Pcs;
 use nullstar_transcript::{grind_bits, jt, one, zero, Error, ProverTr, Result, VerifierTr, K};
 use nullstar_bitz as bitz;
 use rayon::prelude::*;
+use nullstar_keccak::keccak_gkr::Chi;
 use sha3::Digest;
 
 /// One call of the statement.
@@ -165,7 +167,7 @@ pub(crate) fn prove_core<B: Pcs>(
     let (com, data) = pcs::commit(&committer, tr, &flat).map_err(|_| Error::Witness("mldsa batch: commit"))?;
     drop(flat);
     rep.commit = t0.elapsed().as_secs_f64();
-    let (points, values) = prove_lanes(tr, &com, bitz::Profile::SHIPPED.r1, circ, bits, words, rep)?;
+    let (points, values) = prove_lanes(tr, &com, bitz::Profile::SHIPPED.r1, circ, bits, words, rep, Chi::Ordinary)?;
     Ok(Core { committer, data, points, values })
 }
 
@@ -176,9 +178,10 @@ pub(crate) fn prove_lanes(
     com: &[u8],
     r1: usize,
     circ: &Circuit,
-    bits: &[Vec<u64>],
+    bits: &[impl BitRow],
     words: &[prime::Words],
     rep: &mut Report,
+    chi: Chi,
 ) -> Result<(Vec<Vec<K>>, Vec<K>)> {
     // Measurement scopes (`nullstar_runtime::measure`, off unless enabled): the lane's phases, by time and memory.
     let t0 = std::time::Instant::now();
@@ -195,10 +198,11 @@ pub(crate) fn prove_lanes(
     let f2c = f2c?;
     m.end(None);
     rep.f2 = t0.elapsed().as_secs_f64();
+    nullstar_runtime::measure::note(|| format!("phase=mldsa.f2 secs={:.6}", rep.f2));
     let t0 = std::time::Instant::now();
     let m = nullstar_runtime::measure::scope("mldsa.keccak_gkr", None);
     let prepared = prepared.unwrap_or_else(|| super::keccak_gkr::prepare(bits));
-    let kc = super::keccak_gkr::prove_prepared(tr, com, prepared, super::f2lane::Prover::Fast)?;
+    let kc = super::keccak_gkr::prove_prepared(tr, com, prepared, super::f2lane::Prover::Fast, chi)?;
     m.end(None);
     let m = nullstar_runtime::measure::scope("mldsa.expand_filter", None);
     let (fp, fv) = super::expand_filter::prove(tr, com, bits)?;
@@ -225,18 +229,18 @@ pub(crate) fn verify_core<B: Pcs>(tr: &mut nullstar_pcs::VerifierChannel<'_>, b:
     let committer = WCommitter::<B>::new(CALL_LOG + b).map_err(|_| Error::Reject("mldsa batch: no PCS row"))?;
     let vc = pcs::receive(&committer, tr).map_err(|_| Error::Reject("mldsa batch: commitment"))?;
     let com = vc.bytes().map_err(|_| Error::Reject("mldsa batch: commitment bytes"))?;
-    let (points, values) = verify_lanes(tr, &com, b, bitz::Profile::SHIPPED.r1, circ)?;
+    let (points, values) = verify_lanes(tr, &com, b, bitz::Profile::SHIPPED.r1, circ, Chi::Ordinary)?;
     Ok(VCore { committer, vc, points, values })
 }
 
 /// The part of [`verify_core`] after W's commitment `com`, on any transcript: the F2 lane, the Keccak GKR and the
 /// prime lane. Returns 8 or 14 W claims including the filter and every Keccak region.
-pub(crate) fn verify_lanes<V>(tr: &mut V, com: &[u8], b: usize, r1: usize, circ: &Circuit) -> Result<(Vec<Vec<K>>, Vec<K>)>
+pub(crate) fn verify_lanes<V>(tr: &mut V, com: &[u8], b: usize, r1: usize, circ: &Circuit, chi: Chi) -> Result<(Vec<Vec<K>>, Vec<K>)>
 where
     V: nullstar_transcript::VerifierTr + nullstar_transcript::Labeled,
 {
     let f2c = super::f2lane::verify(tr, com, circ, b)?;
-    let kc = super::keccak_gkr::verify(tr, com, b)?;
+    let kc = super::keccak_gkr::verify_with_chi(tr, com, b, chi)?;
     let (fp, fv) = super::expand_filter::verify(tr, com, b)?;
     let pc = prime::verify(tr, com, &prime::Layout::new(), prime::Shape { b, r1 })?;
     let mut points = vec![f2c.point, prime_point(&pc.point), kc.out_point, kc.in_point];
@@ -462,16 +466,16 @@ mod e2e {
         assert!(prove::<DefaultHash>(&forged, &circ, &fbits, &fwords).is_err());
     }
 
-    /// `MLDSA_E2E_LOGS="0 1 2 3" MLDSA_PCS=whir|flock|flock-fast cargo test --release --lib mldsa::batch::e2e::bench
+    /// `MLDSA_E2E_LOGS="0 1 2 3" MLDSA_PCS=whir|flock|flock-slim cargo test --release --lib mldsa::batch::e2e::bench
     /// -- --ignored --nocapture`
     #[test]
     #[ignore = "benchmark"]
     fn bench() {
         match std::env::var("MLDSA_PCS").as_deref() {
             #[cfg(feature = "pcs-flock")]
-            Ok("flock") => bench_with::<nullstar_pcs_flock::flock::FlockSlim>("flock (Ligerito, slim)"),
+            Ok("flock-slim") => bench_with::<nullstar_pcs_flock::flock::FlockSlim>("flock (Ligerito, slim)"),
             #[cfg(feature = "pcs-flock")]
-            Ok("flock-fast") => bench_with::<nullstar_pcs_flock::flock::FlockFast>("flock (Ligerito, fast)"),
+            Ok("flock" | "flock-fast") | Err(_) => bench_with::<nullstar_pcs_flock::flock::DefaultFlock>("flock (Ligerito, fast)"),
             _ => bench_with::<DefaultHash>("WHIR rate 1/4"),
         }
     }

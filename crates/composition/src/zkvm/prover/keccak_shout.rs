@@ -488,7 +488,7 @@ pub(crate) fn prove_table(
         return endpoint::prove(tr, t, p.statement.d_u.unwrap() as usize, entries);
     }
     let _phase = crate::runtime::measure::scope("module.keccak_shout", None);
-    tr.label(b"nullstar/keccak-shout/compact-rounds/v1");
+    tr.label(b"nullstar/keccak-shout/compact-rounds/v2");
     let part = |id| {
         let (base, bits) = p.slots.g.of(Component::KeccakWord(id));
         &g[base / 128..(base + (1 << bits)) / 128]
@@ -508,7 +508,7 @@ pub(crate) fn verify_table(
     if t.module.gkr() {
         return endpoint::verify(tr, t, d);
     }
-    tr.label(b"nullstar/keccak-shout/compact-rounds/v1");
+    tr.label(b"nullstar/keccak-shout/compact-rounds/v2");
     Ok(table_claims(
         t,
         d,

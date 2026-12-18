@@ -154,7 +154,7 @@ def run(args):
                     else:
                         program["mldsa_lane"].pop("bitz_r1", None)
                     path.write_text(json.dumps(program))
-                    backend = os.environ.get("MAGNETAR_PCS", "flock")
+                    backend = os.environ.get("MAGNETAR_PCS", "flock-fast")
                     flags = ["--flock-fast"] if backend == "flock-fast" else []
                     command = [binary.resolve(), *flags, directory, str(live)]
                     start = time.monotonic()
@@ -165,7 +165,7 @@ def run(args):
                         raise ValueError("driver did not use the requested trace layout")
                     if row.get("bitz_r1", 17) != (17 if args.bitz_r1 is None else args.bitz_r1):
                         raise ValueError("driver did not use the requested BitZ r1")
-                    if row["backend"] != ("flock-slim" if backend == "flock" else backend):
+                    if row["backend"] != ("flock-fast" if backend == "flock" else backend):
                         raise ValueError("driver used the wrong backend")
                     if (row["records_sha256"] != expected or row["set"] != args.set
                             or row["message_bytes"] != 512 or row["live"] != live

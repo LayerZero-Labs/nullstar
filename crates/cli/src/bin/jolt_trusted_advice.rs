@@ -7,7 +7,7 @@
 //! decision D1); the string is at most s_T bytes (J7.4). The tool builds the trusted slot (n_T = log2(8·s_T) logical
 //! variables; committed at c_T = J4m's `slots::committed_log` carriers, zeros above the logical slice, J10.4, J10.5) and
 //! commits it through J4m's slot-local `slots::precommit` under the default backend
-//! (`pcs::default_backend`: `MAGNETAR_PCS`, binary WHIR when unset). It prints s_T, n_T, c_T and the SHA-256 of the canonical carriers,
+//! (`pcs::default_backend`: `MAGNETAR_PCS`, Flock Fast when unset and built). It prints s_T, n_T, c_T and the SHA-256 of the canonical carriers,
 //! then C_T's encoding (hex, also written to `<out>/trusted_advice.commitment`) and its statement digest
 //! digest_framed(`magnetar/jolt/trusted-advice`, [the Jolt backend byte, encoding]) (J4.3 item 7). A refusal exits 2.
 

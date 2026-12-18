@@ -331,10 +331,18 @@ pub fn prove<T: ProverTr + ?Sized>(
             }
         }
     };
-    // A dense lift at m = 29 would write 24 GiB before its first fold.
-    // Stream the same round messages, materializing only the quarter-size suffix.
+    // At m = 25 the three dense tables alone take 1.5 GiB. Stream
+    // one round before allocating them. Keep the two-round cap on
+    // larger lifts where reading the packed words again is cheaper.
     let m = tau.len() - 6;
-    let mut batch = if m >= 29 {
+    let depth = if m >= 29 {
+        2
+    } else if m >= 25 {
+        1
+    } else {
+        0
+    };
+    let mut batch = if depth != 0 {
         let (batch, bound) = ProductBatch::produce_bound(
             3,
             m,
@@ -345,7 +353,7 @@ pub fn prove<T: ProverTr + ?Sized>(
             tr,
             grind,
             0..0,
-            2,
+            depth,
         )?;
         r.extend(bound);
         batch

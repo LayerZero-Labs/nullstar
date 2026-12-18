@@ -7,7 +7,7 @@ import statistics
 import subprocess
 
 from benchmark_cases import (APPLICATIONS, BACKENDS, DENSE_STEPS, KECCAK_CALLS,
-                             LINKED, LINKED_R1, PHASES, PROFILE, RETH, SYNTHETIC)
+                             LINKED, LINKED_R1, V17, PHASES, PROFILE, RETH, SYNTHETIC)
 
 MARKER = "<!-- trace-benchmarks-v1 -->"
 TIMES = (("prove_ms", "Prove ms", 1, 1), ("normalized_prove_ms", "Normalized prove ms", 1, 1),
@@ -37,7 +37,7 @@ def read_case(directory, base, head, log, backend, kind):
                     raise ValueError(f"{path}: wrong synthetic workload")
                 continue
             if (type(s["active_rows"]) is not int or not s["steps"] <= s["active_rows"]
-                    or (s["active_rows"] - 1).bit_length() != log):
+                    or max(17 if kind == V17 else 0, (s["active_rows"] - 1).bit_length()) != log):
                 raise ValueError(f"{path}: invalid active rows")
             if kind == "keccak" and s["calls"] != KECCAK_CALLS:
                 raise ValueError(f"{path}: wrong Keccak chain length")
@@ -85,7 +85,7 @@ def table(lines, results, cases, metrics):
             label = f"Block {int(kind.split('-')[1]):,}"
         elif kind in LINKED:
             scheme, count = LINKED[kind]
-            label = f"ML-DSA-{scheme} × {count}"
+            label = f"ML-DSA-{scheme} × {count}" + (" (V17)" if kind == V17 else "")
         elif kind == "keccak":
             label = f"Keccak-256 × {KECCAK_CALLS:,}"
         for backend, name in BACKENDS.items():
@@ -135,11 +135,11 @@ def render(directory, base, head):
     table(lines, results, blocks, [(name, title, 1, 1) for name, title in PHASES.items()])
     lines.extend(("", "</details>"))
     lines.extend(("", "#### Linked ML-DSA batches", "",
-                  "Each proof binds the guest to the signature verdicts. The guest hashes each 512-byte message."))
+                  "V17 hashes 512-byte messages in the lane. The other guests hash them in the VM. Both revisions use Flock Fast for Ligerito application rows."))
     table(lines, results, [(log, k) for log, k in APPLICATIONS if k in LINKED],
-          (*TIMES, ("per_signature_ms", "Prove ms / signature", 1, 2), TOTAL, PROOF))
+          (*TIMES, ("per_signature_ms", "Prove ms / signature", 1, 2), TOTAL, PROOF, *RSS))
     lines.extend(("", "#### Keccak-256 chain", "", "Dependent calls with checked stores and full guest verification."))
-    table(lines, results, [(log, k) for log, k in APPLICATIONS if k == "keccak"], (*TIMES, TOTAL, PROOF))
+    table(lines, results, [(log, k) for log, k in APPLICATIONS if k == "keccak"], (*TIMES, TOTAL, PROOF, *RSS))
     lines.extend(("", "<details>", "<summary>Arithmetic benchmarks and peak memory</summary>", "",
                   "DENSE-MUL executes 8,388,608 dependent MULs in 8,519,712 steps. MUL-CHAIN checks both halves "
                   "of each product. MUL uses one multiply per 64 loop instructions. "

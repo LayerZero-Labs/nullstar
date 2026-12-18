@@ -23,7 +23,7 @@ pub const TAG_TRUSTED_ADVICE: &[u8] = b"magnetar/jolt/trusted-advice";
 pub use nullstar_pcs::TAG_PCS_LAYOUT;
 pub const TAG_CIRCUIT_MANIFEST: &[u8] = b"magnetar/jolt/circuit-manifest";
 /// The parameter-set part of the ML-DSA lane (followed by its batch log b).
-pub const TAG_MLDSA_LANE: &[u8] = b"magnetar/jolt/mldsa-lane";
+pub const TAG_MLDSA_LANE: &[u8] = b"magnetar/jolt/mldsa-lane/v2";
 
 /// d_U's encoding when the statement declares no untrusted advice (J4.3 item 8).
 pub const D_U_NONE: u8 = 0xFF;

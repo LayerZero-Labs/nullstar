@@ -700,28 +700,23 @@ impl<'t> Cx<'t> {
         self.row(x.clone(), y.clone(), bit(target));
     }
 
-    /// x + c0 for a 9-bit count x (LSB first) that never overflows: the sum bits, the low 8 written into `targets`
-    /// (each row target = x_k ⊕ c) when given, else committed; one product per carry.
-    fn count_step(&mut self, x: &[Lin], c0: Lin, targets: Option<[usize; 8]>) -> Vec<Lin> {
-        let mut c = c0;
-        let mut out = Vec::with_capacity(9);
-        for (k, xk) in x.iter().enumerate() {
-            let sum = norm(xk.clone().xor(&c));
-            let s = match targets {
-                Some(t) if k < 8 => {
-                    let tb = t[k];
-                    self.assign(tb, &sum);
-                    self.eq(bit(tb), &sum);
-                    bit(tb)
-                }
-                _ => self.commit(sum),
-            };
-            out.push(s);
-            if k + 1 < x.len() {
-                c = self.mul(xk, &c);
-            }
+    /// The low eight bits of y = x + accept are the next sample's rank.
+    /// Their XOR with x is the incoming carry. Constrain the next sum bit
+    /// directly, including bit eight. A count never exceeds 280.
+    fn count_step(&mut self, x: &[Lin], accept: Lin, rank: [usize; 8]) -> Vec<Lin> {
+        let low = x[0].clone().xor(&accept);
+        self.assign(rank[0], &low);
+        self.eq(bit(rank[0]), &low);
+        let mut y = Vec::with_capacity(9);
+        y.push(bit(rank[0]));
+        for i in 0..8 {
+            let carry = x[i].clone().xor(&y[i]);
+            let dst = if i == 7 { self.b.alloc(1) } else { rank[i + 1] };
+            self.gate(dst, &x[i], &carry, &x[i + 1]);
+            self.row(x[i].clone(), carry, bit(dst).xor(&x[i + 1]));
+            y.push(bit(dst));
         }
-        out
+        y
     }
 
     /// One ExpandA entry Â[r][s] (V14.3); returns its ok bit. Sample n of the entry is t = 280·e + n, e = r·L + s:
@@ -755,10 +750,17 @@ impl<'t> Cx<'t> {
             let data: Vec<Lin> = (0..23).map(|f| bit(ob + f)).collect();
             let acc = self.lt_const(&data, Q as u64);
             self.mul_into(&acc, &cnt[8].clone().not(), ACC_BASE + t);
-            let targets = if n + 1 < ns { Some(rank(t + 1)) } else { None };
-            cnt = self.count_step(&cnt, acc, targets);
+            if n + 1 == ns {
+                // No next rank exists. Only the final high bit is needed.
+                let mut carry = acc;
+                for x in &cnt[..8] {
+                    carry = self.mul(x, &carry);
+                }
+                return cnt[8].clone().xor(&carry);
+            }
+            cnt = self.count_step(&cnt, acc, rank(t + 1));
         }
-        cnt[8].clone()
+        unreachable!("each entry has at least one sample")
     }
 
     fn expand_a(&mut self) -> Lin {

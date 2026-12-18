@@ -34,6 +34,7 @@
 //!
 //! **Binding.** The caller passes W's commitment; [`bind`] absorbs it with the shape before any challenge.
 
+use crate::BitRow;
 use super::params::*;
 use super::reference::{intt, modq, ntt, Trace};
 use nullstar_transcript::{Error, FpProver, FpVerifier, Labeled, Result, VerifierTr};
@@ -455,7 +456,7 @@ pub fn bit_matrix(lay: &Layout, calls: &[Words]) -> bitz::BitMatrix {
     flat_matrix(&cols, Shape::new(cols.len().trailing_zeros() as usize))
 }
 
-fn flat_matrix(cols: &[Vec<u64>], shape: Shape) -> bitz::BitMatrix {
+fn flat_matrix(cols: &[impl BitRow], shape: Shape) -> bitz::BitMatrix {
     let p = shape.bitz();
     let (t, s) = (p.t, p.s);
     let local_words = (1usize << LOG_LOCAL) / 64;
@@ -548,7 +549,7 @@ pub(crate) fn tail_prove<T: ParGrind>(
     tr: &mut T,
     lay: &Layout,
     calls: &[Words],
-    region: Option<&[Vec<u64>]>,
+    region: Option<&[&[u64]]>,
     shape: Shape,
     r: &[Fp],
     evals: &[Fp],
@@ -565,14 +566,22 @@ pub(crate) fn tail_prove<T: ParGrind>(
     // W's prime region as committed: the words' bits, plus whatever else W holds there (the F2 witness may use the
     // region's free bits, `f2::Builder`), which the linear claim weighs 0 but BitZ's matrix must hold.
     let owned;
+    let views;
     let cols = match region {
         Some(reg) => reg,
         None => {
             owned = calls.par_iter().map(|w| w.bits(lay)).collect::<Vec<_>>();
-            &owned
+            views = owned.iter().map(Vec::as_slice).collect::<Vec<_>>();
+            &views
         }
     };
-    let (wc, matrix) = rayon::join(|| super::reshape::fold_calls(cols, r_call, LOG_LOCAL), || flat_matrix(cols, shape));
+    let p = shape.bitz();
+    let (wc, matrix) = if cols.len() >= 64 && (10..=LOG_LOCAL).contains(&p.t) {
+        let (wc, words) = super::reshape::fold_matrix(cols, r_call, LOG_LOCAL, p.t);
+        (wc, bitz::BitMatrix::from_words(p.t, p.s, words))
+    } else {
+        rayon::join(|| super::reshape::fold_calls(cols, r_call, LOG_LOCAL), || flat_matrix(cols, shape))
+    };
     let (r_star, v) = super::reshape::prove(tr, u1, wc, target)?;
     times.reshape = t0.elapsed().as_secs_f64();
     let point: Vec<Fp> = r_star.iter().chain(r_call).copied().collect();
@@ -612,7 +621,7 @@ where
 
 /// [`prove`] for a W whose prime region (`region[c]`, call c's bits from PRIME_BASE = 0) may hold more than the
 /// words: BitZ's matrix is W's region as committed.
-pub fn prove_with_region<T>(tr: &mut T, commitment: &[u8], lay: &Layout, calls: &[Words], region: &[Vec<u64>]) -> Result<(WClaim, Times)>
+pub fn prove_with_region<T>(tr: &mut T, commitment: &[u8], lay: &Layout, calls: &[Words], region: &[impl BitRow]) -> Result<(WClaim, Times)>
 where
     T: ParGrind + Labeled,
 {
@@ -620,11 +629,12 @@ where
 }
 
 /// [`prove_with_region`] under a given shape (its b must be log₂ of the number of calls).
-pub fn prove_with_region_shaped<T>(tr: &mut T, commitment: &[u8], lay: &Layout, calls: &[Words], region: &[Vec<u64>], shape: Shape) -> Result<(WClaim, Times)>
+pub fn prove_with_region_shaped<T>(tr: &mut T, commitment: &[u8], lay: &Layout, calls: &[Words], region: &[impl BitRow], shape: Shape) -> Result<(WClaim, Times)>
 where
     T: ParGrind + Labeled,
 {
-    prove_shaped_in(tr, commitment, lay, calls, Some(region), shape)
+    let rows: Vec<&[u64]> = region.iter().map(|r| &r[..]).collect();
+    prove_shaped_in(tr, commitment, lay, calls, Some(&rows), shape)
 }
 
 /// [`prove_timed`] under a given shape (its b must be log₂ of the number of calls).
@@ -635,7 +645,7 @@ where
     prove_shaped_in(tr, commitment, lay, calls, None, shape)
 }
 
-fn prove_shaped_in<T>(tr: &mut T, commitment: &[u8], lay: &Layout, calls: &[Words], region: Option<&[Vec<u64>]>, shape: Shape) -> Result<(WClaim, Times)>
+fn prove_shaped_in<T>(tr: &mut T, commitment: &[u8], lay: &Layout, calls: &[Words], region: Option<&[&[u64]]>, shape: Shape) -> Result<(WClaim, Times)>
 where
     T: ParGrind + Labeled,
 {
@@ -703,6 +713,7 @@ where
     drop(span);
     let _span = nullstar_runtime::measure::span("prime.bitz");
     let (out, bt) = bitz::prove(tr, &shape.bitz(), &lc, &bits)?;
+    nullstar_runtime::measure::note(|| format!("phase=mldsa.bitz.grind secs={:.6}", bt.grind));
     times.bitz = bt;
     times.bitz_total = t0.elapsed().as_secs_f64();
     Ok((out, times))

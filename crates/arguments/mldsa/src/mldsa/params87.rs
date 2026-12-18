@@ -55,7 +55,7 @@ pub const MSG_BYTES: usize = 0;
 pub const PRIME_LABEL: &[u8] = b"magnetar/mldsa87/prime-lane/v1";
 pub const KECCAK_LABEL: &[u8] = b"magnetar/mldsa87/keccak-gkr/v1";
 pub const BATCH_LABEL: &[u8] = b"magnetar/mldsa87/batch/v1";
-pub const F2_LABEL: &[u8] = b"magnetar/mldsa87/f2-lane/v1";
+pub const F2_LABEL: &[u8] = b"magnetar/mldsa87/f2-lane/v2";
 pub const FILTER_LABEL: &[u8] = b"magnetar/mldsa87/expand-filter/v1";
 
 /// The RustCrypto scheme the tests check the reference against, and the batch-verification guests' corpus entries.

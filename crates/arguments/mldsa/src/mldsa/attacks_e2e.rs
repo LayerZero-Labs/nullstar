@@ -495,11 +495,11 @@ fn k_cheat<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], calls:
 
 // --- F2 lane ---
 
-fn f_bind<T: Labeled + ?Sized>(tr: &mut T, commitment: &[u8], m: usize, b: usize) {
+fn f_bind<T: Labeled + ?Sized>(tr: &mut T, commitment: &[u8], m: usize, linear_log: usize, b: usize) {
     let mut v = f2lane::LABEL.to_vec();
     v.extend_from_slice(&(commitment.len() as u64).to_le_bytes());
     v.extend_from_slice(commitment);
-    for x in [CALL_LOG, m, b] {
+    for x in [CALL_LOG, m, linear_log, b] {
         v.extend_from_slice(&(x as u64).to_le_bytes());
     }
     tr.label(&v);
@@ -519,15 +519,16 @@ struct FCheat {
 /// The cheating F2 prover (a dense copy of `f2lane::prove`, same transcript).
 fn f_cheat<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], circ: &Circuit, calls: &[Vec<u64>], ch: &FCheat) -> WEval {
     let b = calls.len().trailing_zeros() as usize;
-    let m = circ.log_rows().max(6);
+    let rows = f2lane::Rows::new(circ);
+    let (m, linear_log) = rows.dimensions();
     let l = m + b;
-    f_bind(tr, commitment, m, b);
+    f_bind(tr, commitment, m, linear_log, b);
     tr.grind(grind_bits(l as u64));
     let tau = tr.challenges(l);
     let tab = |sel: fn(&super::f2::Row) -> &Lin| -> Vec<K> {
         let mut t = vec![zero(); 1 << l];
         t.par_chunks_mut(1 << m).zip(calls.par_iter()).for_each(|(o, w)| {
-            o.par_iter_mut().enumerate().take(circ.rows.len()).for_each(|(i, x)| *x = kb(sel(&circ.rows[i]).eval(w)));
+            o.par_iter_mut().enumerate().take(rows.products.len()).for_each(|(i, x)| *x = kb(sel(rows.products[i]).eval(w)));
         });
         t
     };
@@ -551,10 +552,11 @@ fn f_cheat<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], circ: 
         vc = claim * inv(eq[0]) + va * vb;
     }
     tr.send(&[va, vb, vc]);
-    tr.grind(grind_bits(2));
-    let gamma = tr.challenge();
+    tr.grind(grind_bits((linear_log + 1).max(2) as u64));
+    let mix = tr.challenges(linear_log + 2);
+    let gamma = mix[0];
     let (r_row, r_call) = r.split_at(m);
-    let (mut u, kappa) = f2lane::weights(circ, r_row, gamma);
+    let (mut u, kappa) = f2lane::weights(&rows, r_row, &mix);
     let mut run = va + gamma * vb + gamma * gamma * vc + if ch.omit_kappa { zero() } else { kappa };
     let mut wc = f2lane::fold_calls_k(calls, r_call);
     let mut rs = Vec::with_capacity(CALL_LOG);

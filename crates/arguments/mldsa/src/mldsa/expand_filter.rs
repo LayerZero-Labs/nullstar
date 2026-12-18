@@ -21,6 +21,7 @@
 //!
 //! The four claims on W ([`CLAIMS`]: rank block, accepted column, Â, samples) are opened with the lane's others.
 
+use crate::BitRow;
 use super::f2::{ACC_BASE, CALL_LOG, KECCAK_OUT_BASE, PERMS_LOG, PRIME_BASE, PRIME_LOG, RANK_BASE, SAMPLES, SAMPLES_LOG, SAMPLES_PER_ENTRY, STATE_LOG};
 use super::params as pp;
 use super::prime::{Grp, Layout};
@@ -85,7 +86,7 @@ fn bit_of(w: &[u64], x: usize) -> bool {
 }
 
 /// Σ_c eq(point, c)·W(base + x, c) for x < 2^log (base and 2^log multiples of 64).
-fn fold_calls(calls: &[Vec<u64>], base: usize, log: usize, point: &[K]) -> Vec<K> {
+fn fold_calls(calls: &[impl BitRow], base: usize, log: usize, point: &[K]) -> Vec<K> {
     assert!(base.is_multiple_of(64) && log >= 6);
     crate::binary::fold_bits(calls, base / 64, 1 << (log - 6), point)
 }
@@ -192,13 +193,13 @@ pub(crate) enum CheatR {
 }
 
 /// Prove the filter for 2^b calls' bit vectors, W bound by `commitment`.
-pub fn prove<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], calls: &[Vec<u64>]) -> Result<Claims> {
+pub fn prove<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], calls: &[impl BitRow]) -> Result<Claims> {
     prove_inner(tr, commitment, calls, None, calls.len() >= 64)
 }
 
 /// [`prove`] without the prover's own checks, R as `cheat` says (tests).
 #[cfg(test)]
-pub(crate) fn prove_cheat<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], calls: &[Vec<u64>], cheat: CheatR) -> Claims {
+pub(crate) fn prove_cheat<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], calls: &[impl BitRow], cheat: CheatR) -> Claims {
     prove_inner(tr, commitment, calls, Some(cheat), calls.len() >= 64).expect("a cheating prover does not check")
 }
 
@@ -237,7 +238,7 @@ fn sample(w: &[u64], t: usize, table: &ByteTables) -> K {
 
 fn filter_prefix<T: ProverTr + ?Sized>(
     tr: &mut T,
-    calls: &[Vec<u64>],
+    calls: &[impl BitRow],
     ee: &[K],
     ec: &[K],
     zm: &[K],
@@ -352,7 +353,7 @@ fn filter_prefix<T: ProverTr + ?Sized>(
     Ok((point, claim, rows))
 }
 
-fn prove_inner<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], calls: &[Vec<u64>], cheat: Option<Cheat>, grouped: bool) -> Result<Claims> {
+fn prove_inner<T: ProverTr + Labeled + ?Sized>(tr: &mut T, commitment: &[u8], calls: &[impl BitRow], cheat: Option<Cheat>, grouped: bool) -> Result<Claims> {
     let honest = cheat.is_none();
     let b = calls.len().trailing_zeros() as usize;
     assert_eq!(calls.len(), 1 << b);
