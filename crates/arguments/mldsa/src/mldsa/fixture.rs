@@ -10,7 +10,7 @@
 //! `out` from [`reference::verify`] and checks it against expected.json.
 //!
 //! Benchmark (the same batch as `e2e_bench --guest <dir>`):
-//! `MLDSA_FIXTURE=<dir> MLDSA_PCS=whir|flock|flock-fast cargo test --release --lib mldsa::fixture::e2e::bench -- --ignored --nocapture`
+//! `MLDSA_FIXTURE=<dir> MLDSA_PCS=whir|flock|flock-slim cargo test --release --lib mldsa::fixture::e2e::bench -- --ignored --nocapture`
 //! (comparison: docs/notes/mldsa-lane-vs-zkvm.md)
 
 use super::batch::Call;
@@ -141,16 +141,16 @@ mod e2e {
     use nullstar_pcs::Pcs;
     use std::time::Instant;
 
-    /// `MLDSA_FIXTURE=<dir> MLDSA_PCS=whir|flock|flock-fast MLDSA_REPS=1 cargo test --release --lib
+    /// `MLDSA_FIXTURE=<dir> MLDSA_PCS=whir|flock|flock-slim MLDSA_REPS=1 cargo test --release --lib
     /// mldsa::fixture::e2e::bench -- --ignored --nocapture` (peak RSS: run under `/usr/bin/time -l`).
     #[test]
     #[ignore = "benchmark"]
     fn bench() {
         match std::env::var("MLDSA_PCS").as_deref() {
             #[cfg(feature = "pcs-flock")]
-            Ok("flock") => bench_with::<nullstar_pcs_flock::flock::FlockSlim>("flock (Ligerito, slim)"),
+            Ok("flock-slim") => bench_with::<nullstar_pcs_flock::flock::FlockSlim>("flock (Ligerito, slim)"),
             #[cfg(feature = "pcs-flock")]
-            Ok("flock-fast") => bench_with::<nullstar_pcs_flock::flock::FlockFast>("flock (Ligerito, fast)"),
+            Ok("flock" | "flock-fast") | Err(_) => bench_with::<nullstar_pcs_flock::flock::DefaultFlock>("flock (Ligerito, fast)"),
             _ => bench_with::<nullstar_pcs_whir::hash::DefaultHash>("WHIR rate 1/4"),
         }
     }

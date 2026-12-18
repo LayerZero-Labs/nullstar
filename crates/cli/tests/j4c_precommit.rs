@@ -1,5 +1,5 @@
 //! J4c: the trusted-advice provider's tool (`jolt_trusted_advice`) end to end under the build's default backend
-//! (`pcs::default_backend`: `MAGNETAR_PCS`, binary WHIR when unset), through J4m's slot-local `slots::precommit` at `slots::committed_log`'s
+//! (`pcs::default_backend`: `MAGNETAR_PCS`, Flock Fast when unset and built), through J4m's slot-local `slots::precommit` at `slots::committed_log`'s
 //! size (J7.3, J10.3, J10.5):
 //! - the tool commits C_T and prints J4.3 item 7's digest of its encoding under the Jolt backend byte, which is J4s's
 //!   `statement::trusted_advice_digest`; the encoding decodes as the trusted slot under the backend's key for the

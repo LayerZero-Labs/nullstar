@@ -352,8 +352,8 @@ fn packed_v17_matches_owned_proof() {
     use crate::zkvm::prover::{assemble, inputs::ProverInputs, templates::STANDARD_PROVIDERS};
     use std::path::PathBuf;
 
-    type B = crate::pcs::flock::FlockFast;
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/mldsa87-linked-guests/mldsa87-linked-m512-4");
+    type B = crate::pcs::flock::DefaultFlock;
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/mldsa87-linked-guests/mldsa87-linked-m512-32");
     let (elf, config, fixture) = crate::zkvm::prover::inputs::load_guest(&dir, None).unwrap();
     let scratch_dir = std::env::temp_dir().join(format!("magnetar-packed-v17-{}", std::process::id()));
     let env = KeyEnv { scratch: &scratch_dir };
@@ -361,13 +361,14 @@ fn packed_v17_matches_owned_proof() {
     let json = std::fs::read(dir.join("program.json")).unwrap();
     let pre = assemble::Preprocessed::<B>::full_from_json(&elf, &json, STANDARD_PROVIDERS).unwrap();
     let (mut parts, _, _) = pre.parts_trusted(&fixture, &trusted).unwrap();
+    assert_eq!(parts.key.mldsa_lane().unwrap().b, 5);
     let params = B::params(&parts.slots.pcs).unwrap();
     let pk = B::prover_key(&params, &env).unwrap();
     let vk = B::verifier_key(&params, &env).unwrap();
     let run = |parts: &ProverInputs, g| {
-        prove::<B>(&pk, &parts.public(), &parts.witness(), g, vec![trusted.pre(&env).unwrap()]).unwrap().0
+        prove::<B>(&pk, &parts.public(), &parts.witness(), g, vec![trusted.pre(&env).unwrap()]).unwrap()
     };
-    let owned = run(&parts, parts.witness().slots.words.clone());
+    let (owned, _) = run(&parts, parts.witness().slots.words.clone());
     let g = parts.take_g();
     #[cfg(target_endian = "little")]
     {
@@ -375,9 +376,17 @@ fn packed_v17_matches_owned_proof() {
         assert!(wit.w_words().is_empty());
         assert!(lane.prove_with_trace(wit, &[0; 64], &parts.slots.g, &[]).is_err());
     }
-    let packed = run(&parts, g);
+    let (mut packed, sizes) = run(&parts, g);
     assert_eq!(packed, owned);
-    verify_unadmitted::<B>(&vk, &parts.public(), Some(&trusted.encoding), &packed).unwrap();
+    let verify = |proof: &[u8]| verify_unadmitted::<B>(&vk, &parts.public(), Some(&trusted.encoding), proof);
+    verify(&packed).unwrap();
+    // The ML-DSA section precedes the main transcript. Check both sides of that boundary.
+    assert!(sizes.mldsa_lane > 8 && sizes.opening > 0);
+    for i in [sizes.lanes() - 1, packed.len() - 1] {
+        packed[i] ^= 1;
+        assert!(verify(&packed).is_err());
+        packed[i] ^= 1;
+    }
 }
 
 #[cfg(all(test, all_pcs))]
@@ -1442,7 +1451,7 @@ mod tests {
         }
     }
 
-    /// `MLDSA_LINKED_N="1 4 32 128" MLDSA_REPS=3 MLDSA_PCS=whir|flock|akita cargo test --release --lib
+    /// `MLDSA_LINKED_N="1 4 32 128" MLDSA_REPS=3 MLDSA_PCS=whir|flock|flock-slim|akita cargo test --release --lib
     /// mldsa_linked_bench -- --ignored --nocapture`
     #[test]
     #[ignore = "benchmark"]
@@ -1461,7 +1470,8 @@ mod tests {
         };
         for n in ns {
             match std::env::var("MLDSA_PCS").as_deref() {
-                Ok("flock") => linked_guest::<crate::pcs::flock::FlockSlim>(set, n, reps),
+                Ok("flock" | "flock-fast") | Err(_) => linked_guest::<crate::pcs::flock::DefaultFlock>(set, n, reps),
+                Ok("flock-slim") => linked_guest::<crate::pcs::flock::FlockSlim>(set, n, reps),
                 Ok("akita") => linked_guest::<crate::pcs::Akita>(set, n, reps),
                 _ => linked_guest::<crate::pcs::hash::DefaultHash>(set, n, reps),
             };

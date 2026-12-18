@@ -4,8 +4,8 @@
 
 pub mod whir;
 
-/// Binary WHIR's backend at rate 1/4: what `BackendId::BinaryWhir` dispatches to (magnetar's default
-/// backend). Rate 1/16 ([`whir::Sixteenth`]) and per-role rates ([`PerRoleHash`])
+/// Binary WHIR's backend at rate 1/4: what `BackendId::BinaryWhir` dispatches to.
+/// Rate 1/16 ([`whir::Sixteenth`]) and per-role rates ([`PerRoleHash`])
 /// are proved by naming their types.
 pub type DefaultHash = whir::BinaryWhir<whir::Quarter>;
 

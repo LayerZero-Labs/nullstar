@@ -312,19 +312,20 @@ mod tests {
     }
 
     fn w_eval(calls: &[Vec<u64>], p: &[K]) -> K {
-        let e = eq_table_par(p);
-        let mut acc = zero();
-        for (c, w) in calls.iter().enumerate() {
-            for (wi, &x) in w.iter().enumerate() {
-                let mut x = x;
-                while x != 0 {
-                    let j = x.trailing_zeros() as usize;
-                    acc += e[(c << CALL_LOG) + wi * 64 + j];
-                    x &= x - 1;
-                }
+        // Split at a word boundary to avoid a 2^25-entry table for eight calls.
+        let hi = eq_table_par(&p[6..]);
+        let lo = eq_table_par(&p[..6]);
+        assert_eq!(hi.len(), calls.len() << (CALL_LOG - 6));
+        let mut got = zero();
+        for (&word, h) in calls.iter().flatten().zip(hi) {
+            if h == zero() { continue; }
+            let mut x = word;
+            while x != 0 {
+                got += h * lo[x.trailing_zeros() as usize];
+                x &= x - 1;
             }
         }
-        acc
+        got
     }
 
     #[test]
@@ -430,6 +431,26 @@ mod tests {
     }
 
     #[test]
+    fn linked_output_must_match_the_committed_bits() {
+        if super::super::params::SET_ID != 87 || super::super::params::MSG_BYTES != 512 { return; }
+        let com = b"linked output binding";
+        for b in [2, 3] {
+            let mut cs = calls(1 << b, 0x87);
+            let mut tr = jt::prover(com);
+            prove_prepared(&mut tr, com, prepare(&cs), Prover::Fast, Chi::Paired).unwrap();
+            let mut v = jt::verifier(com, tr.narg());
+            let claims = verify_with_chi(&mut v, com, b, Chi::Paired).unwrap();
+            v.finish().unwrap();
+            assert_eq!(w_eval(&cs, &claims.out_point), claims.out_value);
+            cs[0][KECCAK_OUT_BASE / 64] ^= 1;
+            assert_ne!(w_eval(&cs, &claims.out_point), claims.out_value);
+            assert!(prove_prepared(&mut jt::prover(com), com, prepare(&cs), Prover::Fast, Chi::Paired).is_err());
+            let mut wrong_shape = jt::verifier(com, tr.narg());
+            assert!(verify_with_chi(&mut wrong_shape, com, 5 - b, Chi::Paired).is_err());
+        }
+    }
+
+    #[test]
     fn packed_endpoints_match_committed_bits() {
         if super::super::params::SET_ID != 87 || super::super::params::MSG_BYTES != 512 { return; }
         let cs = calls(8, 0xe871);
@@ -440,21 +461,23 @@ mod tests {
         let mut v = jt::verifier(com, &proof);
         assert_eq!(verify_with_chi(&mut v, com, 3, Chi::Paired).unwrap(), out);
         v.finish().unwrap();
-        // Independent bit-by-bit opening, without a table of 2^25 weights.
-        for (p, want) in [(&out.out_point, out.out_value), (&out.in_point, out.in_value)]
-            .into_iter().chain(out.more.iter().map(|(p, v)| (p, *v))) {
-            let hi = eq_table_par(&p[6..]);
-            let lo = eq_table_par(&p[..6]);
-            let mut got = zero();
-            for (w, h) in cs.iter().flatten().zip(hi) {
-                if h == zero() { continue; }
-                let mut x = *w;
-                while x != 0 {
-                    got += h * lo[x.trailing_zeros() as usize];
-                    x &= x - 1;
-                }
+        assert_eq!(w_eval(&cs, &out.out_point), out.out_value);
+        assert_eq!(w_eval(&cs, &out.in_point), out.in_value);
+        for (p, value) in &out.more {
+            assert_eq!(w_eval(&cs, p), *value);
+        }
+        let pad = 2 * (KECCAK_GKR.len() - 1 + KECCAK_ZERO.len());
+        assert_eq!(out.more.len(), pad + 3);
+        // Flip one bit in each unused lane in the last call. Exactly one
+        // of the verifier's three padding openings must see it.
+        let mut changed = cs.clone();
+        for (lane, block) in (25..32).zip([0, 1, 1, 2, 2, 2, 2]) {
+            let word = KECCAK_OUT_BASE / 64 + lane;
+            changed[7][word] ^= 1 << 63;
+            for (i, (point, value)) in out.more[pad..].iter().enumerate() {
+                assert_eq!(w_eval(&changed, point) != *value, i == block, "padding lane {lane}");
             }
-            assert_eq!(got, want);
+            changed[7][word] ^= 1 << 63;
         }
         assert!(verify(&mut jt::verifier(com, &proof), com, 3).is_err());
         for i in [0, 79, proof.len() / 2, proof.len() - 1] {

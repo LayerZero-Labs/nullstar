@@ -466,16 +466,16 @@ mod e2e {
         assert!(prove::<DefaultHash>(&forged, &circ, &fbits, &fwords).is_err());
     }
 
-    /// `MLDSA_E2E_LOGS="0 1 2 3" MLDSA_PCS=whir|flock|flock-fast cargo test --release --lib mldsa::batch::e2e::bench
+    /// `MLDSA_E2E_LOGS="0 1 2 3" MLDSA_PCS=whir|flock|flock-slim cargo test --release --lib mldsa::batch::e2e::bench
     /// -- --ignored --nocapture`
     #[test]
     #[ignore = "benchmark"]
     fn bench() {
         match std::env::var("MLDSA_PCS").as_deref() {
             #[cfg(feature = "pcs-flock")]
-            Ok("flock") => bench_with::<nullstar_pcs_flock::flock::FlockSlim>("flock (Ligerito, slim)"),
+            Ok("flock-slim") => bench_with::<nullstar_pcs_flock::flock::FlockSlim>("flock (Ligerito, slim)"),
             #[cfg(feature = "pcs-flock")]
-            Ok("flock-fast") => bench_with::<nullstar_pcs_flock::flock::FlockFast>("flock (Ligerito, fast)"),
+            Ok("flock" | "flock-fast") | Err(_) => bench_with::<nullstar_pcs_flock::flock::DefaultFlock>("flock (Ligerito, fast)"),
             _ => bench_with::<DefaultHash>("WHIR rate 1/4"),
         }
     }

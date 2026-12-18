@@ -1,5 +1,5 @@
 //! I1-18: corpus e2e, step 2 (J4 plan §3.6, §5.3 items 1 and 2, §5.4 stage 2): the Jolt examples, proved and verified
-//! end to end under the default backend (`pcs::default_backend`: `MAGNETAR_PCS`, binary WHIR when unset).
+//! end to end under the default backend (`pcs::default_backend`: `MAGNETAR_PCS`, Flock Fast when unset and built).
 //!
 //! For one corpus entry (a guest directory with `program.elf` and `program.json`, a fixture directory or none; J4h's
 //! manifest format) the driver runs
@@ -398,7 +398,7 @@ struct Faults {
     narg: bool,
 }
 
-/// Runs one corpus entry (see the module doc) under the default backend (`MAGNETAR_PCS`, binary WHIR when unset;
+/// Runs one corpus entry (see the module doc) under the default backend (`MAGNETAR_PCS`, Flock Fast when unset and built;
 /// binary WHIR under the rate set of `MAGNETAR_WHIR_RATES`).
 fn drive(name: &str, guest: &Path, fixture_dir: Option<&Path>, scratch: &Path, faults: Faults) -> Value {
     let choice = magnetar::pcs::choose(None).and_then(|id| Ok((id, magnetar::pcs::whir_rates()?)));

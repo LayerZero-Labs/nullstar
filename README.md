@@ -108,6 +108,11 @@ binary WHIR, then Akita); naming a backend the build leaves out is an error. A p
 trusted advice at rate 1/16, the trace at rate 1/4: smaller proofs when a slot is precommitted). Prover and verifier
 must use the same set.
 
+The default changes the proof profile. Backend byte 2 and `MAGNETAR_PCS=flock` now select Fast.
+For existing Slim keys and proofs, select the Rust type `FlockSlim` explicitly. Regenerate keys for
+changed lane transcripts. Flock supports 2^15 through 2^31 carriers. For a 2^32-carrier layout,
+set `MAGNETAR_PCS=whir` before key generation and proving. The prover does not switch a key to another backend.
+
 | Backend | Kind | Notes |
 |---|---|---|
 | **Binary WHIR** | hash-based (Keccak-256 Merkle), Reed–Solomon proximity over binary fields | Plonky3's binary WHIR, vendored with local changes; rate 1/4 by default; optional per-role rates (the precommitted program and trusted-advice slots at rate 1/16, the trace at rate 1/4; `MAGNETAR_WHIR_RATES=per-role`, `pcs::hash::PerRoleHash`). Rate 1/16 for every slot is not selectable with `MAGNETAR_WHIR_RATES`: only the Rust type `pcs::hash::whir::BinaryWhir<Sixteenth>` and `e2e_bench --pcs whir16` use it ([note](docs/notes/binary-whir-backend.md)) |
