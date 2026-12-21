@@ -47,14 +47,19 @@ fn log_d(d: usize) -> usize {
     d.next_power_of_two().trailing_zeros() as usize
 }
 
+/// Order merged roots by decreasing padded depth for lockstep proving and verification.
+/// The stable sort preserves transcript order at equal depths, including load before store.
+pub fn deepest_first(mut roots: Vec<EqAddrClaim>) -> Vec<EqAddrClaim> {
+    roots.sort_by_key(|c| std::cmp::Reverse(log_d(c.bits.len())));
+    roots
+}
+
 /// Merge the memory address claims, then prove their trees in lockstep.
 /// Preparing the ordered bit lists once lets the merge, layers and leaf
-/// openings read exactly the same address sequences. Sorting is stable, as
-/// in the verifier (load and store can finish at the same depth).
+/// openings read exactly the same address sequences.
 pub fn prove_memory<P: ProverTr>(tr: &mut P, planes: &Planes, map: &ColumnMap, claims: &[EqAddrClaim]) -> Result<Vec<Claim>> {
     let plan = Blocks::gather(planes, claims).unwrap_or_default();
-    let mut roots = merge::merge_prepared(tr, planes, claims, &plan)?;
-    roots.sort_by_key(|c| std::cmp::Reverse(c.bits.len().next_power_of_two()));
+    let roots = deepest_first(merge::merge_prepared(tr, planes, claims, &plan)?);
     prove_with_leaves(tr, planes, map, &roots, None, None, &plan)
 }
 

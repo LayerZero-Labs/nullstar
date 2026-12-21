@@ -1,7 +1,6 @@
 use super::*;
 use nullstar_circuit::claims::{Poly, Segment};
 use nullstar_testkit::prove_verify;
-use std::cmp::Reverse;
 
 // Evaluate the equality at every cycle before interpolating. Split the
 // address so even a full 32-bit claim only needs two 16-bit tables.
@@ -12,6 +11,15 @@ fn claim(planes: &Planes, bits: &[usize], rho: Vec<K>, point: Vec<K>) -> EqAddrC
     let values: Vec<_> = addresses(planes, bits).into_iter().map(|a| lo[a as usize & (lo.len() - 1)] * hi[(a as usize) >> split]).collect();
     let value = mle(&values, &point);
     EqAddrClaim { bits: bits.to_vec(), rho, point, value }
+}
+
+#[test]
+fn deepest_first_preserves_input_order_at_equal_padded_depth() {
+    let mut rng = TestRng(0x5eed);
+    let roots = [3, 6, 4, 17, 3].map(|d| EqAddrClaim { bits: (0..d).collect(), rho: rng.ks(d), point: rng.ks(8), value: zero() });
+    let [load, shift, four_bits, ram, store] = roots.clone();
+    // Both three-bit roots and the four-bit root have depth two.
+    assert_eq!(deepest_first(roots.into()), [ram, shift, load, four_bits, store]);
 }
 
 #[test]
@@ -71,13 +79,11 @@ fn memory_trees_match_the_original_merge_and_tree_proofs() {
                     if memory {
                         return prove_memory(tr, &planes, &map, &claims);
                     }
-                    let mut roots = merge_prove(tr, &planes, &claims)?;
-                    roots.sort_by_key(|c| Reverse(c.bits.len().next_power_of_two()));
+                    let roots = deepest_first(merge_prove(tr, &planes, &claims)?);
                     prove(tr, &planes, &map, &roots)
                 },
                 |tr| {
-                    let mut roots = merge_verify(tr, &claims)?;
-                    roots.sort_by_key(|c| Reverse(c.bits.len().next_power_of_two()));
+                    let roots = deepest_first(merge_verify(tr, &claims)?);
                     verify(tr, &map, &roots)
                 },
             );
