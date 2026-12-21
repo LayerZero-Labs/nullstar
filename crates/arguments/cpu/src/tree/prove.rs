@@ -3,6 +3,8 @@
 
 use super::*;
 
+mod projected;
+
 /// One tree's state inside a layer.
 pub(super) struct TreeLayer {
     /// Per-cycle addresses; empty once the pair indices hold all a batch of small alphabets needs.
@@ -85,7 +87,7 @@ pub(super) fn stored_depth(m: usize, kind: Tables) -> usize {
 
 /// Prove the layers in lockstep, sending each shared leaf value once.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn prove_with_leaves<P: ProverTr>(tr: &mut P, planes: &Planes, map: &ColumnMap, claims: &[EqAddrClaim], addrs: Option<Vec<Vec<u32>>>, root: Option<&RootWeight>) -> Result<Vec<Claim>> {
+pub(super) fn prove_with_leaves<P: ProverTr>(tr: &mut P, planes: &Planes, map: &ColumnMap, claims: &[EqAddrClaim], addrs: Option<Vec<Vec<u32>>>, root: Option<&RootWeight>, plan: &Plan) -> Result<Vec<Claim>> {
     // Lockstep (README 5.9.1): trees of different depths, deepest first; equal depths are one tree group.
     let (dds, n) = check_lockstep(claims)?;
     let dd_log = dds[0];
@@ -97,15 +99,23 @@ pub(super) fn prove_with_leaves<P: ProverTr>(tr: &mut P, planes: &Planes, map: &
     // their (r0, r1)-bound tables).
     let tail = planes.tail_chunks();
     let tails = Tails { pairs: 32 * tail.start..32 * tail.end, quads: 16 * tail.start..16 * tail.end };
-    let mut trees = tree_layers(planes, claims, addrs, root.is_none());
-    let grouped = address_groups(&trees, claims, &dds);
+    let (mut trees, grouped, blocks) = if plan.is_empty() {
+        let trees = tree_layers(planes, claims, addrs, root.is_none());
+        let grouped = address_groups(&trees, claims, &dds);
+        (trees, grouped, Vec::new())
+    } else {
+        let trees = claims.iter().map(|c| TreeLayer {
+            addr: Vec::new(), pairs: None, rho: c.rho.clone(), d: c.bits.len(), point: c.point.clone(), claim: c.value,
+        }).collect();
+        (trees, Vec::new(), claims.iter().map(|c| &plan[&c.bits]).collect())
+    };
     let mut bufs: (Vec<u128>, Vec<u128>) = (Vec::new(), Vec::new());
     let mut out = Vec::new();
     for s_step in 0..dd_log {
         // The trees that finished at the previous step open their leaves first (right after their last σ).
         let done = finished(&dds, s_step);
         if !done.is_empty() {
-            open_leaves(tr, planes, map, &trees[done.clone()], &claims[done.clone()], s_step, &mut out);
+            open_leaves(tr, planes, map, &trees[done.clone()], &claims[done.clone()], plan, &mut out);
         }
         // Every active tree (a prefix) is s_step layers below its root: s_step index variables, n cycle variables.
         let trees = &mut trees[..done.start];
@@ -120,7 +130,8 @@ pub(super) fn prove_with_leaves<P: ProverTr>(tr: &mut P, planes: &Planes, map: &
             weighted_root_layer(tr, &mut trees[0], &child_tabs[0], cw[0], w, gamma[0], n)?;
             continue;
         }
-        let layer = Layer { trees, ivars: s_step, n, tails: &tails, cw, child_tabs, weighted: root.is_some() };
+        let blocks = if blocks.is_empty() { &[][..] } else { &blocks[..trees.len()] };
+        let layer = Layer { trees, blocks, ivars: s_step, n, tails: &tails, cw, child_tabs, weighted: root.is_some() };
         let (msg, r_pre) = layer.prove(tr, &gamma, &grouped, &mut bufs)?;
         // Children values: left/right at (r'_i, r'_u).
         tr.send(&msg);
@@ -133,7 +144,7 @@ pub(super) fn prove_with_leaves<P: ProverTr>(tr: &mut P, planes: &Planes, map: &
     }
     // The deepest trees finish at the last step.
     let done = finished(&dds, dd_log);
-    open_leaves(tr, planes, map, &trees[done.clone()], &claims[done.clone()], dd_log, &mut out);
+    open_leaves(tr, planes, map, &trees[done.clone()], &claims[done.clone()], plan, &mut out);
     for tl in trees {
         nullstar_runtime::pool::give(tl.addr);
         if let Some(pairs) = tl.pairs {
@@ -218,6 +229,8 @@ fn weighted_root_layer<P: ProverTr>(tr: &mut P, tl: &mut TreeLayer, child_tabs: 
 /// tree over (i, u), whose tables are the tree's children (2 ti, 2 ti + 1) at the addresses.
 struct Layer<'a> {
     trees: &'a [TreeLayer],
+    /// One entry per active tree on the prepared memory path, empty elsewhere.
+    blocks: &'a [&'a Blocks],
     ivars: usize,
     n: usize,
     tails: &'a Tails,
@@ -235,7 +248,13 @@ impl Layer<'_> {
         let (trees, ivars) = (self.trees, self.ivars);
         let sp = nullstar_runtime::measure::span("tree.irounds");
         let small = trees.iter().all(|tl| tl.small());
-        let hists = self.hists(grouped, small);
+        let masses = projected::masses(self);
+        let hists = if self.blocks.is_empty() {
+            self.hists(grouped, small)
+        } else {
+            (ivars > 0).then(|| self.blocks.iter().zip(&masses).zip(trees)
+                .map(|((b, m), t)| b.hist(&t.point[ivars..], m)).collect())
+        };
         let mut insts: Vec<nullstar_sumcheck::ProductInst> = trees
             .iter()
             .enumerate()
@@ -247,6 +266,9 @@ impl Layer<'_> {
             r_pre.push(gruen_round(tr, &mut insts, j, &q, G_ROUND)?);
         }
         drop(sp);
+        if !self.blocks.is_empty() {
+            return self.block_rounds(tr, insts, bufs, r_pre, masses);
+        }
         let sp = nullstar_runtime::measure::span("tree.uround0");
         // --- bind i: L(u) = sum_i eq(r'_i, i) V(2i, u) and R alike, as lookups on the address.
         let e = eq_table(&r_pre);
@@ -471,12 +493,18 @@ impl Layer<'_> {
 }
 
 /// All trees finishing at this depth use the same cycle point. Evaluate each distinct column list once.
-fn open_leaves<P: ProverTr>(tr: &mut P, planes: &Planes, map: &ColumnMap, trees: &[TreeLayer], claims: &[EqAddrClaim], depth: usize, out: &mut Vec<Claim>) {
+fn open_leaves<P: ProverTr>(tr: &mut P, planes: &Planes, map: &ColumnMap, trees: &[TreeLayer], claims: &[EqAddrClaim], plan: &Plan, out: &mut Vec<Claim>) {
+    let _sp = nullstar_runtime::measure::span("tree.leaves");
+    let depth = log_d(claims[0].bits.len());
     let cycle = &trees[0].point[depth..];
     debug_assert!(trees.iter().all(|t| &t.point[depth..] == cycle));
     let groups = leaf_groups(claims);
     let items: Vec<_> = groups.iter().map(|g| (claims[g[0]].bits.as_slice(), cycle)).collect();
-    let values = nullstar_spartan::kernels::columns_at_many(planes, &items);
+    let values = if plan.is_empty() {
+        nullstar_spartan::kernels::columns_at_many(planes, &items)
+    } else {
+        items.iter().map(|&(bits, point)| plan[bits].leaves(point, bits.len())).collect()
+    };
     for ((bits, _), vals) in items.into_iter().zip(values) {
         tr.send(&vals);
         out.extend(bits.iter().zip(vals).map(|(&z, v)| map.column_claim(z, cycle, v)));
