@@ -23,6 +23,7 @@ mod bitwise;
 mod grid;
 mod joint;
 mod layer;
+mod operands;
 
 pub use bitwise::{prove_bitwise, verify_bitwise};
 pub use joint::{prove_broadcast_joint, verify_broadcast_joint, ChannelTr, JointOut};
@@ -156,6 +157,7 @@ struct Slot {
 struct Layout {
     lanes: Vec<Vec<Form>>,
     guards: Vec<Form>,
+    operands: Option<operands::Operands>,
     /// The plan that rebuilds the forms' columns of compact planes, made on the first load from the
     /// planes it loads (a layout serves one planes: `chunk_plan` refuses the plan on any other).
     plan: std::sync::OnceLock<Option<nullstar_witness::Plan>>,
@@ -165,6 +167,12 @@ impl Layout {
     fn place(&mut self, forms: &[Form]) -> Slot {
         let used = forms.len();
         assert!(used <= 64);
+        // Distinct guards may select exactly the same source word.
+        if used == 64 {
+            if let Some(lane) = self.lanes.iter().position(|l| l == forms) {
+                return Slot { lane, off: 0, used };
+            }
+        }
         let lane = match self.lanes.iter().position(|l| l.len() + used <= 64) {
             Some(l) => l,
             None => {
@@ -208,10 +216,18 @@ impl Chunk {
             planes.plan(&cols)
         });
         let cw = planes.chunk_plan(w, plan.as_ref(), self.buf.get_or_insert_with(|| planes.buf()));
-        for (m, forms) in self.lanes.iter_mut().zip(&layout.lanes) {
+        for (i, (m, forms)) in self.lanes.iter_mut().zip(&layout.lanes).enumerate() {
             *m = [0; 64];
-            for (k, f) in forms.iter().enumerate() {
-                m[k] = form_word(cw, f);
+            if let Some(starts) = layout.operands.as_ref().and_then(|op| op.runs[i].as_ref()) {
+                for &start in starts {
+                    for (dst, &word) in m.iter_mut().zip(&cw[start..start + forms.len()]) {
+                        *dst ^= word;
+                    }
+                }
+            } else {
+                for (k, f) in forms.iter().enumerate() {
+                    m[k] = form_word(cw, f);
+                }
             }
             nullstar_witness::transpose64(m);
         }
@@ -529,6 +545,9 @@ fn broadcast_rounds<P: ProverTr + ?Sized>(tr: &mut P, planes: &Planes, blocks: &
     let (rs0, claim_after, pi_after): (Vec<K>, Vec<K>, Vec<K>) = match grid_depth(n, width) {
         Some(l) => {
             let _sp = nullstar_runtime::measure::span("dl.broadcast.grid");
+            if l == 3 && blocks.iter().any(|b| b.seg == Segment::Xa) {
+                layout.operands = operands::Operands::new(&layout, &sources);
+            }
             grid_rounds(tr, planes, &layout, &sources, &slot_l, &slot_o, width, &points, &claim_p, l, &tail)?
         }
         None => {
@@ -590,18 +609,7 @@ fn broadcast_rounds<P: ProverTr + ?Sized>(tr: &mut P, planes: &Planes, blocks: &
             (vec![r0], claims, points.iter().map(|r| eq1(r[0], r0)).collect())
         }
     };
-    let r0 = rs0[0];
     let pr = nullstar_runtime::measure::span("dl.broadcast.rounds");
-    // Tables bound at r0: L(r0) = W . S(u0) + r0 W . (S(u0) + S(u1)) = ((1 + r0) W) . S(u0) +
-    // (r0 W) . S(u1), so one paired lookup per source gives the bound value without a product.
-    let scaled = |f: K| -> Vec<Vec<Vec<K>>> { sources.iter().map(|(_, outs)| outs.iter().map(|(_, w)| w.iter().map(|&x| f * x).collect()).collect()).collect() };
-    let (w_even, w_odd) = (scaled(one() + r0), scaled(r0));
-    let items = |ws: &[Vec<Vec<K>>]| -> Vec<Pack> {
-        let items: Vec<(usize, Vec<(usize, &[K])>)> =
-            sources.iter().zip(ws).map(|((sl, outs), w)| (sl.used, outs.iter().zip(w).map(|((o, _), w)| (*o, &w[..])).collect())).collect();
-        Pack::build(&items, 2)
-    };
-    let (packs_even, packs_odd) = (items(&w_even), items(&w_odd));
     let insts: Vec<nullstar_sumcheck::ProductInst> = (0..np)
         .map(|p| nullstar_sumcheck::ProductInst {
             tau: points[p].clone(),
@@ -613,6 +621,29 @@ fn broadcast_rounds<P: ProverTr + ?Sized>(tr: &mut P, planes: &Planes, blocks: &
         })
         .collect();
     let mut rr = rs0.clone();
+    if let Some(op) = &layout.operands {
+        let prod = nullstar_runtime::measure::span("dl.broadcast.produce");
+        // Three low variables are already bound. Each 64-cycle tail
+        // chunk now covers eight positions of the ordinary product batch.
+        let rows = op.rows(planes, &layout, &rs0, width);
+        let mut batch = nullstar_sumcheck::ProductBatch::produce(
+            width, n - 3, insts, 3, (Vec::new(), Vec::new()), rows, 8 * tail.start..8 * tail.end,
+        );
+        drop(prod);
+        rr.extend(batch.prove_rounds(tr, G_ROUND)?);
+        return Ok(rr);
+    }
+    let r0 = rs0[0];
+    // Tables bound at r0: L(r0) = W . S(u0) + r0 W . (S(u0) + S(u1)) = ((1 + r0) W) . S(u0) +
+    // (r0 W) . S(u1), so one paired lookup per source gives the bound value without a product.
+    let scaled = |f: K| -> Vec<Vec<Vec<K>>> { sources.iter().map(|(_, outs)| outs.iter().map(|(_, w)| w.iter().map(|&x| f * x).collect()).collect()).collect() };
+    let (w_even, w_odd) = (scaled(one() + r0), scaled(r0));
+    let items = |ws: &[Vec<Vec<K>>]| -> Vec<Pack> {
+        let items: Vec<(usize, Vec<(usize, &[K])>)> =
+            sources.iter().zip(ws).map(|((sl, outs), w)| (sl.used, outs.iter().zip(w).map(|((o, _), w)| (*o, &w[..])).collect())).collect();
+        Pack::build(&items, 2)
+    };
+    let (packs_even, packs_odd) = (items(&w_even), items(&w_odd));
     if n > 1 {
         let (r0_raw, one_r0) = (r0.to_raw(), (one() + r0).to_raw());
         let _prod = nullstar_runtime::measure::span("dl.broadcast.produce");

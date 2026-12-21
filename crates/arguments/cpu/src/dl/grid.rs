@@ -76,6 +76,22 @@ impl PatternSums {
         }
     }
 
+    /// Two outputs share one source and hence one guard pattern. Each source
+    /// indexes its own 256 patterns directly. Allocate only the live pairs
+    /// and keep the usual (slot, pattern) keys for the common grid expansion.
+    #[inline]
+    fn pair(&mut self, end: &mut usize, slots: [usize; 2], pattern: u8) -> &mut [Wide; 16] {
+        debug_assert_eq!(self.width, 8);
+        if *end == 0 {
+            for s in slots {
+                self.patterns.push(((s as u64) << 32) | u64::from(pattern));
+            }
+            self.sums.extend_from_slice(&[Wide::zero(); 16]);
+            *end = self.sums.len();
+        }
+        (&mut self.sums[*end - 16..*end]).try_into().unwrap()
+    }
+
     fn grow(&mut self) {
         let size = 2 * self.keys.len();
         self.keys = vec![0; size];
@@ -115,7 +131,11 @@ fn grid_moments(
     let (np, l, size) = (points.len(), grid.l, grid.points());
     let bw = 1usize << l;
     let n = points[0].len();
-    let task = n.min(nullstar_spartan::kernels::TASK_BITS);
+    // Larger tasks amortize the operand pattern expansion and scratch. Keep
+    // the smaller grain if padding or a short trace would starve the pool.
+    const OPERAND_BITS: usize = 14;
+    let enough = planes.words - tail.len() >= 4 * rayon::current_num_threads() * (1 << (OPERAND_BITS - 6));
+    let task = n.min(if layout.operands.is_some() && enough { OPERAND_BITS } else { nullstar_spartan::kernels::TASK_BITS });
     let lo: Vec<Vec<K>> = points.iter().map(|r| eq_table(&r[l..task])).collect();
     let hi: Vec<Vec<K>> = points.iter().map(|r| nullstar_polynomial::eq::eq_table_par(&r[task..])).collect();
     let chunks = 1usize << (task - 6);
@@ -161,12 +181,43 @@ fn grid_moments(
         .into_par_iter()
         .map(|h| {
             let mut ch = Chunk::new(layout);
-            let mut vals = vec![zero(); nv * 64];
+            let mut indices = vec![[0usize; 256]; layout.operands.as_ref().map_or(0, |op| op.words.len())];
+            let mut vals = if layout.operands.is_some() { Vec::new() } else { vec![zero(); nv * 64] };
             let mut buckets = PatternSums::new(bw);
             let mut lin = vec![Wide::zero(); np * bw];
             let mut ws = vec![Mul::new(zero()); np];
             for c in 0..chunks {
                 ch.load(layout, planes, h * chunks + c);
+                if let Some(op) = &layout.operands {
+                    for ((word, guard), ids) in op.words.iter().zip(&source_guard).zip(&mut indices) {
+                        // A linear part is a product with the constant guard 1:
+                        // one on Boolean points and zero at any infinity.
+                        let bits = guard.map_or(u64::MAX, |g| ch.guards[g]);
+                        if bits == 0 {
+                            continue;
+                        }
+                        let slot = word.slot;
+                        let lane = &ch.lanes[slot.lane];
+                        let mask = u64::MAX >> (64 - slot.used);
+                        for (blk, pattern) in bits.to_le_bytes().into_iter().enumerate() {
+                            if pattern == 0 {
+                                continue;
+                            }
+                            let sums = buckets.pair(&mut ids[pattern as usize], word.outs.map(|s| s - ng), pattern);
+                            let weights = word.outs.map(|s| Mul::new(lo[slot_info[s].0][c * 8 + blk]));
+                            for (i, &raw) in lane[8 * blk..8 * blk + 8].iter().enumerate() {
+                                let x = (raw >> slot.off) & mask;
+                                if x == 0 {
+                                    continue;
+                                }
+                                let v = word.sums(x);
+                                sums[i].madd(&weights[0], v[0]);
+                                sums[i + 8].madd(&weights[1], v[1]);
+                            }
+                        }
+                    }
+                    continue;
+                }
                 for blk in 0..per_chunk {
                     block_values(&ch, blk << l, &mut vals[blk * nv * bw..(blk + 1) * nv * bw]);
                 }
