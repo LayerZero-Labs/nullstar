@@ -19,6 +19,7 @@ use nullstar_witness::Planes;
 use rayon::prelude::*;
 
 mod addr;
+mod blocks;
 mod hist;
 mod merge;
 mod prove;
@@ -29,6 +30,7 @@ mod verify;
 pub use addr::addresses;
 pub use merge::{merge_prove, merge_verify};
 use addr::*;
+use blocks::{Blocks, Plan};
 use hist::*;
 use prove::*;
 use root::*;
@@ -45,9 +47,20 @@ fn log_d(d: usize) -> usize {
     d.next_power_of_two().trailing_zeros() as usize
 }
 
+/// Merge the memory address claims, then prove their trees in lockstep.
+/// Preparing the ordered bit lists once lets the merge, layers and leaf
+/// openings read exactly the same address sequences. Sorting is stable, as
+/// in the verifier (load and store can finish at the same depth).
+pub fn prove_memory<P: ProverTr>(tr: &mut P, planes: &Planes, map: &ColumnMap, claims: &[EqAddrClaim]) -> Result<Vec<Claim>> {
+    let plan = Blocks::gather(planes, claims).unwrap_or_default();
+    let mut roots = merge::merge_prepared(tr, planes, claims, &plan)?;
+    roots.sort_by_key(|c| std::cmp::Reverse(c.bits.len().next_power_of_two()));
+    prove_with_leaves(tr, planes, map, &roots, None, None, &plan)
+}
+
 /// Prove trees with the same cycle dimension in non-increasing order of depth.
 pub fn prove<P: ProverTr>(tr: &mut P, planes: &Planes, map: &ColumnMap, claims: &[EqAddrClaim]) -> Result<Vec<Claim>> {
-    prove_with_leaves(tr, planes, map, claims, None, None)
+    prove_with_leaves(tr, planes, map, claims, None, None, &Plan::new())
 }
 
 /// A general row weight of a tree's root layer (R6): W(u) = Σ_k s_k eq(p_k, u) + c on u ∈ {0,1}^n,
@@ -106,7 +119,7 @@ impl WeightedAddrClaim {
 /// sumcheck of Σ_u γ W(u) V(0, u) V(1, u) over the n row variables; the layers below are as in
 /// [`prove`].
 pub fn prove_weighted<P: ProverTr>(tr: &mut P, planes: &Planes, map: &ColumnMap, claim: &WeightedAddrClaim) -> Result<Vec<Claim>> {
-    prove_with_leaves(tr, planes, map, &[claim.as_tree_claim()], None, Some(&claim.weight))
+    prove_with_leaves(tr, planes, map, &[claim.as_tree_claim()], None, Some(&claim.weight), &Plan::new())
 }
 
 /// Verify [`prove_weighted`].
@@ -122,7 +135,7 @@ pub fn verify_weighted<V: VerifierTr>(tr: &mut V, map: &ColumnMap, claim: &Weigh
 pub fn prove_at<P: ProverTr>(tr: &mut P, planes: &Planes, map: &ColumnMap, claims: &[EqAddrClaim], addrs: Vec<Vec<u32>>) -> Result<Vec<Claim>> {
     assert_eq!(addrs.len(), claims.len(), "one address vector per tree");
     debug_assert!(addrs.iter().zip(claims).all(|(a, c)| *a == addresses(planes, &c.bits)), "addresses of the claims' bits");
-    prove_with_leaves(tr, planes, map, claims, Some(addrs), None)
+    prove_with_leaves(tr, planes, map, claims, Some(addrs), None, &Plan::new())
 }
 
 /// Trees finishing at the same layer share the cycle suffix of its round challenges.
@@ -178,6 +191,9 @@ where
 pub fn verify<V: VerifierTr>(tr: &mut V, map: &ColumnMap, claims: &[EqAddrClaim]) -> Result<Vec<Claim>> {
     verify_steps(tr, map, claims, None)
 }
+
+#[cfg(test)]
+mod memory_tests;
 
 #[cfg(test)]
 mod tests {

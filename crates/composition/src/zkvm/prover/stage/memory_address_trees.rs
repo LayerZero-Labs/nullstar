@@ -15,8 +15,7 @@ fn deepest_first(mut roots: Vec<EqAddrClaim>) -> Vec<EqAddrClaim> {
 pub fn prove<P: ProverJ>(tr: &mut P, p: &PublicJ, wit: &WitnessJ, pool: &mut Pool) -> Result<()> {
     let all: Vec<EqAddrClaim> = pool.take_addr().into_iter().map(|(_, c)| c).collect();
     let planes = wit.cpu.planes();
-    let roots = deepest_first(tree::merge_prove(tr, &planes, &all)?);
-    let claims = tree::prove(tr, &planes, &p.circuits.map, &roots)?;
+    let claims = tree::prove_memory(tr, &planes, &p.circuits.map, &all)?;
     pool.push(tag::TREES_A, Claims { claims, ..Claims::default() });
     Ok(())
 }

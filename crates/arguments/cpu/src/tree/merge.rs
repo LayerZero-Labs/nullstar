@@ -57,6 +57,10 @@ const G_MERGE: u32 = 1; // degree 2: loss 2
 /// sharing the single table RA; the first round streams RA from the addresses, or for alphabets of at most
 /// RAW_PAIR_BITS bits from every cycle pair's raw key ([`pair_keys_all`]) without the addresses.
 pub fn merge_prove<P: ProverTr>(tr: &mut P, planes: &Planes, claims: &[EqAddrClaim]) -> Result<Vec<EqAddrClaim>> {
+    merge_prepared(tr, planes, claims, &Plan::new())
+}
+
+pub(super) fn merge_prepared<P: ProverTr>(tr: &mut P, planes: &Planes, claims: &[EqAddrClaim], plan: &Plan) -> Result<Vec<EqAddrClaim>> {
     let mut out = Vec::new();
     for g in merge_groups(claims)? {
         if g.len() == 1 {
@@ -80,7 +84,9 @@ pub fn merge_prove<P: ProverTr>(tr: &mut P, planes: &Planes, claims: &[EqAddrCla
         let tail2 = 32 * tail.start..32 * tail.end;
         let d = first.bits.len();
         let mut pt = Vec::with_capacity(n);
-        let mut batch = if d <= RAW_PAIR_BITS {
+        let mut batch = if let Some(blocks) = plan.get(&first.bits) {
+            merge_blocks(tr, blocks, &ra, insts, &mut pt, tail)?
+        } else if d <= RAW_PAIR_BITS {
             let keys = pair_keys_all(planes, &[&first.bits[..]]).pop().expect("one bit list");
             let ras: Vec<K> = (0..1u32 << d).map(|a| ra.at(a)).collect();
             let rests: Vec<&[K]> = insts.iter().map(|i| &i.tau[1..]).collect();
@@ -135,6 +141,61 @@ pub fn merge_prove<P: ProverTr>(tr: &mut P, planes: &Planes, claims: &[EqAddrCla
         out.push(EqAddrClaim { bits: first.bits.clone(), rho: first.rho.clone(), point: pt, value: raf });
     }
     Ok(out)
+}
+
+/// Before the block is bound, RA is identical across all occurrences of
+/// the ID. Each claim has its own high-coordinate mass. Degree two needs
+/// just the even value of each remaining pair for the stripped message.
+fn merge_blocks<P: ProverTr>(
+    tr: &mut P,
+    blocks: &Blocks,
+    ra: &RaTables,
+    mut insts: Vec<nullstar_sumcheck::ProductInst>,
+    pt: &mut Vec<K>,
+    tail: std::ops::Range<usize>,
+) -> Result<nullstar_sumcheck::ProductBatch> {
+    use nullstar_sumcheck::ProductBatch;
+    let w = 1 << blocks.log;
+    let n = insts[0].tau.len();
+    let mut rows: Vec<_> = blocks.addrs.iter().map(|&a| ra.at(a)).collect();
+    let masses: Vec<_> = insts.iter().map(|inst| blocks.mass(&inst.tau)).collect();
+    for j in 0..blocks.log {
+        let mut q = Vec::new();
+        for (inst, mass) in insts.iter().zip(&masses) {
+            let e = eq_table(&inst.tau[j + 1..blocks.log]);
+            let mut sum = zero();
+            for (block, &h) in rows.chunks_exact(w >> j).zip(mass) {
+                let mut x = zero();
+                for (&v, &a) in block.iter().step_by(2).zip(&e) {
+                    x += v * a;
+                }
+                sum += h * x;
+            }
+            q.push(sum);
+        }
+        let r = gruen_round(tr, &mut insts, j, &q, G_MERGE)?;
+        pt.push(r);
+        for k in 0..rows.len() / 2 {
+            let (x, y) = (rows[2 * k], rows[2 * k + 1]);
+            rows[k] = x + r * (x + y);
+        }
+        rows.truncate(rows.len() / 2);
+    }
+    let stride = 64 >> blocks.log;
+    Ok(ProductBatch::produce(
+        1,
+        n - blocks.log,
+        insts,
+        blocks.log,
+        (vec![], vec![]),
+        |start, out| {
+            for (x, &id) in out.iter_mut().zip(&blocks.ids[start..]) {
+                *x = rows[id as usize].to_raw();
+            }
+        },
+        stride * tail.start..stride * tail.end,
+    )
+    .with_degree(2))
 }
 
 /// The merge's batch over the RA table bound at r0 (`rows`, one row per cycle pair; `pt` holds r0): as the tree
