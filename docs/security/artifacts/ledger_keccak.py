@@ -54,15 +54,17 @@ def compact(h):
     t = Transcript("compact Keccak")
     # 6 lane bits use the univariate skip. Seven deterministic equality
     # coordinates inject 128 Boolean residuals into K (live rank test).
-    t.add("random suffix", h + 3, (h + 15).bit_length(), 0, h + 3)
+    # h + 2 random suffix variables and one independent pairing
+    # coefficient. Each coefficient of the latter has binary residuals.
+    t.add("suffix and chi pairing", h + 3, (h + 14).bit_length(), 0, h + 3)
     # 64 coset values, zero on the base coset. Bound degree by 127.
     t.add("skip", 127, 7, 64, degree=127)
     t.sites[-1]["round_message_words"] = 64
-    t.sumcheck("outer", 3, h + 10)
+    t.sumcheck("outer", 3, h + 9)
     t.add("affine wiring batch", 1, 0, 3, 3)
     t.sumcheck("inner", 2, 16)
     t.add("digest", 0, 0, 3, 4)
-    assert t.check() == 193 + 4 * h
+    assert t.check() == 190 + 4 * h
     return t
 
 

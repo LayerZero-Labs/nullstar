@@ -22,10 +22,10 @@ The lane has three parts:
 The NTT is never arithmetized step by step. The NTT-domain values are witnesses. Each NTT is one *linear* relation
 mod q, which the prime lane checks under a random combination whose weights are shared by the whole batch (V3.6).
 
-"M9′" is a section of [bitz.md](bitz.md), "J x" of the Jolt spec, "R x.y" of the README. Sections are V0 … V19:
+"M9′" is a section of [bitz.md](bitz.md), "J x" of the Jolt spec, "R x.y" of the README. Sections are V0 … V20:
 V13 is ML-DSA-87, V14 ExpandA's filter sumcheck (which replaced the compaction network), V15 the message (tr in the
 lane, μ in the guest), V16 the Keccak GKR instances, V17 the fixed-length message variant, V18 the shared trace
-layout and V19 the prime lane's BitZ r₁.
+layout, V19 the prime lane's BitZ r₁ and V20 the split F2 checks.
 Nothing outside this lane changes. An image or batch without ML-DSA runs no V stage.
 
 ## V0. Decisions
@@ -172,17 +172,10 @@ j ∈ {0,1}^b. The verifier's cost depends on C_loc, not on N.
 ### V4.1 The F2 lane
 
 - **System.** F2 rows of degree ≤ 2 in the bits of W, the form of CPU Spartan's rows (R 5.1).
-- **Keccak-f[1600].** Per round, a′ = χ(π(ρ(θ(a)))) ⊕ ι_r, where θ, ρ, π and ι are linear over F2.
-  - The state after each round is committed: 24 × 1600 bits per permutation.
-  - Each round contributes 1600 degree-2 rows: a′ = b ⊕ (1 ⊕ b′)·b″, with b, b′, b″ linear forms of the previous
-    state.
-  - Sponge padding and the capacity are constant columns, absorption is a linear XOR, and the squeezed bits are state
-    columns.
-- **Also in this lane.** Step 2's hint well-formedness, step 10, and the boolean structure of the selectors.
-- **Proof.** A zerocheck over K (`mldsa::f2lane`) whose rows are tensor-indexed by (call j, local row), with a
-  small-field prover for its first rounds, then a reshape sumcheck of 21 degree-2 rounds over the local bits. The
-  verifier evaluates the uniform row structure at (r_j ‖ r_loc) in O(|C_loc|). The output is evaluation claims on W
-  at points over K. They go to Mosaic.
+- **Keccak-f[1600].** The GKR in V16 proves the permutation from its input and output slots.
+  The F2 rows bind sponge inputs, chained blocks, padding and the bits consumed from the outputs.
+- **Proof.** V20 splits the rows by type. A cubic zerocheck proves the products. A quadratic
+  reshape combines their three terminal claims with every affine check and returns one claim on W.
 
 ### V4.2 The prime lane
 
@@ -402,12 +395,12 @@ signature meaning. A relying party must pin a guest that checks every required i
 
 - **The program declares the lane.** The program key (J4.2) carries the lane the program uses, `ProgramKey::mldsa`
   = (set, b) (set 44 or 87, V13), from key generation's options or program.json's `mldsa_lane`. The key digest
-  gains one framed part, `magnetar/jolt/mldsa-lane` ‖ set ‖ b, only then, so every other key keeps its digest. The
+  gains one framed part, `magnetar/jolt/mldsa-lane/v2` ‖ set ‖ b, only then, so every other key keeps its digest. The
   lane verifies the 2^b records at the start of T; the rest of T is the guest's (the messages, V15). The key refuses
   (row V12) a declaration whose regions cannot hold it: 2^b records above s_T, b > `B_MAX`, or s_U < 8·2^b. The verifier fixes the program, so it requires the lane: without this a prover could drop the lane,
   or shrink b, and U would be plain untrusted advice holding any verdicts it likes. The statement carries no lane.
 - **The lane is also a proof parameter.** `ProofParams::mldsa = Some((set, b))`, and the parameter-set identity
-  (J4.1 item 8) gains the framed part `magnetar/jolt/mldsa-lane` ‖ set ‖ b, only with the lane, so a parameter set
+  (J4.1 item 8) gains the framed part `magnetar/jolt/mldsa-lane/v2` ‖ set ‖ b, only with the lane, so a parameter set
   without it keeps its identity. Before the transcript (row V12) the verifier refuses a proof whose lane differs from
   the key's (`ProgramKey::mldsa_lane`, either side `None` included), trusted advice absent from the statement, and
   d_U absent or below b + 3. The frontend rejects a public lane that is not the parameter set's, and a lane without
@@ -683,7 +676,7 @@ and 2^22 (ML-DSA-87), so the ledger and census are unchanged.
 
 **V15.3 The program key declares b.** T holds the 2^b records and then the guest's data, so b is no longer
 s_T / record size: the key declares (set, b) (`program.json`: `"mldsa_lane": {"set": 44 or 87, "b": b}`; J14.1 Π8),
-the key digest's lane part is `magnetar/jolt/mldsa-lane` ‖ set ‖ b, and the key check requires 2^b · record ≤ s_T,
+the key digest's lane part is `magnetar/jolt/mldsa-lane/v2` ‖ set ‖ b, and the key check requires 2^b · record ≤ s_T,
 b ≤ B_MAX and s_U ≥ 8 · 2^b.
 
 **V15.4 The guest** (`tools/fixture-guests/mldsa-linked`). After the records, T holds a message area: per record an
@@ -763,6 +756,56 @@ no message area and no hashing. Tests: the variant's guests prove and verify und
 a changed message byte turns that record's verdict to 0, U claiming the old verdict is refused, and with U holding the
 lane's verdicts the proof verifies and counts one record fewer; the circuit refuses a changed message byte or message
 hash output.
+
+**V17.6 Paired χ for linked ML-DSA-87.** The verifier selects this reduction for the unshared
+512-byte instance of set 87. Append the ASCII suffix `/paired-chi-v1` to the V17.4 lane bytes
+and to the Keccak GKR label before binding the commitment. The program key, parameter identity
+and fork therefore change together. Standalone batches and the shared layout keep the original χ.
+
+At each layer let B be the state after θ, ρ and π. Let w_i be the equality weight of lane i
+at the previous claim's five lane coordinates. Work in each five-lane row with indices modulo 5.
+For i = 0, 2, 4, use a gate with A = B_(i+2) and D = w_i B_(i+1). For i = 0, 2 add
+w_(i+1) B_(i+3) to D. Place the 15 gates in row order, with a zero gate at index 15.
+Put C = Σ_i w_i (B_i + B_(i+2)) over all 25 lanes at gate zero and zero elsewhere.
+The sum of A D + C over gates equals the weighted sum of the original χ outputs for each bit
+and copy. The same identity holds after binding any bit prefix. The round constant stays separate.
+
+The first sumcheck uses six cubic bit rounds, four quadratic gate rounds and the usual cubic
+copy rounds. Only the bit and copy coordinates carry equality weights. Check the three received
+evaluations with eq_bits · eq_copies · (A D + C). After the usual degree-two challenge α,
+transpose A + α D + α² C through the gate weights and the linear map. The 11 wiring rounds,
+the state claims on W and the zero blocks are unchanged. Each layer replaces five degree-three
+draws with four degree-two draws, with grinding for the actual degree. This removes one draw
+and seven units of summed degree per layer, or 48 draws and 336 units across both instances.
+The change does not resolve any open security assumptions of the underlying protocols.
+
+**V17.7 Packed Keccak.** Both endpoints select this reduction for V17.6 batches
+of at least eight calls. Replace `/paired-chi-v1` in both
+places with `/rmfe16-depth24-v1`. The key selects the reduction. A verifier must
+never retry a rejected proof with another reduction. The smaller group then has
+at least 512 instances. Smaller batches retain V17.6.
+
+Use one 24-round segment per permutation. Keep the existing two groups and
+the input and output locations in W. No intermediate round state enters W.
+The prover checks all output words against a forward execution and reuses
+those states in reverse order of rounds. The verifier uses the streaming
+reduction in [the pinned CPU implementation](../../third-party/keccak-gkr-a0044b5d/FORK.md).
+It checks the polynomial on packs of 16 instances, the remaining instance
+rounds and the 11 position rounds for each layer. A product challenge must
+lie outside the subfield of order 2^64. Reject after four unsuccessful draws.
+
+The host transcript absorbs each field vector once. It grinds before the first
+challenge following each vector. The initial instance draw uses the log of
+the group size. The 25 output words use loss 5, the 47 product coefficients
+use 47, the two- and three-element messages use 3, and 64 slices use 6.
+Return the input and output bit claims to Mosaic in bit, lane, slot and call
+order. Also open the output lanes 25, 26–27 and 28–31 as three zero subcubes
+across all slots and calls. Retain the input padding checks and unused-block
+checks. A valid local reduction alone does not authenticate either endpoint.
+
+The lane census covers the first packed batch and its squeeze runs. This
+change does not grant production admission or establish new security bounds. Review the field embedding, rejection sampling,
+grinding losses, padding and composition with Mosaic and the PCS before admission.
 
 ## V18. Shared trace layout (experimental)
 
@@ -850,6 +893,36 @@ grows faster than the time falls. At b = 10 one step saves 2.6% on the M4 Max fo
 65 KB. The CI benchmark cases `mldsa44-4-r12`, `mldsa87-4-r12` and
 `mldsa44-128-r15` track the measured rows; the shipped profile's proofs are
 byte-identical to the lane without V19.
+
+## V20. Split F2 checks and ExpandA counter
+
+The v2 F2 transcript replaces the row schedules in the earlier measurements. The linked program
+key and parameter set use the v2 lane tag. Both sides derive the same row order from the circuit.
+The prover cannot select a partition.
+
+1. Move exactly the rows encoded as $1 · L_i = 0$ into the affine group. Preserve the order
+   in each group and pad with zero rows. The two log sizes $m$ and $s$ are both 19 for set 44
+   and both 20 for set 87, including the message variants. The F2 label binds the commitment,
+   CALL_LOG, $m$, $s$ and $b$ in that order.
+2. Draw $m+b$ equality coordinates and check the product rows as before. Each of the last
+   $b$ challenges also folds the calls for the affine checks. If any affine row is false,
+   its residual is a nonzero multilinear polynomial in those coordinates. Charge one extra
+   unit per call round. The loss rises from three to four and still needs two grind bits.
+3. After receiving $a,b',c$, draw $γ,δ$ and an independent $s$-coordinate point $t$ together.
+   Add $δ Σ_i eq(t,i) L_i$ to the combined affine form $A+γB+γ²C$ at the product row point.
+   Its target is $a+γb'+γ²c$. Move all constant terms to the target. The batch loss is
+   $max(2,s+1)$ because the coefficient of $δ$ is independent of $γ$. The existing reshape
+   proves the resulting identity against W at the shared call point. No extra opening is required.
+4. For an ExpandA sample with acceptance bit $a$, let $x$ be the count before that sample
+   and $y$ the count after it. Constrain $y_0=x_0+a$ and
+   $y_{i+1}=x_{i+1}+x_i(x_i+y_i)$ for $0≤i<8$ over GF(2). The factor $x_i+y_i$ is the carry
+   entering bit $i$. The next rank supplies the low eight bits of $y$. Allocate only the high
+   bit. On the last sample, compute the carry into bit eight directly. No rank reads across
+   entries. At most 280 samples contribute, so the count fits in nine bits.
+
+The filter, prime lane, GKR and commitment layout keep their existing checks. The updated
+challenge census covers the two row groups and shared call coordinates. The binding and
+extraction assumptions of V8 still apply.
 
 ## Open questions
 

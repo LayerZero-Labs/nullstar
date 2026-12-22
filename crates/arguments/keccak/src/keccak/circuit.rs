@@ -1,7 +1,22 @@
-//! One GF(2) multiplication per output bit of χ. θ, ρ, π, and ι are affine.
+//! Three products per five χ outputs after batching. θ, ρ, π, and ι are affine.
 use super::State;
 
-pub(super) const SLACK_CHECKS: usize = 24 * 25;
+// Place paired gates first so the second product stream has no holes.
+pub(super) const PAIRS: usize = 24 * 5 * 2;
+pub(super) const CHI_ROWS: usize = PAIRS + 24 * 5;
+pub(super) const ROW_BITS: usize = 9;
+const _: () = assert!(CHI_ROWS.next_power_of_two() == 1 << ROW_BITS);
+
+/// j is 0, 2 or 4 within a five-lane cycle.
+pub(super) fn chi_index(round: usize, j: usize) -> usize {
+    let cycle = 5 * round + j / 5;
+    match j % 5 {
+        0 => 2 * cycle,
+        2 => 2 * cycle + 1,
+        4 => PAIRS + cycle,
+        _ => unreachable!(),
+    }
+}
 pub(super) const WORDS: usize = 1024;
 pub(super) const LOCAL_BITS: usize = 16; // 64 bits per lane, 1024 lane slots
 pub(super) use nullstar_transcript::pow::keccak::{PI, RC, ROT as RHO};

@@ -146,7 +146,7 @@ struct LaneCase {
 
 /// The live census of the lane instance (V12.5; the zkVM census's method, J13.3): the implemented verifier of an
 /// honest linked lane, recorded draw by draw (`record_draws`: every draw but the backend's own), equals the ledger's
-/// sites for b = 0, 1, 2 — elements, grinding, freshness, challenge set and each round's message width — and every
+/// sites for b = 0, 1, 2 and the packed threshold b = 3 for V17 set 87 — elements, grinding, freshness, challenge set and each round's message width — and every
 /// squeeze run formed from the recording's own boundaries is within 2^-128 per query with the ledger's losses.
 #[test]
 fn the_lane_transcript_is_the_ledgers_census() {
@@ -170,9 +170,10 @@ fn census_at(r1: usize, file: &str) {
     let data: Data = serde_json::from_str(&std::fs::read_to_string(path).expect("the census file")).expect("the census schema");
     let circ = super::super::circuit::canonical();
     let t = advice();
-    for b in 0..=2 {
+    let max_b = if DEFAULT_CHI == Chi::Paired { 3 } else { 2 };
+    for b in 0..=max_b {
         let case = data.cases.iter().find(|c| c.b == b && c.linked).unwrap_or_else(|| panic!("no census case b = {b}"));
-        assert_eq!(case.m, circ.log_rows().max(6), "the F2 circuit's rows are the ledger's m");
+        assert_eq!((case.m, case.m), super::super::f2lane::Rows::new(circ).dimensions());
         let wit = LaneWitness::from_advice(&t, b).unwrap();
         let seed = [b as u8 ^ 0x3c; 64];
         let proof = prove_lane(b, r1, &wit, &seed).unwrap();
@@ -183,7 +184,14 @@ fn census_at(r1: usize, file: &str) {
         let runs = check_runs(&draws, &case.sites).unwrap_or_else(|e| panic!("b = {b}: {e}"));
         let sum: u64 = case.sites.iter().filter(|s| s.kind != "seed" && s.field == nullstar_transcript::sites::Field::K).map(|s| s.loss * s.multiplicity as u64).sum();
         assert_eq!(sum, case.sigma_l, "b = {b}: the ledger's sum of K losses");
-        assert_eq!(runs.len(), draws.len(), "b = {b}: a message or a nonce before every draw: no two draws share a run");
+        // Each packed segment draws a five-coordinate lane point and a
+        // six-coordinate slice point. Each point has one nonce for its run.
+        let continuations = if crate::mldsa::lane::use_rmfe(DEFAULT_CHI, b) {
+            super::super::params::KECCAK_GKR.len() * ((5 - 1) + (6 - 1))
+        } else {
+            0
+        };
+        assert_eq!(runs.len() + continuations, draws.len(), "b = {b}: unexpected squeeze boundaries");
     }
 }
 
@@ -203,8 +211,9 @@ fn profile_lane_verify() {
             let _ = super::super::f2lane::verify(&mut tr, W_IN_MAIN, circ, b).unwrap();
             let f2 = t0.elapsed();
             let t0 = std::time::Instant::now();
-            let _ = super::super::keccak_gkr::verify(&mut tr, W_IN_MAIN, b).unwrap();
+            let _ = super::super::keccak_gkr::verify_with_chi(&mut tr, W_IN_MAIN, b, DEFAULT_CHI).unwrap();
             let k = t0.elapsed();
+            let _ = super::super::expand_filter::verify(&mut tr, W_IN_MAIN, b).unwrap();
             let t0 = std::time::Instant::now();
             let _ = super::super::prime::verify(&mut tr, W_IN_MAIN, &super::super::prime::Layout::new(), super::super::prime::Shape::new(b)).unwrap();
             let p = t0.elapsed();

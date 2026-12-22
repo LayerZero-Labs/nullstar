@@ -18,20 +18,14 @@ fn main() -> pcs::Result<()> {
         return Err("usage: module_bench GUEST (CALLS --checked-stores|CALLS --shout|FIXTURE --reth|COUNT --linked)".into());
     };
     let dir = Path::new(directory);
-    // Keep the original Keccak CLI's Flock Fast default. Other guests use the corpus profiles.
-    let keccak = matches!(mode.as_str(), "--checked-stores" | "--shout");
-    let backend = if keccak && std::env::var_os(pcs::DEFAULT_ENV).is_none() {
-        BackendId::Ligerito
-    } else {
-        pcs::default_backend()?
-    };
+    let backend = pcs::default_backend()?;
     match backend {
         #[cfg(feature = "pcs-whir")]
         BackendId::BinaryWhir => run::<pcs::hash::DefaultHash>(dir, arg, mode),
         #[cfg(feature = "pcs-akita")]
         BackendId::Akita => run::<pcs::Akita>(dir, arg, mode),
-        BackendId::Ligerito if keccak => run::<FlockFast>(dir, arg, mode),
-        BackendId::Ligerito => run::<pcs::flock::DefaultFlock>(dir, arg, mode),
+        // CI copies this driver to the base revision. Pin both sides to Fast.
+        BackendId::Ligerito => run::<FlockFast>(dir, arg, mode),
         #[cfg(not(all(feature = "pcs-whir", feature = "pcs-akita")))]
         _ => Err("requested backend was not built".into()),
     }
@@ -43,7 +37,7 @@ fn hex(bytes: &[u8]) -> String {
 
 fn run<B: Pcs>(dir: &Path, arg: &str, mode: &str) -> pcs::Result<()> {
     let input = (mode == "--reth").then(|| Path::new(arg));
-    let rss = input.is_some() && std::env::var_os("MAGNETAR_BENCH_RSS").is_some();
+    let rss = cfg!(target_os = "linux") && std::env::var_os("MAGNETAR_BENCH_RSS").is_some();
     let (elf, config, mut fixture) = load_guest(dir, input)?;
     let env = pcs::KeyEnv {
         scratch: &std::env::temp_dir(),
@@ -138,6 +132,18 @@ fn run<B: Pcs>(dir: &Path, arg: &str, mode: &str) -> pcs::Result<()> {
     if mode == "--reth" {
         details = reth_profile(&parts, facts.halt_cycle + 1);
     }
+    if matches!(mode, "--checked-stores" | "--shout") {
+        let mut inputs = Sha3_256::new();
+        for entry in parts
+            .advice_w
+            .untrusted
+            .chunks_exact(512)
+            .take(arg.parse()?)
+        {
+            inputs.update(&entry[..200]);
+        }
+        details.push_str(&format!(" inputs_sha3_256={}", hex(&inputs.finalize())));
+    }
     let census_time = census.elapsed();
     let params = B::params(&parts.slots.pcs)?;
     let pk = B::prover_key(&params, &env)?;
@@ -151,6 +157,17 @@ fn run<B: Pcs>(dir: &Path, arg: &str, mode: &str) -> pcs::Result<()> {
     let t = Instant::now();
     let (proof, _) = e2e::prove::<B>(&pk, &parts.public(), &parts.witness(), g, pre)?;
     let proving = t.elapsed();
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("MAGNETAR_BENCH_RSS").is_some() {
+        // Darwin reports bytes. This high-water mark includes setup and excludes verification.
+        let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+        // SAFETY: getrusage initializes the output structure on success.
+        if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let peak = unsafe { usage.assume_init() }.ru_maxrss;
+        details.push_str(&format!(" setup_prove_peak_bytes={peak}"));
+    }
     let (verification, total, outputs) = if rss {
         let prove_peak = bench_rss::peak_rss()?;
         drop((pk, params, elf));
@@ -167,18 +184,6 @@ fn run<B: Pcs>(dir: &Path, arg: &str, mode: &str) -> pcs::Result<()> {
         e2e::verify_unadmitted::<B>(&vk, &parts.public(), trusted.as_deref(), &proof)?;
         let elapsed = t.elapsed();
         let total = start.elapsed() - census_time;
-        if matches!(mode, "--checked-stores" | "--shout") {
-            let mut inputs = Sha3_256::new();
-            for entry in parts
-                .advice_w
-                .untrusted
-                .chunks_exact(512)
-                .take(arg.parse()?)
-            {
-                inputs.update(&entry[..200]);
-            }
-            details.push_str(&format!(" inputs_sha3_256={}", hex(&inputs.finalize())));
-        }
         (elapsed, total, hex(&parts.statement.outputs))
     };
     if let Some(path) = std::env::var_os("MAGNETAR_BENCH_PROOF_OUT") {

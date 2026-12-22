@@ -58,7 +58,14 @@ impl ProverInputs {
 
     /// G, the trace slot's packed bits, moved out for `e2e::prove`, which frees it at the opening; the
     /// witness's `slots.words` is then empty, and Mosaic refuses to read it.
+    /// Release duplicate unshared V17 rows. The prover reads them from G.
     pub fn take_g(&mut self) -> Vec<u128> {
+        #[cfg(target_endian = "little")]
+        if let Some((lp, crate::mldsa::lane::LaneWitness::V87Msg(w))) = &mut self.mldsa {
+            if !lp.lane.shared_trace && !self.slots_w.words.is_empty() {
+                w.bits.clear();
+            }
+        }
         std::mem::take(&mut self.slots_w.words)
     }
 

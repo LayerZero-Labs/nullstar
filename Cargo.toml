@@ -39,6 +39,7 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+packed-keccak-gkr = { path = "third-party/keccak-gkr-a0044b5d" }
 nullstar-bitz = { path = "crates/protocols/bitz", default-features = false }
 nullstar-circuit = { path = "crates/vm/circuit", default-features = false }
 nullstar-composition = { path = "crates/composition", default-features = false }

@@ -503,3 +503,24 @@ fn replay_tile_matches_scalar_on_mixed_calls() {
         assert!(actual == &scalar, "different witness for call {i}");
     }
 }
+
+#[test]
+fn counter_rows_accept_only_the_next_count() {
+    let tweak = Tweak::default();
+    let mut cx = Cx::new(None, &tweak);
+    let x: Vec<_> = (0..9).map(bit).collect();
+    let y = cx.count_step(&x, bit(9), std::array::from_fn(|j| 10 + j));
+    assert_eq!(cx.b.circuit.rows.len(), 9);
+    let mut w = vec![0u64; (1 << CALL_LOG) / 64];
+    for count in 0..f2::SAMPLES_PER_ENTRY {
+        for accept in 0..=1 {
+            w[0] = (count | (accept << 9)) as u64;
+            for next in 0..512 {
+                for (i, form) in y.iter().enumerate() {
+                    f2::set(&mut w, form.bits[0] as usize, next >> i & 1 == 1);
+                }
+                assert_eq!(cx.b.circuit.check(&w).is_ok(), next == count + accept);
+            }
+        }
+    }
+}

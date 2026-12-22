@@ -252,7 +252,7 @@ const COLUMN_LO_VARS: usize = 8;
 /// block, column and parity); the column bytes of each chunk are computed once for all points.
 /// Padding-aware: the words from `tail` on all equal the last one (a halted tail's constant run,
 /// `region_tail`); the blocks inside it are not read and add their eq mass times its bits.
-fn weighted_pairs(words: &[u128], hs: &[&[K]], tail: usize) -> Vec<([K; 128], [K; 128])> {
+fn weighted_pairs<const SPARSE: bool>(words: &[u128], hs: &[&[K]], tail: usize) -> Vec<([K; 128], [K; 128])> {
     let vars = hs[0].len();
     assert!(words.len() == 2 << vars && hs.iter().all(|h| h.len() == vars));
     let np = hs.len();
@@ -263,6 +263,9 @@ fn weighted_pairs(words: &[u128], hs: &[&[K]], tail: usize) -> Vec<([K; 128], [K
     let (blocks, live) = (words.len() / blk, tail.div_ceil(blk));
     // Accumulators (point, parity, column) live on the heap: rayon moves fold states through its
     // recursion.
+    // V17 claims fix the region within each call, before the random call
+    // coordinates. These Boolean selectors are not a suffix. If the high
+    // weight vanishes, the entire block contributes zero for that point.
     let init = || (vec![zero(); 256 * np], vec![zero(); 256 * np]);
     let (mut acc, _) = words[..live * blk]
         .par_chunks(blk)
@@ -276,7 +279,10 @@ fn weighted_pairs(words: &[u128], hs: &[&[K]], tail: usize) -> Vec<([K; 128], [K
                     (ev[k], od[k]) = (p[0], p[1]);
                 }
                 let (xe, xo) = (column_bytes8(&ev), column_bytes8(&od));
-                for (t, inn) in tabs.iter().zip(inner.chunks_exact_mut(256)) {
+                for (i, (t, inn)) in tabs.iter().zip(inner.chunks_exact_mut(256)).enumerate() {
+                    if SPARSE && e_hi[i][b] == zero() {
+                        continue;
+                    }
                     let tab = &t[ci];
                     let (ie, io) = inn.split_at_mut(128);
                     for x in 0..128 {
@@ -286,6 +292,9 @@ fn weighted_pairs(words: &[u128], hs: &[&[K]], tail: usize) -> Vec<([K; 128], [K
                 }
             }
             for ((eh, inn), a) in e_hi.iter().zip(inner.chunks_exact(256)).zip(acc.chunks_exact_mut(256)) {
+                if SPARSE && eh[b] == zero() {
+                    continue;
+                }
                 for (ax, &ix) in a.iter_mut().zip(inn) {
                     *ax += eh[b] * ix;
                 }
@@ -347,7 +356,7 @@ fn region_tails(words: &[u128], lay: &GLayout) -> Vec<(usize, usize, usize)> {
 }
 
 /// The column sums of every group, one pass per distinct region.
-fn region_columns(words: &[u128], gs: &[Group], tails: &[(usize, usize, usize)]) -> Vec<RegionCols> {
+fn region_columns<const SPARSE: bool>(words: &[u128], gs: &[Group], tails: &[(usize, usize, usize)]) -> Vec<RegionCols> {
     let mut out: Vec<Option<RegionCols>> = gs.iter().map(|_| None).collect();
     let bits = |w: u128| -> [K; 128] { std::array::from_fn(|x| K::from_raw((w >> x) & 1)) };
     for (i, g) in gs.iter().enumerate() {
@@ -370,7 +379,7 @@ fn region_columns(words: &[u128], gs: &[Group], tails: &[(usize, usize, usize)])
             Some(&(_, _, t)) => t.max(a) - a,
             None => region_tail(region),
         };
-        let sums = weighted_pairs(region, &hs, tail);
+        let sums = weighted_pairs::<SPARSE>(region, &hs, tail);
         for (&k, (e, o)) in same.iter().zip(sums) {
             let h0 = gs[k].hi[0];
             out[k] = Some(RegionCols {
@@ -386,7 +395,7 @@ fn region_columns(words: &[u128], gs: &[Group], tails: &[(usize, usize, usize)])
 /// W[v] += c eq(h, v) over the region (split eq, one multiplication per word). Padding-aware: the
 /// region starts at position `at` of W, and the blocks inside `holes` (positions of W) are not
 /// written (W there has closed forms, [`WTerm`]).
-fn accumulate_weight(w: &mut [K], h: &[K], c: K, at: usize, holes: &[std::ops::Range<usize>]) {
+fn accumulate_weight<const SPARSE: bool>(w: &mut [K], h: &[K], c: K, at: usize, holes: &[std::ops::Range<usize>]) {
     let lo_vars = h.len().min(8);
     let e_lo = eq_table(&h[..lo_vars]);
     let e_hi = eq_table_par(&h[lo_vars..]);
@@ -394,6 +403,9 @@ fn accumulate_weight(w: &mut [K], h: &[K], c: K, at: usize, holes: &[std::ops::R
     w.par_chunks_mut(blk).zip(e_hi.par_iter()).enumerate().for_each(|(b, (chunk, &eh))| {
         let (lo, hi) = (at + b * blk, at + b * blk + chunk.len());
         if holes.iter().any(|x| x.start <= lo && hi <= x.end) {
+            return;
+        }
+        if SPARSE && eh == zero() {
             return;
         }
         let s = c * eh;
@@ -561,6 +573,12 @@ fn product_rounds_holes<P: ProverTr + ?Sized>(
 pub use nullstar_polynomial::GClaim;
 
 pub fn batch_prove<P: ProverTr>(tr: &mut P, words: &[u128], claims: &[Claim], lay: &GLayout) -> Result<GClaim> {
+    batch_prove_inner::<_, false>(tr, words, claims, lay)
+}
+
+pub fn batch_prove_inner<P: ProverTr, const SPARSE: bool>(
+    tr: &mut P, words: &[u128], claims: &[Claim], lay: &GLayout,
+) -> Result<GClaim> {
     let hv = lay.n_g - LO;
     assert_eq!(words.len(), 1 << hv);
     check_claims(claims, lay)?;
@@ -572,7 +590,7 @@ pub fn batch_prove<P: ProverTr>(tr: &mut P, words: &[u128], claims: &[Claim], la
     // Padding-aware: every component's constant tail of words (a halted trace's padding).
     let tails = region_tails(words, lay);
     // Per group: C(x_lo), and its region's column sums.
-    let cols = region_columns(words, &gs, &tails);
+    let cols = region_columns::<SPARSE>(words, &gs, &tails);
     _ph = nullstar_runtime::measure::span("mosaic.low");
     let mut cvec: Vec<Vec<K>> = Vec::with_capacity(gs.len());
     for g in &gs {
@@ -662,7 +680,7 @@ pub fn batch_prove<P: ProverTr>(tr: &mut P, words: &[u128], claims: &[Claim], la
         } else {
             let s = g.start >> 1;
             let c = cv[0] * eq1(g.hi[0], r);
-            accumulate_weight(&mut w[s..s + (1 << (g.log_size - 1))], &g.hi[1..g.log_size], c, s, &hole_ranges);
+            accumulate_weight::<SPARSE>(&mut w[s..s + (1 << (g.log_size - 1))], &g.hi[1..g.log_size], c, s, &hole_ranges);
             terms.push(WTerm { c, tau: g.hi[1..g.log_size].to_vec(), base: s });
         }
     }
@@ -780,3 +798,28 @@ pub fn batch_verify<V: VerifierTr>(tr: &mut V, claims: &[Claim], lay: &GLayout) 
 /// v_S, absorbed. This dense prover holds S and the weights as 2^n_S field elements; the slots it serves (the program
 /// slot, trusted advice) are small next to G.
 pub mod slot_mosaic;
+
+#[test]
+fn internal_selectors_match_dense_mosaic() {
+    let mut rng = TestRng(0x516);
+    let mut words: Vec<_> = (0..8192).map(|_| (rng.next_u64() as u128) << 64 | rng.next_u64() as u128).collect();
+    let mut h = rng.ks(12);
+    let mut other = rng.ks(12);
+    h[8] = zero();
+    h[9] = one();
+    other[8] = one();
+    other[10] = zero();
+    let random = rng.ks(12);
+    let points: [&[K]; 3] = [&h, &other, &random];
+    for tail in [8192, 6147, 0] {
+        words[tail..].fill(0x5a);
+        assert_eq!(weighted_pairs::<true>(&words, &points, tail), weighted_pairs::<false>(&words, &points, tail));
+    }
+    let mut dense = rng.ks(4096);
+    let mut sparse = dense.clone();
+    for p in points {
+        accumulate_weight::<false>(&mut dense, p, one(), 0, &[]);
+        accumulate_weight::<true>(&mut sparse, p, one(), 0, &[]);
+    }
+    assert_eq!(dense, sparse);
+}

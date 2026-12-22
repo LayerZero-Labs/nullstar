@@ -1,6 +1,6 @@
 //! A 64-node univariate zerocheck for the lane bits, followed by the
 //! equality-weighted sumcheck over lane words and independent hashes.
-use super::{circuit::{LOCAL_BITS, SLACK_CHECKS}, module::ChiRows, Packing};
+use super::{circuit::{CHI_ROWS, PAIRS, ROW_BITS}, module::ChiRows, Packing};
 use nullstar_polynomial::eq::{eq_eval, eq_table, ByteTables};
 use nullstar_field::simd::{mul, Mul, Wide, V};
 use nullstar_field::flock::{from_flock, to_flock};
@@ -26,6 +26,7 @@ type Sides = [K; 3];
 const DIRECT_ENTRIES: usize = ((4u64 << 30) / std::mem::size_of::<Sides>() as u64) as usize;
 
 pub(super) struct RowWeights {
+    pub alpha: K,
     pub lane: Vec<K>,
     pub suffix: Vec<K>,
 }
@@ -54,7 +55,7 @@ fn skip_claim(message: &[K], u: K) -> K {
     from_flock(interpolate_at_z_combined(&evaluations, SKIP, to_flock(u)))
 }
 
-fn skip_message(rows: &ChiRows, tau: &[K], batch: &[K]) -> Result<Vec<K>> {
+fn skip_message(rows: &ChiRows, tau: &[K], batch: &[K], alpha: K) -> Result<Vec<K>> {
     static TABLE: OnceLock<InvNttTableByteSingleGf8> = OnceLock::new();
     let table = TABLE.get_or_init(|| {
         InvNttTableByteSingleGf8::new(
@@ -62,12 +63,24 @@ fn skip_message(rows: &ChiRows, tau: &[K], batch: &[K]) -> Result<Vec<K>> {
             &AdditiveNttGf8::new(SKIP, F8(LANES as u8)),
         )
     });
-    let windows: Vec<_> = eq_table(&tau[7..LOCAL_BITS - SKIP])
-        .into_iter()
-        .map(to_flock)
-        .collect();
+    // The binary skip kernel weights 128-row windows independently.
+    // Append the second products on a window boundary. Their low seven
+    // equality coordinates match the first products exactly.
+    const SECOND: usize = CHI_ROWS.next_multiple_of(128);
+    let high = eq_table(&tau[7..ROW_BITS]);
+    let windows: Vec<_> = high[..SECOND / 128].iter().copied()
+        .chain(high[..PAIRS.div_ceil(128)].iter().map(|&w| alpha * w))
+        .map(to_flock).collect();
     let weights: Vec<_> = batch.iter().copied().map(to_flock).collect();
-    let sum = try_round1_lane_products(SLACK_CHECKS, &weights, &windows, table, |i, block| rows.fill(i, block, true))?;
+    let sum = try_round1_lane_products(SECOND + PAIRS, &weights, &windows, table, |i, block| {
+        block[CHI_ROWS..SECOND].fill([0; 2]);
+        rows.visit(i, true, |j, [x, y, z]| {
+            block[j] = [x, y];
+            if j < PAIRS {
+                block[SECOND + j] = [x, z];
+            }
+        })
+    })?;
     Ok(sum.into_iter().map(from_flock).collect())
 }
 fn moments(l: Sides, h: Sides) -> (K, K) {
@@ -78,7 +91,7 @@ fn add((a, b): (K, K), (c, d): (K, K)) -> (K, K) {
     (a + c, b + d)
 }
 
-fn lane_grid(block: &[[u64; 2]], bits: &ByteTables, weights: &[Mul]) -> [K; 9] {
+fn lane_grid(block: &[[u64; 3]], bits: &LaneTables, weights: &[Mul]) -> [K; 9] {
     let mut sum = [Wide::zero(); 9];
     for (four, w) in block.chunks(4).zip(weights) {
         let [p, q, r, s] = std::array::from_fn(|i| {
@@ -102,15 +115,34 @@ fn lane_grid(block: &[[u64; 2]], bits: &ByteTables, weights: &[Mul]) -> [K; 9] {
     sum.map(Wide::get)
 }
 
+struct LaneTables {
+    base: ByteTables,
+    paired: ByteTables,
+}
+
+impl LaneTables {
+    fn new(weights: &[K], alpha: K) -> Self {
+        Self {
+            base: ByteTables::new(weights),
+            paired: ByteTables::new(&weights.iter().map(|&w| w * alpha).collect::<Vec<_>>()),
+        }
+    }
+}
+
 #[inline]
-fn lane_values(row: &[u64; 2], bits: &ByteTables) -> Sides {
-    [row[0], row[1], row[0] & row[1]].map(|w| {
-        (0..8)
-            .fold(V::zero(), |s, i| {
-                s.add(V::at(&bits.tables[i], ((w >> (8 * i)) & 255) as usize))
-            })
-            .get()
-    })
+fn lane_values(&[x, y, z]: &[u64; 3], bits: &LaneTables) -> Sides {
+    let sum = |w: u64, table: &ByteTables| {
+        (0..8).fold(V::zero(), |s, i| {
+            s.add(V::at(&table.tables[i], ((w >> (8 * i)) & 255) as usize))
+        })
+    };
+    let mut b = sum(y, &bits.base);
+    let mut c = sum(x & y, &bits.base);
+    if z != 0 {
+        b = b.add(sum(z, &bits.paired));
+        c = c.add(sum(x & z, &bits.paired));
+    }
+    [sum(x, &bits.base).get(), b.get(), c.get()]
 }
 
 /// Bind one axis of a block-diagonal table. Fold each pair while accumulating
@@ -217,13 +249,15 @@ pub(super) fn prove(
     rows: ChiRows,
     packing: Packing,
 ) -> Result<(RowWeights, Sides)> {
-    let stride = SLACK_CHECKS;
-    let n = LOCAL_BITS + packing.batch_bits();
+    let stride = CHI_ROWS;
+    let n = ROW_BITS + SKIP + packing.batch_bits();
     tr.grind(grind_bits(n as u64));
-    let tau = equality_point(tr.challenges(n - SKIP - 7));
+    let mut random = tr.challenges(n - SKIP - 7 + 1);
+    let alpha = random.pop().unwrap();
+    let tau = equality_point(random);
     let phase = span("keccak.chi.skip");
-    let batch = packing.block_weights(&tau[LOCAL_BITS - SKIP..], rows.blocks);
-    let message = skip_message(&rows, &tau, &batch)?;
+    let batch = packing.block_weights(&tau[ROW_BITS..], rows.blocks);
+    let message = skip_message(&rows, &tau, &batch, alpha)?;
     tr.send(&message);
     tr.grind(grind_bits(SKIP_GRIND_LOSS));
     let u = tr.challenge();
@@ -236,8 +270,8 @@ pub(super) fn prove(
 
     drop(phase);
     let phase = span("keccak.chi.fold");
-    let bits = ByteTables::new(&lane);
-    let word_tau = &tau[..LOCAL_BITS - SKIP];
+    let bits = LaneTables::new(&lane, alpha);
+    let word_tau = &tau[..ROW_BITS];
     let phase_rows = span("keccak.chi.rows");
     let direct = rows.blocks * stride <= DIRECT_ENTRIES / 2;
     let bound = if direct {
@@ -294,7 +328,7 @@ pub(super) fn prove(
     } else {
         eq_table(&point)
             .into_iter()
-            .map(|e| ByteTables::new(&lane.iter().map(|&x| e * x).collect::<Vec<_>>()))
+            .map(|e| LaneTables::new(&lane.iter().map(|&x| e * x).collect::<Vec<_>>(), alpha))
             .collect()
     };
     let width = tables.len();
@@ -353,7 +387,7 @@ pub(super) fn prove(
         tr,
         &mut g,
         &mut point,
-        &tau[LOCAL_BITS - SKIP..],
+        &tau[ROW_BITS..],
         &[one()],
         data,
         count,
@@ -367,6 +401,7 @@ pub(super) fn prove(
     tr.send(&v);
     Ok((
         RowWeights {
+            alpha,
             lane,
             suffix: point,
         },
@@ -375,9 +410,11 @@ pub(super) fn prove(
 }
 
 pub(super) fn verify(tr: &mut impl VerifierTr, hash_bits: usize) -> Result<(RowWeights, Sides)> {
-    let n = LOCAL_BITS + hash_bits;
+    let n = ROW_BITS + SKIP + hash_bits;
     tr.check_grind(grind_bits(n as u64))?;
-    let tau = equality_point(tr.challenges(n - SKIP - 7));
+    let mut random = tr.challenges(n - SKIP - 7 + 1);
+    let alpha = random.pop().unwrap();
+    let tau = equality_point(random);
     let message = tr.recv(LANES)?;
     tr.check_grind(grind_bits(SKIP_GRIND_LOSS))?;
     let u = tr.challenge();
@@ -388,6 +425,7 @@ pub(super) fn verify(tr: &mut impl VerifierTr, hash_bits: usize) -> Result<(RowW
     }
     Ok((
         RowWeights {
+            alpha,
             lane: skip_weights(u),
             suffix,
         },

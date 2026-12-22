@@ -2,8 +2,8 @@
 //! Prover for repeated 5x5 cyclic quadratic layers. A state holds the 25
 //! source words once. At position i the three inputs are the next two
 //! words of its five-cycle and the XOR of this word and the second next.
-//! Positions 25..32 are zero. The verifier still checks the original
-//! degree-three messages and receives the same three final evaluations.
+//! Positions 25..32 are zero. The ordinary and paired reductions share
+//! the first six bit rounds and diverge at the first lane round.
 
 use super::packed::{Bytes, Quadratic};
 use super::{gruen_round, ProductBatch, ProductInst};
@@ -11,6 +11,8 @@ use nullstar_polynomial::eq::{eq_table, eq_table_par};
 use nullstar_field::simd::{mul, Mul, Wide, V};
 use nullstar_transcript::{grind_bits, one, zero, Error, ProverTr, Result, K};
 use rayon::prelude::*;
+
+pub mod paired;
 
 type State = [u64; 25];
 type Triple = [K; 3];
@@ -108,11 +110,13 @@ impl Plan {
 #[derive(Default)]
 pub struct Scratch {
     weights: Vec<K>,
+    paired_gates: Vec<K>,
     tables: (Vec<u128>, Vec<u128>),
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
+        nullstar_runtime::pool::give(std::mem::take(&mut self.paired_gates));
         nullstar_runtime::pool::give(std::mem::take(&mut self.tables.0));
         nullstar_runtime::pool::give(std::mem::take(&mut self.tables.1));
     }
@@ -322,6 +326,7 @@ pub fn prove<P: ProverTr + ?Sized>(
     plan: &Plan,
     workspace: &mut Scratch,
     claim: K,
+    paired: bool,
 ) -> Result<(Vec<K>, Triple)> {
     let mut inst = ProductInst {
         tau: tau.to_vec(),
@@ -361,6 +366,9 @@ pub fn prove<P: ProverTr + ?Sized>(
         point.push(gruen_round(tr, std::slice::from_mut(&mut inst), j, &q, g)?);
     }
     drop(span);
+    if paired {
+        return paired::prove(tr, inst, point, rows, plan, workspace, &w);
+    }
     let span = nullstar_runtime::measure::span("cycle.lanes");
     let t = Bytes::new(&point);
     let n = rows.states.len();
@@ -485,16 +493,33 @@ mod tests {
             let mut a = jt::prover(b"cycle");
             let mut b = jt::prover(b"cycle");
             let expected = super::super::packed::prove(&mut a, &tau, tabs, claim).unwrap();
-            let got = prove(&mut b, &tau, &words, &plan, &mut workspace, claim).unwrap();
+            let got = prove(&mut b, &tau, &words, &plan, &mut workspace, claim, false).unwrap();
             assert_eq!(expected, got);
             assert_eq!(a.narg(), b.narg());
+            let mut literal = jt::prover(b"paired");
+            let mut fast = jt::prover(b"paired");
+            let expected = paired::reference(&mut literal, &tau, &words, &plan, claim).unwrap();
+            let got = prove(&mut fast, &tau, &words, &plan, &mut workspace, claim, true).unwrap();
+            assert_eq!(got, expected);
+            assert_eq!(literal.narg(), fast.narg());
+            assert!(prove(
+                &mut jt::prover(b"paired"),
+                &tau,
+                &words,
+                &plan,
+                &mut workspace,
+                claim + one(),
+                true,
+            )
+            .is_err());
             assert!(prove(
                 &mut jt::prover(b"cycle"),
                 &tau,
                 &words,
                 &plan,
                 &mut workspace,
-                claim + one()
+                claim + one(),
+                false,
             )
             .is_err());
         }

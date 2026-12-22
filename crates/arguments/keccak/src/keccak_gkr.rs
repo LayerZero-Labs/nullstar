@@ -9,26 +9,58 @@
 //!   V_{r+1}(g, x_c) = B + B2 + B1·B2 + RC_r(g),
 //! since ¬B1·B2 = B2 + B1·B2.
 //!
-//! **One layer** reduces a claim V_{r+1}~(z_g, z_c) = v to a claim on V_r:
+//! **One ordinary layer** reduces a claim V_{r+1}~(z_g, z_c) = v to a claim on V_r:
 //! 1. sumcheck of Σ_{g,c} eq(z, (g, c))·(B + B2 + B1·B2) = v + RC_r~(z_g) over 11 + lc variables (degree 3);
 //!    the prover sends B~, B1~, B2~ at the end point (r_g, r_c) and the verifier checks eq·(b0 + b2 + b1·b2);
 //! 2. α, then the sumcheck of Σ_y w(y)·V_r~(y, r_c) = b0 + α·b1 + α²·b2 over the 11 state variables (degree 2),
 //!    with w(y) = Σ_g eq(r_g, g)·(L0 + α·L1 + α²·L2)(g, y), the wiring the verifier computes in O(2^11 · 11).
 //!    It ends at V_r~(r_y, r_c): the next layer's claim.
 //!
-//! The layer sumcheck is [`zerocheck_bits`] on the bit tables (a, b, c) = (B1, B2, B + B2): the first
+//! **Paired χ** (mldsa.md V17.6) absorbs the output lane weights into the
+//! linear forms of 15 products. The lane index becomes four unweighted
+//! quadratic variables. Only bit and copy coordinates keep their eq factors.
+//! The wiring sumcheck still ranges over the original 11 state variables.
+//!
+//! The ordinary reference layer sumcheck is [`zerocheck_bits`] on the bit tables (a, b, c) = (B1, B2, B + B2): the first
 //! rounds run on the packed bits, then K tables of 2^(l − 5) entries, with a split eq table.
 //!
 
 use nullstar_sumcheck::bits::{zerocheck_bits, Prover};
 use nullstar_polynomial::{bit_sums::BitSums, eq::eq_table_par};
 use nullstar_transcript::{compressed_eval, eq1, grind_bits, one, zero, Error, ProverTr, Result, VerifierTr, K};
-use nullstar_sumcheck::cycle::Plan;
+use nullstar_sumcheck::cycle::{self, Plan};
 use nullstar_witness::transpose64;
 use rayon::prelude::*;
 
 pub const STATE_LOG: usize = 11;
 const WORDS: usize = 32;
+
+/// Selected by the authenticated program, never by proof contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chi {
+    Ordinary,
+    Paired,
+}
+
+impl Chi {
+    fn state_vars(self) -> usize {
+        match self {
+            Self::Ordinary => STATE_LOG,
+            Self::Paired => 10,
+        }
+    }
+
+    fn wiring(self, z: &[K], point: &[K], alpha: K) -> Vec<K> {
+        match self {
+            Self::Ordinary => wiring(point, alpha),
+            Self::Paired => {
+                let lanes = cycle::paired::transpose(&z[6..STATE_LOG], &point[6..], alpha);
+                let bits = eq_table_par(&point[..6]);
+                linear_transpose(|lane, i| lanes[lane] * bits[i])
+            }
+        }
+    }
+}
 
 /// Round constants ι_r.
 pub const RC: [u64; 24] = [
@@ -131,16 +163,20 @@ fn shift(g: usize, d: usize) -> usize {
 fn wiring(r_g: &[K], alpha: K) -> Vec<K> {
     let e = eq_table_par(r_g);
     let a2 = alpha * alpha;
+    linear_transpose(|dst, i| {
+        e[64 * dst + i] + alpha * e[shift(64 * dst, 4) + i] + a2 * e[shift(64 * dst, 3) + i]
+    })
+}
+
+fn linear_transpose(coefficient: impl Fn(usize, usize) -> K) -> Vec<K> {
     let mut w = vec![zero(); 1 << STATE_LOG];
     let mut parity = [[zero(); 64]; 5];
     for lane in 0..25 {
         let (x, y) = (lane % 5, lane / 5);
         let dst = y + 5 * ((2 * x + 3 * y) % 5);
-        let prev = shift(64 * dst, 4);
-        let prev2 = shift(64 * dst, 3);
         for z in 0..64 {
             let i = (z + RHO[lane] as usize) % 64;
-            let v = e[64 * dst + i] + alpha * e[prev + i] + a2 * e[prev2 + i];
+            let v = coefficient(dst, i);
             w[64 * lane + z] = v;
             parity[x][z] += v;
         }
@@ -161,143 +197,105 @@ fn rc_eval(r: usize, z_g: &[K]) -> K {
         .fold(zero(), |acc, j| acc + e[j])
 }
 
-/// The output of the linear part of one round.
-fn linear(a: &State) -> State {
-    let mut c = [0u64; 5];
-    for x in 0..5 {
-        c[x] = a[x] ^ a[x + 5] ^ a[x + 10] ^ a[x + 15] ^ a[x + 20];
-    }
-    let mut ap = *a;
-    for x in 0..5 {
-        let d = c[(x + 4) % 5] ^ c[(x + 1) % 5].rotate_left(1);
-        for y in 0..5 {
-            ap[x + 5 * y] ^= d;
-        }
-    }
-    let mut b = [0u64; 25];
-    for x in 0..5 {
-        for y in 0..5 {
-            b[y + 5 * ((2 * x + 3 * y) % 5)] = ap[x + 5 * y].rotate_left(RHO[x + 5 * y]);
-        }
-    }
-    b
-}
-
-/// B, B1, B2 lanes of one state.
-fn b_lanes(a: &State) -> [State; 3] {
-    let b = linear(a);
-    let sh = |d: usize| -> [u64; 25] { std::array::from_fn(|l| b[(l % 5 + d) % 5 + 5 * (l / 5)]) };
-    [b, sh(1), sh(2)]
-}
-
-// A tile contains all rounds for up to 64 copies. Within it the
-// states for each round are consecutive for the two scans of that layer.
 pub type State = [u64; 25];
-pub const TILE: usize = 64;
+const TILE: usize = 64;
 
+/// Undo ι and χ in place. Each row is a five-cycle, so the two nested
+/// terms exhaust the inverse before the cycle returns to its start.
+#[inline]
+fn undo_chi(a: &mut State, rc: u64) {
+    a[0] ^= rc;
+    for row in a.as_chunks_mut::<5>().0 {
+        let b = *row;
+        for x in 0..5 {
+            row[x] = b[x] ^ (!b[(x + 1) % 5] & (b[(x + 2) % 5] ^ (!b[(x + 3) % 5] & b[(x + 4) % 5])));
+        }
+    }
+}
+
+/// On the five column parities, θ is T = 1 + L + zR where L and R
+/// are opposite shifts and z rotates a lane one bit. In characteristic
+/// two each power of two acts by just shifting and rotating farther.
+#[inline(always)]
+fn parity_power<const D: usize>(c: [u64; 5]) -> [u64; 5] {
+    std::array::from_fn(|x| c[x] ^ c[(x + 5 - D % 5) % 5] ^ c[(x + D) % 5].rotate_left(D as u32))
+}
+
+#[inline]
+fn undo_linear(b: &mut State) {
+    let mut a = [0u64; 25];
+    for x in 0..5 {
+        for y in 0..5 {
+            a[x + 5 * y] = b[y + 5 * ((2 * x + 3 * y) % 5)].rotate_right(RHO[x + 5 * y]);
+        }
+    }
+    let after = std::array::from_fn(|x| a[x] ^ a[x + 5] ^ a[x + 10] ^ a[x + 15] ^ a[x + 20]);
+    // z^64 = 1 and L^5 = 1. Thus T^64 = 1 + L + R and
+    // T^128 = 1 + L² + R². Their product is 1, so T^-1 = T^191.
+    let c = parity_power::<1>(after);
+    let c = parity_power::<2>(c);
+    let c = parity_power::<4>(c);
+    let c = parity_power::<8>(c);
+    let c = parity_power::<16>(c);
+    let c = parity_power::<32>(c);
+    let before = parity_power::<128>(c);
+    for x in 0..5 {
+        let d = after[x] ^ before[x];
+        for y in 0..5 {
+            b[x + 5 * y] = a[x + 5 * y] ^ d;
+        }
+    }
+}
+
+/// The GKR consumes the permutation in reverse order. Keep one state
+/// per distinct copy. Generate the output from the input independently
+/// of the claimed output, so the caller can check all output words.
 pub struct States {
     pub plan: Plan,
-    saved: Vec<State>,
-    // For large batches retain every sixth layer. Both the checkpoints
-    // and one reconstructed interval contain five states per copy.
-    replay: Option<(usize, Vec<State>)>,
+    values: Vec<State>,
 }
 
 impl States {
-    pub fn len(&self) -> usize {
-        self.saved.len() / if self.replay.is_some() { 5 } else { 25 }
+    pub fn new(plan: Plan, input: impl Fn(usize) -> State + Sync) -> Self {
+        let values = (0..plan.count())
+            .into_par_iter()
+            .with_min_len(TILE)
+            .map(|i| {
+                let mut a = input(plan.source(i));
+                f1600(&mut a);
+                a
+            })
+            .collect();
+        Self { plan, values }
     }
 
-    pub fn at(&self, r: usize, copy: usize) -> &State {
-        let (data, layers, index) = match &self.replay {
-            None => (&self.saved, 25, r),
-            Some(_) if r.is_multiple_of(6) => (&self.saved, 5, r / 6),
-            Some((interval, scratch)) => {
-                assert_eq!(*interval, r / 6);
-                (scratch, 5, r % 6 - 1)
-            }
-        };
-        let start = copy / TILE * TILE;
-        let count = (self.len() - start).min(TILE);
-        &data[start * layers + index * count + copy % TILE]
-    }
-    /// Reconstruct the whole open interval between adjacent checkpoints
-    /// once. Both scans of a layer borrow the same reconstructed states.
-    pub fn prepare_layer(&mut self, r: usize) {
-        let Some((interval, scratch)) = &mut self.replay else {
-            return;
-        };
-        let first = r / 6;
-        if r.is_multiple_of(6) || first == *interval {
-            return;
+    pub fn into_full(self, count: usize) -> Vec<State> {
+        if self.values.len() == count {
+            return self.values;
         }
-        scratch.resize(self.saved.len(), [0; 25]);
-        scratch
-            .par_chunks_mut(TILE * 5)
-            .zip_eq(self.saved.par_chunks(TILE * 5))
-            .for_each(|(dst, tile)| {
-                let n = tile.len() / 5;
-                for i in 0..n {
-                    let mut a = tile[first * n + i];
-                    for step in 0..5 {
-                        round(&mut a, RC[first * 6 + step]);
-                        dst[step * n + i] = a;
-                    }
-                }
-            });
-        *interval = first;
+        (0..count).into_par_iter().with_min_len(TILE)
+            .map(|i| self.values[self.plan.index(i)]).collect()
     }
 
-    pub fn layer(&self, r: usize) -> impl IndexedParallelIterator<Item = &[State]> {
-        let (data, layers, index) = match &self.replay {
-            None => (&self.saved, 25, r),
-            Some(_) if r.is_multiple_of(6) => (&self.saved, 5, r / 6),
-            Some((interval, scratch)) => {
-                assert_eq!(*interval, r / 6);
-                (scratch, 5, r % 6 - 1)
-            }
-        };
-        data.par_chunks(TILE * layers).map(move |tile| {
-            let n = tile.len() / layers;
-            &tile[index * n..(index + 1) * n]
-        })
+    pub fn at(&self, copy: usize) -> &State {
+        &self.values[copy]
+    }
+
+    pub fn rewind(&mut self, round: usize) {
+        self.values.par_iter_mut().with_min_len(TILE).for_each(|a| undo_chi(a, RC[round]));
+    }
+
+    pub fn finish_rewind(&mut self) {
+        self.values.par_iter_mut().with_min_len(TILE).for_each(undo_linear);
     }
 }
 
-impl States {
-    pub fn new(plan: Plan, checkpoint: bool, input: impl Fn(usize) -> State + Sync) -> Self {
-        let (layers, step) = if checkpoint { (5, 6) } else { (25, 1) };
-        let mut saved = vec![[0u64; 25]; plan.count() * layers];
-        saved
-            .par_chunks_mut(TILE * layers)
-            .enumerate()
-            .for_each(|(block, tile)| {
-                let n = tile.len() / layers;
-                for i in 0..n {
-                    let ci = plan.source(block * TILE + i);
-                    let mut a = input(ci);
-                    tile[i] = a;
-                    for (r, &rc) in RC.iter().enumerate() {
-                        round(&mut a, rc);
-                        if (r + 1) % step == 0 {
-                            tile[((r + 1) / step) * n + i] = a;
-                        }
-                    }
-                }
-            });
-        States {
-            plan,
-            saved,
-            replay: checkpoint.then(|| (usize::MAX, Vec::new())),
-        }
-    }
-}
 /// V_r(y, point) for every state bit y. Each column of a 64-copy tile becomes a mask
 /// selecting the copy weights for that bit. Positions 1600..2048 stay zero.
-pub fn fold_copies(st: &States, round: usize, point: &[K]) -> Vec<K> {
+pub fn fold_copies(st: &States, point: &[K]) -> Vec<K> {
     let weights = st.plan.weights(point, Vec::new());
-    assert_eq!(weights.len(), st.len());
-    st.layer(round)
+    assert_eq!(weights.len(), st.values.len());
+    st.values.par_chunks(TILE)
         .zip_eq(weights.par_chunks(64))
         .with_min_len(8)
         .fold(
@@ -343,7 +341,11 @@ pub struct Endpoints {
     pub in_value: K,
 }
 
-pub fn prove<T: ProverTr + ?Sized>(tr: &mut T, lc: usize, mut st: States, how: Prover) -> Result<Endpoints> {
+pub fn prove<T: ProverTr + ?Sized>(tr: &mut T, lc: usize, st: States, how: Prover) -> Result<Endpoints> {
+    prove_with_chi(tr, lc, st, how, Chi::Ordinary)
+}
+
+pub fn prove_with_chi<T: ProverTr + ?Sized>(tr: &mut T, lc: usize, mut st: States, how: Prover, chi: Chi) -> Result<Endpoints> {
     let l1 = STATE_LOG + lc;
     let plan = st.plan;
     tr.grind(grind_bits(l1 as u64));
@@ -351,7 +353,7 @@ pub fn prove<T: ProverTr + ?Sized>(tr: &mut T, lc: usize, mut st: States, how: P
     // eq(z, (y, c)) factors into state and copy weights. Avoid the full
     // 2^(STATE_LOG + lc) field table, including the 448 padding bits per copy.
     let (z_g, z_c) = z.split_at(STATE_LOG);
-    let out_value = fold_copies(&st, 24, z_c)
+    let out_value = fold_copies(&st, z_c)
         .into_iter()
         .zip(eq_table_par(z_g))
         .fold(zero(), |s, (v, e)| s + v * e);
@@ -360,22 +362,17 @@ pub fn prove<T: ProverTr + ?Sized>(tr: &mut T, lc: usize, mut st: States, how: P
     let mut claim = out_value;
     let g2 = grind_bits(2);
     let mut workspace = nullstar_sumcheck::cycle::Scratch::default();
-    let mut buffer = if matches!(how, Prover::Fast) && lc >= 6 {
-        nullstar_runtime::pool::take::<u64>(plan.count() * 25)
-    } else {
-        Vec::new()
-    };
     for r in (0..24).rev() {
-        st.prepare_layer(r);
+        st.rewind(r);
         let target = claim + rc_eval(r, &z[..STATE_LOG]);
-        let (pt, [va, vb, vc]) = if matches!(how, Prover::Fast) && lc >= 6 && !z.contains(&zero()) {
-            let states = buffer.as_chunks_mut::<25>().0;
-            states.par_chunks_mut(TILE).zip_eq(st.layer(r)).for_each(|(out, tile)| {
-                for (dst, src) in out.iter_mut().zip(tile) {
-                    *dst = linear(src);
-                }
-            });
-            nullstar_sumcheck::cycle::prove(tr, &z, states, &plan, &mut workspace, target)?
+        let fast = matches!(how, Prover::Fast) && lc >= 6 && !z.contains(&zero());
+        let (pt, [va, vb, vc]) = if fast || chi == Chi::Paired {
+            let states = &st.values;
+            if fast {
+                cycle::prove(tr, &z, states, &plan, &mut workspace, target, chi == Chi::Paired)?
+            } else {
+                cycle::paired::reference(tr, &z, states, &plan, target)?
+            }
         } else {
             // Bit tables of the zerocheck's a = B1, b = B2, c = B + B2 from V_r.
             let mut tb = std::array::from_fn(|_| nullstar_runtime::pool::take::<u64>(WORDS << lc));
@@ -388,8 +385,11 @@ pub fn prove<T: ProverTr + ?Sized>(tr: &mut T, lc: usize, mut st: States, how: P
                     .enumerate()
                     .for_each(|(block, ((a, b), c))| {
                         for i in 0..a.len() / WORDS {
-                            let state = st.at(r, plan.index(block * TILE + i));
-                            let [b0, b1, b2] = b_lanes(state);
+                            let b0 = st.at(plan.index(block * TILE + i));
+                            let shifted = |d: usize| -> State {
+                                std::array::from_fn(|l| b0[(l % 5 + d) % 5 + 5 * (l / 5)])
+                            };
+                            let (b1, b2) = (shifted(1), shifted(2));
                             let range = i * WORDS..(i + 1) * WORDS;
                             let (o0, o1, o2) = (&mut a[range.clone()], &mut b[range.clone()], &mut c[range]);
                             o0[..25].copy_from_slice(&b1);
@@ -407,14 +407,18 @@ pub fn prove<T: ProverTr + ?Sized>(tr: &mut T, lc: usize, mut st: States, how: P
             // Σ eq(z, ·)·(B1·B2 + B + B2) = target; the zerocheck checks its own last claim.
             zerocheck_bits(tr, &z, tb, target, how).map_err(|_| Error::Witness("keccak GKR: layer sumcheck"))?
         };
-        let (v0, v1, v2) = (vc + vb, va, vb);
+        let (v0, v1, v2) = match chi {
+            Chi::Ordinary => (vc + vb, va, vb),
+            Chi::Paired => (va, vb, vc),
+        };
         tr.send(&[v0, v1, v2]);
         tr.grind(g2);
         let alpha = tr.challenge();
-        let (r_g, r_c) = pt.split_at(STATE_LOG);
+        let (r_g, r_c) = pt.split_at(chi.state_vars());
         // Sumcheck 2 over y: Σ_y w(y)·Vr(y) with Vr(y) = Σ_copies eq(r_c, copy)·V_r(y, copy).
-        let mut w = wiring(r_g, alpha);
-        let mut vr = fold_copies(&st, r, r_c);
+        let mut w = chi.wiring(&z, r_g, alpha);
+        st.finish_rewind();
+        let mut vr = fold_copies(&st, r_c);
         let mut run2 = v0 + alpha * v1 + alpha * alpha * v2;
         let mut ry = Vec::with_capacity(STATE_LOG);
         for _ in 0..STATE_LOG {
@@ -440,7 +444,6 @@ pub fn prove<T: ProverTr + ?Sized>(tr: &mut T, lc: usize, mut st: States, how: P
         claim = vr[0];
         z = ry.into_iter().chain(r_c.iter().copied()).collect();
     }
-    nullstar_runtime::pool::give(buffer);
     Ok(Endpoints {
         out_point: top,
         out_value,
@@ -450,6 +453,10 @@ pub fn prove<T: ProverTr + ?Sized>(tr: &mut T, lc: usize, mut st: States, how: P
 }
 
 pub fn verify<V: VerifierTr + ?Sized>(tr: &mut V, lc: usize) -> Result<Endpoints> {
+    verify_with_chi(tr, lc, Chi::Ordinary)
+}
+
+pub fn verify_with_chi<V: VerifierTr + ?Sized>(tr: &mut V, lc: usize, chi: Chi) -> Result<Endpoints> {
     let l1 = STATE_LOG + lc;
     tr.check_grind(grind_bits(l1 as u64))?;
     let mut z = tr.challenges(l1);
@@ -459,23 +466,32 @@ pub fn verify<V: VerifierTr + ?Sized>(tr: &mut V, lc: usize) -> Result<Endpoints
     let (g3, g2) = (grind_bits(3), grind_bits(2));
     for r in (0..24).rev() {
         let mut run = claim + rc_eval(r, &z[..STATE_LOG]);
-        let mut pt = Vec::with_capacity(l1);
-        for _ in 0..l1 {
-            let m = tr.recv(3)?;
-            tr.check_grind(g3)?;
-            let rv = tr.challenge();
-            run = compressed_eval(m[0], &m[1..], run, rv);
+        let mut pt = Vec::with_capacity(chi.state_vars() + lc);
+        for j in 0..chi.state_vars() + lc {
+            let (degree, grind) = if chi == Chi::Paired && (6..10).contains(&j) { (2, g2) } else { (3, g3) };
+            let (rv, next) = nullstar_transcript::verify_round(tr, run, degree, grind)?;
+            run = next;
             pt.push(rv);
         }
         let v = tr.recv(3)?;
-        let eqv = z.iter().zip(&pt).fold(one(), |acc, (&a, &c)| acc * eq1(a, c));
-        if eqv * (v[0] + v[2] + v[1] * v[2]) != run {
+        let (eqv, residual) = match chi {
+            Chi::Ordinary => (
+                z.iter().zip(&pt).fold(one(), |acc, (&a, &c)| acc * eq1(a, c)),
+                v[0] + v[2] + v[1] * v[2],
+            ),
+            Chi::Paired => (
+                z[..6].iter().chain(&z[STATE_LOG..]).zip(pt[..6].iter().chain(&pt[10..]))
+                    .fold(one(), |acc, (&a, &c)| acc * eq1(a, c)),
+                v[0] * v[1] + v[2],
+            ),
+        };
+        if eqv * residual != run {
             return Err(Error::Reject("keccak GKR: layer final evaluation"));
         }
         tr.check_grind(g2)?;
         let alpha = tr.challenge();
-        let (r_g, r_c) = pt.split_at(STATE_LOG);
-        let w = wiring(r_g, alpha);
+        let (r_g, r_c) = pt.split_at(chi.state_vars());
+        let w = chi.wiring(&z, r_g, alpha);
         let mut run2 = v[0] + alpha * v[1] + alpha * alpha * v[2];
         let mut ry = Vec::with_capacity(STATE_LOG);
         for _ in 0..STATE_LOG {
@@ -506,24 +522,42 @@ pub fn verify<V: VerifierTr + ?Sized>(tr: &mut V, lc: usize) -> Result<Endpoints
 mod tests {
     use super::*;
     use nullstar_transcript::TestRng;
+
+    #[test]
+    fn inverse_round_recovers_basis_and_dense_inputs() {
+        let check = |input: State, rc| {
+            let mut output = input;
+            round(&mut output, rc);
+            undo_chi(&mut output, rc);
+            undo_linear(&mut output);
+            assert_eq!(output, input);
+        };
+        for bit in 0..1600 {
+            let mut input = [0; 25];
+            input[bit / 64] = 1 << (bit % 64);
+            check(input, RC[bit % RC.len()]);
+        }
+        let mut rng = TestRng(0xf1600);
+        for rc in RC {
+            check([0; 25], rc);
+            check([u64::MAX; 25], rc);
+            check(std::array::from_fn(|_| rng.next_u64()), rc);
+        }
+    }
+
     #[test]
     fn copy_fold_matches_individual_bits() {
         let mut rng = TestRng(0x64c0);
         for log in [3, 6, 8] {
-            let mut states = States {
-                plan: Plan::new(1 << log, 1 << log, 1),
-                saved: vec![[0u64; 25]; 25 << log],
-                replay: None,
-            };
             let point = rng.ks(log);
-            for round in [0, 13, 24] {
-                let mut reference = vec![[0u64; 25]; 1 << log];
-                for (tile, chunk) in states.saved.chunks_mut(25 * TILE).zip(reference.chunks_mut(TILE)) {
-                    for i in 0..chunk.len() {
-                        chunk[i] = std::array::from_fn(|_| rng.next_u64());
-                        tile[chunk.len() * round + i] = chunk[i];
-                    }
-                }
+            for _ in 0..3 {
+                let reference: Vec<State> = (0..1 << log)
+                    .map(|_| std::array::from_fn(|_| rng.next_u64()))
+                    .collect();
+                let states = States {
+                    plan: Plan::new(1 << log, 1 << log, 1),
+                    values: reference.clone(),
+                };
                 let weights = eq_table_par(&point);
                 let mut expected = vec![zero(); 1 << STATE_LOG];
                 for (state, &weight) in reference.iter().zip(&weights) {
@@ -533,7 +567,7 @@ mod tests {
                         }
                     }
                 }
-                assert_eq!(fold_copies(&states, round, &point), expected);
+                assert_eq!(fold_copies(&states, &point), expected);
             }
         }
     }
@@ -557,10 +591,14 @@ mod tests {
 
     #[test]
     fn wiring_matches_the_round_function() {
-        // L0 applied to a state's bits equals b_lanes' B.
+        // L0 applied to the input bits gives the state just before χ.
         let mut rng = TestRng(0x1a7e);
         let a: [u64; 25] = std::array::from_fn(|_| rng.next_u64());
-        let [b0, b1, b2] = b_lanes(&a);
+        let mut b0 = a;
+        round(&mut b0, RC[0]);
+        undo_chi(&mut b0, RC[0]);
+        let b1: State = std::array::from_fn(|l| b0[(l % 5 + 1) % 5 + 5 * (l / 5)]);
+        let b2: State = std::array::from_fn(|l| b0[(l % 5 + 2) % 5 + 5 * (l / 5)]);
         let get = |g: usize| (a[g / 64] >> (g % 64)) & 1 == 1;
         for g in 0..1600 {
             for (d, t) in [(0usize, &b0), (1, &b1), (2, &b2)] {

@@ -1,0 +1,20 @@
+[package]
+name = "packed-keccak-gkr"
+version = "0.2.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+# The standalone host transcript has been replaced. Integration tests live in magnetar.
+test = false
+doctest = false
+
+[features]
+default = ["prover"]
+prover = []
+
+[dependencies]
+jolt-field = { path = "../../crates/jolt-field", default-features = false, features = ["binary"] }
+rayon = "1"
+tracing = "0.1"

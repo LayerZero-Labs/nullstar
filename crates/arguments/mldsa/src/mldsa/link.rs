@@ -24,6 +24,7 @@
 //! on W false. Every claim [`Claims`] returns is the main proof's to discharge: the 10 or 16 on W and eq(ρ_ν, 0)·o on
 //! U through G's Mosaic, t through T's slot Mosaic.
 
+use crate::BitRow;
 use super::batch::{prove_lanes, statement_eval, statement_point, verify_lanes, Call};
 pub use crate::mldsa::lane::{Claim, Claims, LaneProof, Report};
 use super::f2::{Circuit, CALL_LOG, STMT_LOG, STMT_MSG, STMT_MU, STMT_OUT, STMT_PK, STMT_SIG, STMT_TR};
@@ -32,6 +33,7 @@ use nullstar_polynomial::eq::eq_eval;
 use nullstar_pcs::ProverChannel;
 use nullstar_transcript::{grind_bits, one, zero, Error, Labeled, ProverTr, Result, VerifierTr, K};
 use rayon::prelude::*;
+use nullstar_keccak::keccak_gkr::Chi;
 
 /// Bytes per record: the statement region, 2^15 bits.
 pub const RECORD_BYTES: usize = 1 << (STMT_LOG - 3);
@@ -143,10 +145,29 @@ pub fn prove(
     words: &[super::prime::Words],
     rep: &mut Report,
 ) -> Result<Claims> {
+    prove_for(tr, (b, r1, DEFAULT_CHI), circ, calls, bits, words, rep)
+}
+
+// Direct linked proofs use the unshared layout. V18 keeps its own transcript.
+const DEFAULT_CHI: Chi = if super::params::SET_ID == 87 && super::params::MSG_BYTES == 512 {
+    Chi::Paired
+} else {
+    Chi::Ordinary
+};
+
+fn prove_for(
+    tr: &mut ProverChannel,
+    (b, r1, chi): (usize, usize, Chi),
+    circ: &Circuit,
+    calls: &[Call],
+    bits: &[impl BitRow],
+    words: &[super::prime::Words],
+    rep: &mut Report,
+) -> Result<Claims> {
     if calls.len() != 1 << b {
         return Err(Error::Witness("mldsa link: the batch is not 2^b calls"));
     }
-    let (points, values) = prove_lanes(tr, W_IN_MAIN, r1, circ, bits, words, rep)?;
+    let (points, values) = prove_lanes(tr, W_IN_MAIN, r1, circ, bits, words, rep, chi)?;
     tr.grind(g_link(b));
     let rho = tr.challenges(STMT_LOG + b + WORD_LOG);
     let (rho_y, rest) = rho.split_at(STMT_LOG);
@@ -163,9 +184,12 @@ pub fn prove(
 }
 
 /// The verifier's side of [`prove`] on any transcript, against the canonical circuit: the claims for the main proof.
-/// `r1` is BitZ's r₁ in the prime lane, from the verifier's [`super::lane::Lane`], never from the proof.
 pub fn verify<V: VerifierTr + Labeled>(tr: &mut V, b: usize, r1: usize) -> Result<Claims> {
-    let (points, values) = verify_lanes(tr, W_IN_MAIN, b, r1, super::circuit::canonical())?;
+    verify_for(tr, b, r1, DEFAULT_CHI)
+}
+
+fn verify_for<V: VerifierTr + Labeled>(tr: &mut V, b: usize, r1: usize, chi: Chi) -> Result<Claims> {
+    let (points, values) = verify_lanes(tr, W_IN_MAIN, b, r1, super::circuit::canonical(), chi)?;
     tr.check_grind(g_link(b))?;
     let rho = tr.challenges(STMT_LOG + b + WORD_LOG);
     let to = tr.recv(2)?;
@@ -228,10 +252,20 @@ impl LaneWitness {
 
 /// The lane from σ_V on its own transcript: [`prove`], then the digest label and δ_V, its last draw.
 pub fn prove_lane(b: usize, r1: usize, wit: &LaneWitness, seed: &[u8; 64]) -> Result<LaneProof> {
+    prove_lane_with_chi(b, r1, wit, seed, DEFAULT_CHI)
+}
+
+pub(crate) fn prove_lane_with_chi(b: usize, r1: usize, wit: &LaneWitness, seed: &[u8; 64], chi: Chi) -> Result<LaneProof> {
+    prove_lane_rows(b, r1, wit, &wit.bits, seed, chi)
+}
+
+pub(crate) fn prove_lane_rows(
+    b: usize, r1: usize, wit: &LaneWitness, bits: &[impl BitRow], seed: &[u8; 64], chi: Chi,
+) -> Result<LaneProof> {
     use nullstar_transcript::jt;
     let mut tr = jt::mldsa_lane_prover(seed);
     let mut report = Report::default();
-    let claims = prove(&mut tr, b, r1, super::circuit::canonical(), &wit.calls, &wit.bits, &wit.words, &mut report)?;
+    let claims = prove_for(&mut tr, (b, r1, chi), super::circuit::canonical(), &wit.calls, bits, &wit.words, &mut report)?;
     tr.label(jt::MLDSA_LANE_DIGEST);
     let digest = tr.challenges(DIGEST_ELEMENTS);
     let narg = tr.narg().to_vec();
@@ -242,9 +276,13 @@ pub fn prove_lane(b: usize, r1: usize, wit: &LaneWitness, seed: &[u8; 64]) -> Re
 /// The verifier's side of [`prove_lane`] over the lane's NARG string, which must end at the digest: the claims and
 /// δ_V.
 pub fn verify_lane(b: usize, r1: usize, seed: &[u8; 64], narg: &[u8]) -> Result<(Claims, Vec<K>)> {
+    verify_lane_with_chi(b, r1, seed, narg, DEFAULT_CHI)
+}
+
+pub(crate) fn verify_lane_with_chi(b: usize, r1: usize, seed: &[u8; 64], narg: &[u8], chi: Chi) -> Result<(Claims, Vec<K>)> {
     use nullstar_transcript::jt;
     let mut tr = jt::mldsa_lane_verifier(seed, narg);
-    let claims = verify(&mut tr, b, r1)?;
+    let claims = verify_for(&mut tr, b, r1, chi)?;
     tr.label(jt::MLDSA_LANE_DIGEST);
     let digest = tr.challenges(DIGEST_ELEMENTS);
     tr.finish()?;

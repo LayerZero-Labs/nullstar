@@ -3,13 +3,14 @@
 //! The order at both boundaries is copy-major, low bit first. No circuit
 //! layout, challenge or proof data is inferred from the values of the wires.
 
+use crate::BitRow;
 use nullstar_polynomial::{bit_sums::BitSums, eq::eq_table_par};
 use nullstar_transcript::{zero, K};
 use nullstar_witness::transpose64;
 use rayon::prelude::*;
 
 /// Transpose one full tile of independent bit vectors into wire masks.
-pub(crate) fn pack64(copies: &[Vec<u64>]) -> Vec<u64> {
+pub(crate) fn pack64(copies: &[impl BitRow]) -> Vec<u64> {
     assert_eq!(copies.len(), 64);
     let mut wires: Vec<u64> = nullstar_runtime::pool::take(copies[0].len() * 64);
     for (wi, tile) in wires.as_chunks_mut::<64>().0.iter_mut().enumerate() {
@@ -37,7 +38,7 @@ pub(crate) fn unpack64(mut wires: Vec<u64>, copies: &mut [Vec<u64>]) {
 /// Evaluate a row on 64 witnesses with one pass over its sparse wiring. The
 /// evaluator sees one u64 per wire, with bit c belonging to copy c.
 pub(crate) fn apply_rows(
-    calls: &[Vec<u64>],
+    calls: &[impl BitRow],
     rows: usize,
     stride: usize,
     evaluate: impl Fn(usize, &[u64]) -> [u64; 3] + Sync,
@@ -73,7 +74,7 @@ pub(crate) fn apply_rows(
 
 /// Fold a word-aligned interval along the copy dimension. Tiling output
 /// coordinates keeps the byte tables hot without a full transposed matrix.
-pub(crate) fn fold_bits(calls: &[Vec<u64>], start: usize, words: usize, point: &[K]) -> Vec<K> {
+pub(crate) fn fold_bits(calls: &[impl BitRow], start: usize, words: usize, point: &[K]) -> Vec<K> {
     let weights = eq_table_par(point);
     assert_eq!(calls.len(), weights.len());
     let mut out = vec![zero(); words * 64];

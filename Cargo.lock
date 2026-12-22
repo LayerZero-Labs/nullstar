@@ -1716,6 +1716,7 @@ dependencies = [
  "nullstar-sumcheck",
  "nullstar-transcript",
  "nullstar-witness",
+ "packed-keccak-gkr",
  "rayon",
 ]
 
@@ -2345,6 +2346,15 @@ dependencies = [
  "p3-matrix",
  "p3-util",
  "rand 0.10.4",
+]
+
+[[package]]
+name = "packed-keccak-gkr"
+version = "0.2.0"
+dependencies = [
+ "jolt-field",
+ "rayon",
+ "tracing",
 ]
 
 [[package]]
